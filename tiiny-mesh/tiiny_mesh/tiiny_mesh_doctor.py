@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""tiiny-mesh doctor - what this machine can actually reach.
+
+The first question a newcomer has is "is this working?", and the honest
+answer needs three things the config alone cannot tell you:
+
+  * which targets are installed and answering
+  * which ones the config lists but has switched off
+  * what each capability would resolve to, given what is actually running
+
+That last one is the useful one. A capability can be configured to a
+target that is not installed, and the mesh will only find out when a
+request for it fails. The doctor answers it before the request does.
+
+    tiiny-mesh doctor                    check the config
+    tiiny-mesh doctor --add ollama       find Ollama and offer to add it
+    tiiny-mesh doctor --enable ollama    switch a configured target on
+    tiiny-mesh doctor --disable ollama   switch one off
+    tiiny-mesh doctor --write            save the changes to the config
+
+The known local servers are probed at their standard ports. OffGrid AI
+Desktop, Ollama and LM Studio all speak the OpenAI API, so each one is
+just a base URL.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from . import mesh as M  # noqa: E402
+
+#: The local servers worth looking for, and why each one is worth having.
+#:
+#: OffGrid AI Desktop runs an OpenAI-compatible server on 7878. Ollama
+#: serves on 11434. LM Studio serves on 1234. All three are optional and
+#: all three are on localhost - the mesh finds them by asking, not by
+#: assuming, so a machine with none of them is a normal machine.
+KNOWN_LOCAL = (
+    {
+        "id": "ogad",
+        "name": "OffGrid AI Desktop",
+        "base_url": "http://127.0.0.1:7878/v1",
+        "kind": "openai",
+        "priority": 20,
+        "capabilities": ["chat", "embedding", "tts", "asr", "image_gen", "vision"],
+        "note": "OffGrid AI Desktop on this machine.",
+        "why": "Adds local chat, image and speech models alongside the Tiiny boxes.",
+    },
+    {
+        "id": "ollama",
+        "name": "Ollama",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "kind": "openai",
+        "priority": 30,
+        "capabilities": ["chat", "embedding"],
+        "note": "Ollama - the embeddings tier. bge-m3 is the local embedding model.",
+        "why": ("The local embedding model. Even a modest machine can embed "
+                "with bge-m3, and services like Engraphis that augment agent "
+                "memory need nothing more."),
+    },
+    {
+        "id": "lmstudio",
+        "name": "LM Studio",
+        "base_url": "http://127.0.0.1:1234/v1",
+        "kind": "openai",
+        "priority": 40,
+        "capabilities": ["chat", "embedding", "vision"],
+        "note": "LM Studio - the specialist tier: the models nothing else has.",
+        "note_enabled": True,
+        "why": "Adds whatever models you have loaded that the Tiiny boxes do not.",
+    },
+)
+
+
+#: The RFC 5737 documentation ranges. An address in one of these is a
+#: placeholder from the shipped example config, not a real target. A
+#: doctor that reports "not answering" for one is telling a newcomer
+#: their config is broken when the truth is that they have not filled it
+#: in yet - which is a different problem with a different fix.
+_DOC_RANGES = ("192.0.2.", "198.51.100.", "203.0.113.")
+
+
+def _is_example_address(url: str) -> bool:
+    """Is this the placeholder address from the shipped example config?"""
+    text = url or ""
+    return any(prefix in text for prefix in _DOC_RANGES)
+
+
+def _probe(base_url: str, timeout: float = 2.0,
+           key: str = "") -> tuple[bool, int, int]:
+    """Is something answering at this OpenAI-compatible URL?
+
+    Returns (up, http_status, model_count). A refused connection means
+    "not installed", which is the normal case and is not an error.
+
+    The key matters: a cloud endpoint without its bearer answers 401, which
+    would otherwise be reported as "down" for a target that is perfectly
+    configured. So the credential is sent when the target has one.
+    """
+    # The caller may pass either a base URL (".../v1") or the already
+    # built models URL (".../v1/models"). Appending "/models" blindly to
+    # the second form asks for ".../v1/models/models", which answers 404
+    # and looks exactly like a target that is not installed.
+    url = base_url.rstrip("/")
+    if not url.endswith("/models"):
+        url += "/models"
+
+    # The mesh's own request path, not a bare urlopen. It carries the SSL
+    # context that macOS needs for an HTTPS endpoint - without it a
+    # perfectly good cloud target is reported as "down" because the local
+    # certificate store cannot verify it.
+    status, payload, _headers = M._request(url, key, timeout=int(timeout))
+    if status is None:
+        # No response at all: the connection was refused or the host did
+        # not answer. That is "not installed", the normal case.
+        return False, 0, 0
+    if status in (401, 403):
+        # The endpoint is there and wants a credential. That is "up, needs
+        # a key", which is a different thing from "not installed".
+        return True, status, 0
+    if status != 200:
+        return True, status, 0
+    if isinstance(payload, dict):
+        items = payload.get("data") or payload.get("models") or []
+    elif isinstance(payload, list):
+        items = payload
+    else:
+        items = []
+    return True, status, len(items)
+
+
+def _find_local_servers() -> list[dict]:
+    """Which of the known local servers are running right now."""
+    found = []
+    for spec in KNOWN_LOCAL:
+        up, status, models = _probe(spec["base_url"])
+        found.append({
+            **spec,
+            "running": up,
+            "http": status,
+            "models": models,
+        })
+    return found
+
+
+def _capability_report(mesh: "M.Mesh") -> list[dict]:
+    """What each capability resolves to, and whether that actually works.
+
+    A capability whose default target is switched off, or is installed but
+    not answering, is a hole: the request will fail when it is made, and
+    the failure message will not say why.
+    """
+    report = []
+    caps = sorted(set(list(mesh.defaults.keys()) + list(mesh.policy.keys())))
+    for cap in caps:
+        entry = (mesh.policy.get(cap) or {}).get("primary") or mesh.defaults.get(cap)
+        row = {
+            "capability": cap,
+            "configured": entry or "",
+            "target": None,
+            "resolves": False,
+            "how": "",
+            "problem": "",
+            "kind": "",
+        }
+        if not entry:
+            row["kind"] = "not-configured"
+            row["problem"] = "no default configured"
+            report.append(row)
+            continue
+        target_id = entry.split("/", 1)[0] if "/" in entry else entry
+        if target_id in mesh.disabled_targets:
+            row["kind"] = "not-configured"
+            row["problem"] = (f"default is {target_id}, which is configured but "
+                              f"switched off (enabled: false)")
+            report.append(row)
+            continue
+        if target_id not in mesh.by_id:
+            row["kind"] = "not-configured"
+            row["problem"] = f"default is {target_id}, which is not in the config"
+            report.append(row)
+            continue
+        target = mesh.by_id[target_id]
+        row["target"] = target_id
+        # An address from the shipped example is not a broken target; it
+        # is an unfilled one. Saying "not answering" for it reads as a
+        # fault in the config when the fix is to edit the address.
+        if _is_example_address(target.base_url):
+            row["kind"] = "not-configured"
+            row["problem"] = (f"default is {target_id}, which still has the "
+                              f"example address - point it at your own Tiiny")
+            report.append(row)
+            continue
+        # Is it answering?
+        up, _status, _models = _probe(target.models_url(), timeout=2.0, key=target.key())
+        if not up:
+            row["kind"] = "broken"
+            row["problem"] = f"default is {target_id}, which is not answering"
+            report.append(row)
+            continue
+        try:
+            resolved, _upstream, how = mesh.resolve_capability(cap)
+            row["resolves"] = resolved is not None
+            row["how"] = how
+            row["kind"] = "ok" if resolved is not None else "broken"
+            if resolved is not None:
+                row["target"] = resolved.id
+            else:
+                row["problem"] = (f"default is {target_id} but no model on it "
+                                  f"serves {cap}")
+        except Exception as exc:
+            row["problem"] = f"could not resolve: {exc}"
+        report.append(row)
+    return report
+
+
+def _print_target_table(mesh: "M.Mesh", local: list[dict]) -> None:
+    print("CONFIGURED TARGETS")
+    print("-" * 78)
+    if not mesh.targets and not mesh.disabled_targets:
+        print("  (no targets configured)")
+    for t in mesh.targets:
+        up, status, models = _probe(t.models_url(), timeout=2.0, key=t.key())
+        if not up:
+            mark = "DOWN"
+        elif status in (401, 403):
+            mark = "KEY?"
+        else:
+            mark = "up"
+        print(f"  {t.id:14s} {mark:5s} {str(models) + ' model(s)':14s} {t.base_url}")
+    if mesh.disabled_targets:
+        print()
+        print("SWITCHED OFF (configured, but not part of the mesh)")
+        for tid in mesh.disabled_targets:
+            spec = (mesh.raw.get("targets") or {}).get(tid) or {}
+            print(f"  {tid:14s} off    {' '.join([]):14s} {spec.get('base_url', '')}")
+    print()
+    print("LOCAL SERVERS ON THIS MACHINE")
+    print("-" * 78)
+    for entry in local:
+        if entry["running"]:
+            print(f"  {entry['id']:14s} found  {str(entry['models']) + ' model(s)':14s} {entry['base_url']}")
+    for entry in local:
+        if not entry["running"]:
+            print(f"  {entry['id']:14s} -     {'(not running)':14s} {entry['base_url']}")
+
+
+def _print_capabilities(report: list[dict]) -> bool:
+    """Print the capability table. Returns True when nothing is actually broken.
+
+    Two kinds of not-working are reported differently, because they have
+    different fixes. A capability pointing at the shipped example address
+    is UNFILLED: the reader has not pointed the mesh at their own box yet.
+    A capability pointing at a real box that is not answering is BROKEN:
+    the reader has something to start or fix.
+
+    Reporting both as "PROBLEM" makes a newcomer's first run look like a
+    fault in the config, when the config is exactly right for someone who
+    has not filled it in yet.
+    """
+    print()
+    print("CAPABILITIES")
+    print("-" * 78)
+    unfilled = []
+    broken = []
+    for row in report:
+        if row["resolves"]:
+            print(f"  {row['capability']:12s} -> {row['target']:12s} ({row['how']})")
+        elif row.get("kind") == "not-configured":
+            unfilled.append(row)
+            print(f"  {row['capability']:12s} -> {'-':12s} NOT SET UP: {row['problem']}")
+        else:
+            broken.append(row)
+            print(f"  {row['capability']:12s} -> {'-':12s} BROKEN: {row['problem']}")
+    return not broken
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="tiiny-mesh doctor")
+    parser.add_argument("--config", default=None,
+                        help="the mesh config to check (default: the standard one)")
+    parser.add_argument("--add", default="",
+                        help="add a local server by id (ollama, ogad, lmstudio)")
+    parser.add_argument("--enable", default="",
+                        help="switch a configured target on")
+    parser.add_argument("--disable", default="",
+                        help="switch a configured target off")
+    parser.add_argument("--write", action="store_true",
+                        help="save the changes to the config file")
+    parser.add_argument("--json", action="store_true",
+                        help="print the report as JSON")
+    args = parser.parse_args(argv)
+
+    config_path = Path(args.config).expanduser() if args.config else Path(M.DEFAULT_CONFIG)
+    if not config_path.exists():
+        print(f"no mesh config at {config_path}")
+        print("copy config.example.json to config.json and edit it")
+        return 1
+
+    # Load the credentials. Hermes keeps them in its dotenv file rather
+    # than in the process environment, so without this every target that
+    # needs a key is probed unauthenticated and reported as down.
+    M.load_env()
+
+    # Load without filtering, so the doctor can see the switched-off ones.
+    mesh = M.Mesh.load(config_path)
+    raw_targets = dict((mesh.raw.get("targets") or {}))
+
+    local = _find_local_servers()
+    changed = False
+
+    if args.add:
+        spec = next((e for e in KNOWN_LOCAL if e["id"] == args.add), None)
+        if spec is None:
+            print(f"unknown local server {args.add!r}. Known: "
+                  + ", ".join(e["id"] for e in KNOWN_LOCAL))
+            return 2
+        entry = next((e for e in local if e["id"] == args.add), None)
+        if entry and not entry["running"]:
+            print(f"{spec['name']} is not answering at {spec['base_url']}.")
+            print("start it, then run this again")
+            return 1
+        if args.add in raw_targets:
+            print(f"{args.add} is already in the config")
+            return 0
+        new_spec = {
+            "kind": spec["kind"],
+            "base_url": spec["base_url"],
+            "priority": spec["priority"],
+            "capabilities": list(spec["capabilities"]),
+            "note": spec["note"],
+            "enabled": True,
+        }
+        if spec["id"] == "ogad":
+            new_spec["key_env"] = ""
+        raw_targets[args.add] = new_spec
+        changed = True
+        print(f"added {args.add} ({spec['name']}) at {spec['base_url']}")
+
+    if args.enable:
+        if args.enable not in raw_targets:
+            print(f"{args.enable} is not in the config")
+            return 1
+        raw_targets[args.enable]["enabled"] = True
+        changed = True
+        print(f"enabled {args.enable}")
+
+    if args.disable:
+        if args.disable not in raw_targets:
+            print(f"{args.disable} is not in the config")
+            return 1
+        raw_targets[args.disable]["enabled"] = False
+        changed = True
+        print(f"disabled {args.disable}")
+
+    if changed:
+        doc = dict(mesh.raw)
+        doc["targets"] = raw_targets
+        if args.write:
+            saved = _save(config_path, doc)
+            if not saved.get("ok"):
+                print(f"could not save: {saved.get('error')}")
+                return 1
+            print(f"wrote {config_path}")
+            mesh = M.Mesh.load(config_path)
+        else:
+            print("(not written - pass --write to save)")
+            # Reload so the report shows the proposed state.
+            import tempfile
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+                json.dump(doc, fh)
+                tmp = fh.name
+            mesh = M.Mesh.load(tmp)
+            os.unlink(tmp)
+
+    local = _find_local_servers()
+    report = _capability_report(mesh)
+    unfilled = [r for r in report if r.get("kind") == "not-configured"]
+
+    if args.json:
+        print(json.dumps({
+            "config": str(config_path),
+            "targets": [
+                {"id": t.id, "kind": t.kind, "url": t.base_url,
+                 "enabled": True} for t in mesh.targets
+            ],
+            "disabled": mesh.disabled_targets,
+            "local_servers": local,
+            "capabilities": report,
+        }, indent=2))
+        return 0
+
+    print()
+    print("=" * 78)
+    print(f"  TiinyMesh doctor - {config_path}")
+    print("=" * 78)
+    print()
+    _print_target_table(mesh, local)
+    ok = _print_capabilities(report)
+
+    print()
+    if not ok:
+        print("Some capabilities will fail as configured. The messages above say why.")
+    elif unfilled:
+        print("Nothing is broken. Some capabilities are not set up yet - the "
+              "example config still has placeholder addresses.")
+        print("Edit them, or run 'tiiny-mesh doctor --add <name> --write' to "
+              "add a local server that is already running.")
+    found = [e["id"] for e in local if e["running"]]
+    if found:
+        missing = [e for e in found if e not in mesh.by_id]
+        if missing:
+            print()
+            print("Local servers running but not in the mesh: "
+                  + ", ".join(missing))
+            print("  add one with:  tiiny-mesh doctor --add "
+                  + missing[0] + " --write")
+    return 0 if ok else 1
+
+
+def _save(path: Path, doc: dict) -> dict:
+    """Write the config atomically."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        tmp.replace(path)
+        return {"ok": True}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
