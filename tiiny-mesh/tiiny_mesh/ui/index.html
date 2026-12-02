@@ -1732,41 +1732,50 @@ input.control[type="password"] {
    once buried two of them under the fold. Tabs are page-level
    navigation, so they get their own bar rather than borrowing the
    segmented-control look of the fallback toggle. */
+/* The tab bar sits over the background image, so it needs to read as a
+   control rather than a line of text. It gets its own surface, and the
+   selected tab is a filled pill - the same language as the segmented
+   fallback toggle elsewhere in the page. */
 .tabbar {
-  display: flex;
-  gap: 2px;
+  display: inline-flex;
+  gap: 3px;
   margin-top: 18px;
-  border-bottom: 1px solid var(--tm-border, #212a3c);
+  padding: 4px;
+  background: var(--tm-surface-2, #161b28);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: 11px;
   overflow-x: auto;
   scrollbar-width: none;
+  max-width: 100%;
 }
 .tabbar::-webkit-scrollbar { display: none; }
 
 .tab {
   appearance: none;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--tm-muted, #98a3b8);
+  color: var(--tm-fg, #e9edf7);
   font-family: inherit;
   font-size: var(--tm-step-0, 13px);
-  font-weight: 560;
+  font-weight: 620;
   letter-spacing: 0.01em;
-  padding: 11px 16px 12px;
-  margin-bottom: -1px;
-  border-bottom: 2px solid transparent;
+  padding: 9px 18px;
+  border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  opacity: 0.62;
+  transition: opacity 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
-.tab:hover { color: var(--tm-fg, #e9edf7); }
+.tab:hover { opacity: 0.9; }
 .tab:focus-visible {
   outline: 2px solid var(--tm-accent, #5b8cff);
-  outline-offset: -2px;
-  border-radius: var(--tm-radius-sm, 9px) var(--tm-radius-sm, 9px) 0 0;
+  outline-offset: 1px;
 }
 .tab[aria-selected="true"] {
-  color: var(--tm-fg, #e9edf7);
-  border-bottom-color: var(--tm-accent, #5b8cff);
+  opacity: 1;
+  background: var(--tm-accent-soft, rgba(91, 140, 255, 0.16));
+  border-color: var(--tm-accent-line, rgba(91, 140, 255, 0.42));
+  color: var(--tm-accent-text, #ffffff);
 }
 .tab .tab-badge {
   margin-left: 7px;
