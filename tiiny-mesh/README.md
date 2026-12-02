@@ -145,6 +145,12 @@ GET  /mesh/fallback            current cloud fallback status
 POST /mesh/fallback            toggle fallback between openrouter and minimax
 GET  /mesh/readme              styled HTML view of documentation
 
+# Reservations - who has which Tiiny, and for how long
+GET    /mesh/reservations      every live reservation: box, agent, purpose, time left
+GET    /mesh/availability      per Tiiny: free, reserved (by whom, for how long), or busy
+POST   /mesh/reservations      reserve one or more Tiiny boxes, all-or-nothing
+DELETE /mesh/reservations/<id> release a reservation early (add ?force=1 to override)
+
 # Control Panel UI
 GET    /ui                     single-file dashboard page
 GET    /mesh/ui                aggregated status payload for the UI
@@ -154,6 +160,59 @@ GET    /ui/background          custom dashboard background image
 POST   /ui/background          upload custom background
 DELETE /ui/background          remove custom background
 ```
+
+---
+
+## Reserving a Tiiny
+
+Two agents that both load models onto the same box evict each other. The
+device has no opinion about this - it serves whoever asks - so the
+coordination has to live above it, and the mesh is the natural place,
+because it is the one thing every agent already talks to.
+
+"Is this Tiiny busy?" and "has an agent claimed it?" are different
+questions. A box can be idle between two of an agent's jobs, and in that
+gap another agent will load a model onto it and evict the first agent's
+resident model. That failure is quiet: the work does not error, it just
+starts returning garbage or timing out.
+
+So an agent can claim a box for a period, and the mesh will not route
+other agents' work onto it.
+
+```sh
+tiiny-reserve --list                              # what is free, and who has what
+tiiny-reserve --any --for 20m --task "reindex"    # take a free box
+tiiny-reserve --device tiiny-ant --minutes 30     # take a named box
+tiiny-reserve --release <id>                      # give it back early
+```
+
+Three properties worth knowing:
+
+- **All or nothing.** Asking for two boxes when one is taken gets you
+  neither. Half a reservation is worse than none, because you do not know
+  you have it.
+- **A reservation expires.** It is a TTL marker, so an agent that crashes
+  does not hold a box for ever. `--force` is the operator's way out when
+  the holder is known to be gone.
+- **Only Tiiny boxes.** The mesh also routes to local servers and cloud
+  APIs. Neither is an exclusive finite resource, and promising exclusivity
+  the mesh cannot deliver would be a lie an agent then decides on.
+
+**Identity, not authentication.** The agent name arrives in the
+`X-Tiiny-Agent` header - it says *who*, not *whether to trust*. The mesh
+key still says whether to trust. This protects a box from collisions
+between cooperating agents, not from an adversary.
+
+**Enforcement.** A reserved box is not offered to anybody but its holder,
+and the refusal says who has it and how long is left, so the caller can
+wait rather than give up:
+
+```
+the only Tiiny that can serve 'tiiny-ant/Qwen3.6-35B-A3B' is reserved by pax for 891s
+```
+
+A request for a model that another box can serve is simply routed there.
+Only a request the reserved box alone can serve is refused.
 
 ---
 

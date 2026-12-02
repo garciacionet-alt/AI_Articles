@@ -493,6 +493,11 @@ class Mesh:
         # every question.
         self._storage_cache: tuple | None = None
         self._find_cache: tuple | None = None
+        # The identity of the caller on whose behalf this mesh is routing.
+        # Set by the gateway from the request's agent header. It decides
+        # whether a reserved Tiiny may be used: the holder may, and nobody
+        # else may.
+        self.agent: str = ""
 
     # -- construction ----------------------------------------------------
     @classmethod
@@ -1006,16 +1011,109 @@ class Mesh:
 
         Used for fallback: if the first target is unreachable, the same
         model on the next target is a better answer than an error.
+
+        A Tiiny box reserved by another agent is excluded. Reserving a box
+        means claiming the right to use it; if the mesh still routed
+        somebody else's work onto it, the reservation would be a suggestion
+        rather than a reservation. The holder is always allowed through -
+        the reservation is theirs.
+
+        The exclusion is by target, so a model that only the reserved box
+        can serve is refused rather than silently moved. ``self.agent`` is
+        the identity of the caller; it is empty when nobody claimed one,
+        and an unidentified caller is not the holder of anything.
         """
         if "/" in model and model.split("/", 1)[0] in self.by_id:
             tid, upstream = model.split("/", 1)
-            return [(self.by_id[tid], upstream)]
+            target = self.by_id[tid]
+            if target.kind == "tiiny" and not self._may_use(target.id):
+                return []
+            return [(target, upstream)]
 
         out = []
         for r in sorted((r for r in self.available() if r["model_id"] == model),
                         key=lambda r: self.by_id[r["target"]].priority):
-            out.append((self.by_id[r["target"]], r["model_id"]))
+            target = self.by_id[r["target"]]
+            if target.kind == "tiiny" and not self._may_use(target.id):
+                continue
+            out.append((target, r["model_id"]))
         return out
+
+    def _may_use(self, target_id: str) -> bool:
+        """May this caller use this Tiiny right now?
+
+        False when the box is reserved by somebody else. True when it is
+        free, when the caller holds the reservation, or when the mesh
+        cannot read the reservation state - a mesh that cannot see the
+        file must not refuse work, because that is a deadlock, not a
+        safety measure.
+        """
+        try:
+            import reservations as RESV
+        except Exception:
+            return True
+        try:
+            entry = RESV.for_device(target_id)
+        except Exception:
+            return True
+        if entry is None:
+            return True
+        owner = str(entry.get("owner") or "")
+        if not owner:
+            return True
+        if owner == str(self.agent or ""):
+            return True
+        # The caller named nobody, or named somebody else.
+        return False
+
+    def _blocked_by_reservation(self, model: str) -> dict | None:
+        """Why no target serves this model, when a reservation is the reason.
+
+        Returns None when reservations are not the cause - the caller then
+        reports the ordinary "no target serves model" error, which is the
+        right message when the model simply does not exist anywhere.
+        """
+        try:
+            import reservations as RESV
+        except Exception:
+            return None
+        try:
+            entries = RESV.active()
+        except Exception:
+            return None
+        if not entries:
+            return None
+        blocked = []
+        for entry in entries:
+            for device in entry.get("devices") or [entry.get("device")]:
+                if not device:
+                    continue
+                owner = str(entry.get("owner") or "")
+                if owner and owner == str(self.agent or ""):
+                    continue
+                blocked.append(entry)
+        if not blocked:
+            return None
+        first = blocked[0]
+        who = first.get("owner") or "another agent"
+        left = int(first.get("expires_in") or 0)
+        where = ", ".join(
+            str(e.get("device")) for e in blocked[:4])
+        return {
+            "error": f"the only Tiiny that can serve {model!r} is reserved by {who} for {left}s",
+            "detail": (f"reserved box(es): {where}. The reservation expires in "
+                       f"{left}s; retry then, or ask the holder to release it."),
+            "reservations": blocked,
+        }
+
+    def reserved_targets(self) -> list[dict]:
+        """The live reservations, for callers that want to explain a refusal."""
+        try:
+            import reservations as RESV
+
+            return RESV.active()
+        except Exception:
+            return []
 
     def borrow(self, target: Target, model: str) -> dict:
         """Load a model that is downloaded but not running, and note that we did.
@@ -1126,6 +1224,19 @@ class Mesh:
         tried: list[str] = []
         last: dict = {"ok": False, "error": "no target serves model " + repr(want)}
         borrow_info: dict = {}
+
+        # A reservation can be the reason there is no target. Saying so is
+        # the difference between an agent that waits and one that gives up:
+        # "tiiny-ant is reserved by pax for 240s" is actionable, and
+        # "no target serves model" is not.
+        blocked = self._blocked_by_reservation(want)
+        if blocked:
+            last = {
+                "ok": False,
+                "error": blocked["error"],
+                "detail": blocked["detail"],
+                "reserved": blocked["reservations"],
+            }
 
         for target, upstream in self.candidates_for(want):
             tried.append(target.id)

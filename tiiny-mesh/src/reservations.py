@@ -1,0 +1,350 @@
+"""reservations.py — who has which Tiiny, and for how long.
+
+A Tiiny has one shared NPU pool. Two agents that both load models onto the
+same box will evict each other: the second load frees the NPU share the
+first one was using, and the first agent's work dies mid-flight. The
+device has no opinion about this — it serves whoever asks — so the
+coordination has to live above it.
+
+This module is that coordination, and it lives inside TiinyMesh on
+purpose. The mesh is the only thing every agent already talks to, so
+making the mesh the authority means an agent asks the question it is
+already asking ("where do I run this?") and gets the answer it needs:
+"that box is reserved by someone else for another 6 minutes, here is a
+free one."
+
+Three states, and they are different questions:
+
+  * **reserved** — an agent has claimed the box for a period. It may be
+    idle right now. This is a claim on the right to use it.
+  * **busy** — the box is actually computing. The device says so, in its
+    own ``occupants`` array, and the mesh samples it in ``activity.py``.
+  * **free** — neither of the above.
+
+A reservation is a TTL marker: it names the holder, the purpose, and an
+expiry. It does not outlive its TTL, so a crashed agent cannot hold a box
+forever. The state is a single JSON file written atomically and guarded by
+an advisory lock, so two agents reserving at the same moment cannot both
+win the same box.
+
+Only Tiiny boxes can be reserved. The mesh also routes to local servers
+on the Mac and to cloud APIs; neither is an exclusive finite resource the
+way an appliance's NPU is, and pretending otherwise would make the
+availability report lie.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+#: Where the reservations live. Next to the mesh config and the holds,
+#: because it is the same class of thing: shared mesh state.
+RESERVATIONS_DIR = Path(
+    os.environ.get("TIINY_RESERVATIONS_DIR", Path.home() / ".hermes" / "mesh")
+)
+RESERVATIONS_FILE = RESERVATIONS_DIR / "reservations.json"
+
+#: The longest a reservation may last. A day. Long enough for a real job,
+#: short enough that a forgotten reservation does not strand a box for ever.
+MAX_TTL = 24 * 60 * 60
+
+#: The shortest. Below this a reservation is just a race, and races are
+#: better served by the lock.
+MIN_TTL = 30
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _ensure_dir() -> None:
+    RESERVATIONS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(RESERVATIONS_DIR, 0o700)
+    except OSError:
+        pass
+
+
+def _read() -> dict:
+    """The whole reservation file, or an empty structure."""
+    try:
+        doc = json.loads(RESERVATIONS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"reservations": []}
+    if not isinstance(doc, dict):
+        return {"reservations": []}
+    doc.setdefault("reservations", [])
+    return doc
+
+
+def _write(doc: dict) -> None:
+    """Write atomically: temp file, then rename. A reader never sees half."""
+    _ensure_dir()
+    tmp = RESERVATIONS_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(RESERVATIONS_FILE)
+
+
+def _lock():
+    """An advisory lock on the reservations file.
+
+    Two agents reserving the same box at the same moment must not both
+    succeed, so the read-modify-write is serialised by the kernel. The
+    lock is advisory and non-blocking here: the caller retries.
+
+    ``fcntl`` is POSIX (macOS and Linux). Windows has no ``fcntl``; the
+    ``msvcrt`` branch is the equivalent, and the module stays importable
+    there even though the mesh's own runtime is not Windows-native yet.
+    """
+    _ensure_dir()
+    lock_path = RESERVATIONS_DIR / "reservations.lock"
+    fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except ImportError:  # pragma: no cover - Windows
+        try:
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return fd
+        except OSError:
+            os.close(fd)
+            raise
+    except OSError:
+        os.close(fd)
+        raise
+
+
+def _unlock(fd: int) -> None:
+    try:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except ImportError:  # pragma: no cover - Windows
+        try:
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def _expired(entry: dict) -> bool:
+    return _now() >= float(entry.get("expires") or 0)
+
+
+def _public(entry: dict, now: float | None = None) -> dict:
+    """A reservation as an agent sees it."""
+    now = now if now is not None else _now()
+    expires = float(entry.get("expires") or 0)
+    return {
+        "id": entry.get("id"),
+        "device": entry.get("device"),
+        "owner": entry.get("owner"),
+        "purpose": entry.get("purpose"),
+        "models": list(entry.get("models") or []),
+        "created": entry.get("created"),
+        "expires": expires,
+        "expires_in": max(0, int(expires - now)),
+        "expired": expires <= now,
+    }
+
+
+def active() -> list[dict]:
+    """Every live reservation, soonest expiry first."""
+    now = _now()
+    doc = _read()
+    live = [e for e in doc.get("reservations", []) if isinstance(e, dict) and not _expired(e)]
+    live.sort(key=lambda e: float(e.get("expires") or 0))
+    return [_public(e, now) for e in live]
+
+
+def for_device(device: str) -> dict | None:
+    """The live reservation on one device, or None."""
+    for entry in active():
+        if entry.get("device") == device:
+            return entry
+    return None
+
+
+def holder(device: str, agent: str) -> bool:
+    """Is *agent* the current holder of *device*?
+
+    An empty agent name matches nothing: an unidentified caller is not the
+    holder, so a reserved box stays reserved to everybody else.
+    """
+    if not agent:
+        return False
+    entry = for_device(device)
+    if entry is None:
+        return False
+    return str(entry.get("owner") or "") == str(agent)
+
+
+def reserve(devices: list[str], owner: str, ttl: int = 900,
+            purpose: str = "", models: list[str] | None = None,
+            retry: int = 40) -> tuple[dict | None, str]:
+    """Reserve one or more Tiiny boxes, all or nothing.
+
+    Returns ``(reservation, error)``. ``reservation`` is None on failure.
+
+    All-or-nothing is the point: an agent that asked for two boxes and got
+    one is worse off than an agent that got none, because it now holds half
+    of what it needs and does not know it.
+    """
+    owner = (owner or "").strip()
+    if not owner:
+        return None, "a reservation needs an owner - who is asking?"
+    wanted = [d for d in (devices or []) if d]
+    if not wanted:
+        return None, "a reservation needs at least one device"
+
+    ttl = int(ttl or 0)
+    if ttl < MIN_TTL:
+        ttl = MIN_TTL
+    if ttl > MAX_TTL:
+        ttl = MAX_TTL
+
+    for attempt in range(max(1, retry)):
+        fd = None
+        try:
+            fd = _lock()
+        except OSError:
+            time.sleep(0.05)
+            continue
+        try:
+            doc = _read()
+            entries = [e for e in doc.get("reservations", []) if isinstance(e, dict)]
+            live = [e for e in entries if not _expired(e)]
+
+            # A conflict is only a conflict when somebody ELSE holds the
+            # box. The holder reserving again is extending, not colliding:
+            # it takes the same entry and moves its expiry, so a box does
+            # not collect a stack of reservations from one agent.
+            mine = []
+            theirs = []
+            for e in live:
+                holder = str(e.get("owner") or "")
+                (mine if holder == owner else theirs).append(e)
+            if theirs:
+                held = ", ".join(
+                    f"{c['device']} by {c['owner']} for {c['expires_in']}s"
+                    for c in (_public(e) for e in theirs))
+                return None, f"already reserved: {held}"
+
+            now = _now()
+            if mine:
+                # Extend the holder's own reservation rather than adding a
+                # second one for the same box.
+                for e in mine:
+                    e["expires"] = now + ttl
+                    if purpose:
+                        e["purpose"] = purpose
+                    if models:
+                        e["models"] = list(models)
+                doc["reservations"] = entries
+                _write(doc)
+                return _public(mine[0], now), ""
+
+            entry = {
+                "id": uuid.uuid4().hex[:12],
+                "device": wanted[0] if len(wanted) == 1 else wanted,
+                "devices": wanted,
+                "owner": owner,
+                "purpose": purpose or "",
+                "models": list(models or []),
+                "created": now,
+                "expires": now + ttl,
+            }
+            entries.append(entry)
+            doc["reservations"] = entries
+            _write(doc)
+            return _public(entry, now), ""
+        finally:
+            if fd is not None:
+                _unlock(fd)
+
+    return None, "could not take the reservations lock - another agent is reserving right now"
+
+
+def release(reservation_id: str, owner: str = "", force: bool = False) -> tuple[bool, str]:
+    """Release a reservation early.
+
+    Only the holder may release its own reservation, unless *force*. The
+    force path exists for the operator: a crashed agent's reservation has
+    a TTL, but waiting out a 20-minute TTL to unblock a box is not a good
+    answer when you know the agent is gone.
+    """
+    reservation_id = (reservation_id or "").strip()
+    if not reservation_id:
+        return False, "no reservation id given"
+    owner = (owner or "").strip()
+
+    fd = None
+    for attempt in range(40):
+        try:
+            fd = _lock()
+            break
+        except OSError:
+            time.sleep(0.05)
+    if fd is None:
+        return False, "could not take the reservations lock"
+
+    try:
+        doc = _read()
+        entries = [e for e in doc.get("reservations", []) if isinstance(e, dict)]
+        keep = []
+        found = None
+        for e in entries:
+            if e.get("id") == reservation_id:
+                found = e
+                continue
+            keep.append(e)
+        if found is None:
+            return False, f"no reservation {reservation_id}"
+        if owner and not force and str(found.get("owner") or "") != owner:
+            return False, f"{reservation_id} belongs to {found.get('owner')}, not {owner}"
+        doc["reservations"] = keep
+        _write(doc)
+        return True, f"released {reservation_id} ({found.get('device')})"
+    finally:
+        _unlock(fd)
+
+
+def purge_expired() -> int:
+    """Drop expired reservations from the file. Returns how many went."""
+    fd = None
+    for attempt in range(40):
+        try:
+            fd = _lock()
+            break
+        except OSError:
+            time.sleep(0.05)
+    if fd is None:
+        return 0
+    try:
+        doc = _read()
+        entries = [e for e in doc.get("reservations", []) if isinstance(e, dict)]
+        live = [e for e in entries if not _expired(e)]
+        removed = len(entries) - len(live)
+        if removed:
+            doc["reservations"] = live
+            _write(doc)
+        return removed
+    finally:
+        _unlock(fd)

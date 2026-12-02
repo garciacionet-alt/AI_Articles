@@ -37,6 +37,7 @@ import mesh_amc  # noqa: E402
 import openrouter  # noqa: E402
 import minimax_quota  # noqa: E402
 import activity  # noqa: E402
+import reservations as RESV  # noqa: E402
 
 #: The live activity monitor. One per gateway process; the sampler
 #: thread fills it and the read routes serve from it. Created below,
@@ -326,6 +327,119 @@ def _post_raw(url: str, bearer: str, body: bytes, ctype: str, timeout: int = 60)
         except Exception:
             return status, raw.decode("utf-8", "replace"), {}
     return status, raw, {}
+
+
+
+# --------------------------------------------------------------------------
+# Reservations — who has which Tiiny
+# --------------------------------------------------------------------------
+
+def _caller_agent(handler) -> str:
+    """The agent identity behind a request.
+
+    The mesh key says "this is a trusted client". It does not say who that
+    client is. The agent name does, and it arrives as a header, because the
+    router plugin sets it on every request it makes.
+
+    Identity is not authentication: anybody holding the mesh key can claim
+    any name. That is fine here. The reservation protects a box from
+    accidental collisions between cooperating agents, not from an adversary.
+    """
+    name = handler.headers.get("X-Tiiny-Agent") or ""
+    if not name:
+        # A query parameter is the fallback for clients that cannot set
+        # headers (a curl in a terminal, a browser test).
+        q = handler.path.split("?", 1)[1] if "?" in handler.path else ""
+        for part in q.split("&"):
+            if part.startswith("agent="):
+                name = unquote_plus(part[len("agent="):])
+                break
+    return name.strip()
+
+
+def _availability(m) -> dict:
+    """Per-Tiiny state: reserved by whom, or busy, or free.
+
+    Three different questions, answered from three places:
+
+      * **reserved** - the mesh's own reservation file. A claim on the right
+        to use the box, whether or not it is computing right now.
+      * **busy** - the device's own ``occupants`` array, sampled by
+        ``activity.py``. Proof that something is actually running.
+      * **free** - neither.
+
+    Only Tiiny boxes are listed. The mesh also routes to local servers on
+    the Mac and to cloud APIs; neither is an exclusive finite resource, and
+    calling them "free" would imply a reservation they cannot honour.
+    """
+    holds = {}
+    try:
+        import mesh_watchdog
+
+        holds = mesh_watchdog.list_holds()
+    except Exception:
+        holds = {}
+
+    live_reservations = RESV.active()
+    by_device = {}
+    for entry in live_reservations:
+        for device in entry.get("devices") or [entry.get("device")]:
+            if device:
+                by_device[device] = entry
+
+    # Live occupancy, as far as the sampler knows it. The monitor returns
+    # {"targets": [ {...per box...} ]}, so it is indexed by device.
+    occupancy = {}
+    try:
+        snapshot = ACTIVITY.snapshot() if ACTIVITY else {}
+        for entry in (snapshot or {}).get("targets") or []:
+            device = entry.get("target") or entry.get("device")
+            if device:
+                occupancy[device] = entry
+    except Exception:
+        occupancy = {}
+
+    out = []
+    for target in m.targets:
+        if target.kind != "tiiny":
+            continue
+        device = target.id
+        reservation = by_device.get(device)
+        hold = holds.get(device)
+        row = {
+            "device": device,
+            "address": target.admin_url or target.base_url,
+            "state": "free",
+            "reserved_by": None,
+            "reserved_for": 0,
+            "purpose": None,
+            "held_models": list((hold or {}).get("models") or []),
+            "busy": False,
+            "active_requests": 0,
+        }
+        if reservation:
+            row["state"] = "reserved"
+            row["reserved_by"] = reservation.get("owner")
+            row["reserved_for"] = reservation.get("expires_in", 0)
+            row["purpose"] = reservation.get("purpose") or ""
+            row["reservation_id"] = reservation.get("id")
+        # Live occupancy can make a reserved box "busy" as well.
+        live = occupancy.get(device) or {}
+        requests = int(live.get("active_requests") or 0)
+        util = live.get("util_percent")
+        row["util_percent"] = util
+        row["active_requests"] = requests
+        if live.get("busy") or requests:
+            row["busy"] = True
+            if row["state"] == "free":
+                row["state"] = "busy"
+        out.append(row)
+
+    return {
+        "targets": out,
+        "reservations": live_reservations,
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -689,6 +803,20 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, m.pools())
             return
 
+        if path in ("/mesh/reservations", "/reservations"):
+            # Who holds which Tiiny, and for how much longer.
+            self._send(200, {"reservations": RESV.active(),
+                              "agent": _caller_agent(self)})
+            return
+
+        if path in ("/mesh/availability", "/availability"):
+            # Per-box state: reserved, busy, or free. The answer an agent
+            # asks before it dispatches work to a device.
+            payload = _availability(m)
+            payload["agent"] = _caller_agent(self)
+            self._send(200, payload)
+            return
+
         if path in ("/mesh/activity", "/activity"):
             # Live "is this box working right now" telemetry. Served from
             # the sampler's rolling history, so the panel can draw a
@@ -710,6 +838,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = self.path.split("?")[0].rstrip("/")
         m = _load_mesh()
+        # Who is asking - see do_GET. The agent header decides whether a
+        # reserved Tiiny may be used for this request.
+        m.agent = _caller_agent(self)
 
         if path == "/mesh/fallback":
             b = self._body()
@@ -918,6 +1049,47 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, m.lifecycle(target, model, action))
             return
 
+        if path in ("/mesh/reservations", "/reservations"):
+            b = self._body()
+            agent = str(b.get("agent") or "").strip() or _caller_agent(self)
+            devices = b.get("devices")
+            if not devices:
+                one = b.get("device")
+                devices = [one] if one else []
+            if isinstance(devices, str):
+                devices = [devices]
+            devices = [str(d).strip() for d in devices if str(d).strip()]
+
+            # Only Tiiny boxes can be reserved. A cloud endpoint or a local
+            # server is not an exclusive finite resource, and promising
+            # exclusivity the mesh cannot deliver would be a lie the agent
+            # then makes decisions on.
+            known = {t.id for t in m.targets if t.kind == "tiiny"}
+            unknown = [d for d in devices if d not in known]
+            if unknown:
+                self._send(400, {"error": "not a reservable Tiiny box",
+                                 "unknown": unknown,
+                                 "reservable": sorted(known)})
+                return
+            if not devices:
+                self._send(400, {"error": "no device given",
+                                 "reservable": sorted(known)})
+                return
+
+            try:
+                ttl = int(b.get("ttl") or b.get("seconds") or 900)
+            except (TypeError, ValueError):
+                ttl = 900
+            reservation, error = RESV.reserve(
+                devices, agent, ttl=ttl,
+                purpose=str(b.get("purpose") or b.get("task") or ""),
+                models=list(b.get("models") or []))
+            if reservation is None:
+                self._send(409, {"error": error})
+                return
+            self._send(201, {"reservation": reservation})
+            return
+
         if path in ("/v1/chat/completions", "/chat/completions"):
             b = self._body()
             want = b.get("model") or ""
@@ -945,6 +1117,13 @@ class Handler(BaseHTTPRequestHandler):
         m = _load_mesh()
         if path in ("/ui/background", "/mesh/background"):
             self._send(200, m.clear_background())
+            return
+        if path.startswith("/mesh/reservations/") or path.startswith("/reservations/"):
+            rid = path.rsplit("/", 1)[-1]
+            agent = _caller_agent(self)
+            force = "force=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
+            ok, message = RESV.release(rid, agent, force=force)
+            self._send(200 if ok else 409, {"ok": ok, "message": message})
             return
         self._send(404, {"error": "not found", "path": path})
 
