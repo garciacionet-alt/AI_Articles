@@ -2763,18 +2763,19 @@ input.control[type="password"] {
     }
 
     card.reserve.textContent = "";
-    // A hold is the router pinning a model on the box. It is not a
-    // reservation - that is the mesh's own claim file, and the two cards
-    // that show them must not use the same word.
+    // The router pinning a model on the box is NOT a reservation - that
+    // is the mesh's own claim file. "model hold: none" sitting directly
+    // above "RESERVED by someone" reads as a contradiction, so this row
+    // names the mechanism instead of borrowing the word.
     if (entry.held_by) {
-      card.reserve.appendChild(make("span", "act-k", "model hold"));
+      card.reserve.appendChild(make("span", "act-k", "pinned by router"));
       card.reserve.appendChild(make("span", "act-v", entry.held_by));
       if ((entry.held_models || []).length) {
         card.reserve.appendChild(make("span", "act-desc", entry.held_models.join(", ")));
       }
     } else {
-      card.reserve.appendChild(make("span", "act-k", "model hold"));
-      card.reserve.appendChild(make("span", "act-v dim", "none"));
+      card.reserve.appendChild(make("span", "act-k", "pinned by router"));
+      card.reserve.appendChild(make("span", "act-v dim", "nothing pinned"));
     }
   }
 
@@ -4335,9 +4336,9 @@ input.control[type="password"] {
         if (r.purpose) row("for", r.purpose);
         if (r.reserved_for) row("expires in", formatDuration(r.reserved_for));
       } else if (r.busy) {
-        row("claim", "none - in use, not reserved");
+        row("claim it", "not reserved - the box is in use");
       } else {
-        row("claim", "none");
+        row("claim it", "tiiny-reserve --device " + r.device + " --minutes 10");
       }
       card.appendChild(table);
       grid.appendChild(card);
