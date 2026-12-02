@@ -71,6 +71,33 @@ def test_idrive_probe():
     assert res["state"] == "down", res
     assert res["error"] is not None
 
+def test_idrive_present_path_is_not_a_missing_mount():
+    """A path that exists is available, whether or not it is a mount.
+
+    The original rule was "a configured path that is not mounted is
+    down". iCloud Drive is a folder the file provider manages and is
+    never a mount point, so that rule reported a perfectly healthy
+    shared filesystem as broken.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        real = pathlib.Path(td) / "shared"
+        real.mkdir()
+        (real / "note.md").write_text("hello", encoding="utf-8")
+
+        res = mesh_amc.probe_idrive([str(real)])
+        assert res["state"] == "up", res
+        assert res["error"] is None, res
+        assert "mount" in res["summary"] or "path" in res["summary"], res["summary"]
+
+def test_idrive_missing_among_present_is_degraded():
+    """One good path and one bad path is degraded, not down."""
+    with tempfile.TemporaryDirectory() as td:
+        real = pathlib.Path(td) / "shared"
+        real.mkdir()
+        res = mesh_amc.probe_idrive([str(real), "/nonexistent/path/for/idrive/test"])
+        assert res["state"] == "degraded", res
+        assert res["error"] is not None, res
+
 def test_collect():
     res = mesh_amc.collect({"force": True})
     assert res["object"] == "list"
@@ -81,6 +108,8 @@ def test_collect():
 fails += t("engraphis probe states", test_engraphis_probe)
 fails += t("obsidian probe states", test_obsidian_probe)
 fails += t("idrive probe states", test_idrive_probe)
+fails += t("idrive present path is not a missing mount", test_idrive_present_path_is_not_a_missing_mount)
+fails += t("idrive missing among present is degraded", test_idrive_missing_among_present_is_degraded)
 fails += t("collect aggregation", test_collect)
 
 print("FAILURES:", fails)

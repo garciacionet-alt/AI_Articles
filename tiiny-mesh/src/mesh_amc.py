@@ -12,7 +12,10 @@ Standard library only.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
+import tempfile
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -218,8 +221,70 @@ def probe_obsidian(vault_path: str | Path) -> dict:
     }
 
 
+def _is_icloud_path(p: Path) -> bool:
+    """Is this path inside the iCloud Drive the host keeps in step?
+
+    iCloud Drive is not a mounted volume - it is a folder the file
+    provider manages - so the ordinary "is it mounted" question does
+    not apply to it, and answering "no" would report a perfectly
+    healthy filesystem as broken.
+    """
+    root = Path.home() / "Library" / "Mobile Documents" / "CloudDocs"
+    try:
+        p.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def _materialised(path: Path, sample: int = 40, depth: int = 3) -> tuple[int, int]:
+    """How many of the files under a path are actually on this machine.
+
+    A file the system has not fetched yet is a placeholder: it is
+    listed, but its contents live on the far side. Calling the drive
+    healthy while its files are still elsewhere is a lie an agent could
+    act on, so this counts the placeholders.
+
+    The walk is bounded on purpose - a sample answers the question
+    without spending a filesystem scan on every poll.
+    """
+    total = 0
+    placeholders = 0
+    stack = [(path, 0)]
+    while stack and total < sample:
+        here, level = stack.pop()
+        if level > depth:
+            continue
+        try:
+            entries = list(os.scandir(here))
+        except OSError:
+            continue
+        for entry in entries[:64]:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((Path(entry.path), level + 1))
+                    continue
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            total += 1
+            # UF_DATALESS: the entry exists, the data does not.
+            if getattr(st, "st_flags", 0) & 0x40000000:
+                placeholders += 1
+            if total >= sample:
+                break
+    return total, placeholders
+
+
 def probe_idrive(paths: list[str | Path]) -> dict:
-    """Probe iDrive replicated sandbox filesystem."""
+    """Probe the shared and replicated filesystem.
+
+    A configured path can be a mounted volume or a folder the system
+    keeps in step for us. iCloud Drive is the second kind: it is never
+    a mount point, and it is the thing the AMC vault and the whole
+    shared work product actually live on. So "present" is the test for
+    health, and "mounted" is only one way to be present.
+    """
     if not paths:
         return {
             "id": "idrive",
@@ -227,35 +292,66 @@ def probe_idrive(paths: list[str | Path]) -> dict:
             "role": "shared & replicated sandbox filesystem",
             "state": "not-configured",
             "summary": "not configured on this host",
-            "detail": {"paths": []},
+            "detail": {"paths": ""},
             "error": None,
         }
 
-    mounted = []
+    present = []
     missing = []
+    icloud = False
     for p in paths:
-        sp = str(Path(p).expanduser())
-        if os.path.exists(sp):
-            is_mnt = os.path.ismount(sp)
+        sp = Path(str(p)).expanduser()
+        if sp.exists():
+            entry = {"path": str(sp), "mounted": os.path.ismount(sp)}
             try:
                 st = os.statvfs(sp)
-                free_gb = round((st.f_bavail * st.f_frsize) / (1024**3), 1)
-                total_gb = round((st.f_blocks * st.f_frsize) / (1024**3), 1)
-                mounted.append({"path": sp, "mounted": is_mnt, "free_gb": free_gb, "total_gb": total_gb})
+                entry["free_gb"] = round((st.f_bavail * st.f_frsize) / (1024 ** 3), 1)
+                entry["total_gb"] = round((st.f_blocks * st.f_frsize) / (1024 ** 3), 1)
             except Exception:
-                mounted.append({"path": sp, "mounted": is_mnt})
+                pass
+            if _is_icloud_path(sp):
+                icloud = True
+            present.append(entry)
         else:
-            missing.append(sp)
+            missing.append(str(sp))
 
-    if missing and not mounted:
+    if missing and not present:
         state = "down"
-        summary = f"mount missing ({missing[0]})"
+        summary = f"path missing ({missing[0]})"
     elif missing:
         state = "degraded"
-        summary = f"{len(mounted)} mounted, {len(missing)} missing"
+        summary = f"{len(present)} present, {len(missing)} missing"
     else:
         state = "up"
-        summary = f"{len(mounted)} mount(s) active"
+        mounts = len([e for e in present if e["mounted"]])
+        summary = (f"{len(present)} mount(s) active" if mounts == len(present)
+                   else f"{len(present)} path(s) available")
+
+    detail = {"paths": ", ".join(e["path"] for e in present)}
+    if present and present[0].get("free_gb") is not None:
+        detail["free"] = f"{present[0]['free_gb']} GB of {present[0].get('total_gb')} GB"
+
+    # Sample every configured path, so a list of shared locations is
+    # reported on as a whole.
+    sampled = 0
+    placeholders = 0
+    for entry in present:
+        n, not_here = _materialised(Path(entry["path"]))
+        sampled += n
+        placeholders += not_here
+
+    if icloud:
+        # The path being inside the iCloud Drive is a fact about the
+        # filesystem. The question that matters is whether the files are
+        # actually here - a drive whose contents are still placeholders
+        # is present but not usable.
+        if sampled:
+            detail["files"] = f"{sampled - placeholders} of {sampled} local"
+        if placeholders:
+            state = "degraded"
+            summary = f"iCloud Drive, {placeholders} file(s) not downloaded"
+        else:
+            summary = "iCloud Drive, files local" if sampled else "iCloud Drive"
 
     return {
         "id": "idrive",
@@ -263,9 +359,10 @@ def probe_idrive(paths: list[str | Path]) -> dict:
         "role": "shared & replicated sandbox filesystem",
         "state": state,
         "summary": summary,
-        "detail": {"mounted": mounted, "missing": missing},
+        "detail": detail,
         "error": f"missing paths: {missing}" if missing else None,
     }
+
 
 
 def collect(config: dict | None = None) -> dict:
