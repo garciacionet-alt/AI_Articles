@@ -408,7 +408,17 @@ def choose_model(tier: str, goal: str = "", box: str = tiers.DEFAULT_BOX) -> tup
     if GENERALIST in resident:
         return GENERALIST, f"{tier}→generalist"
 
-    return default_model, tier
+    # Nothing on the box is resident. Ask for the generalist - the model
+    # the device is built to serve - and not the tier's first choice.
+    #
+    # The tier's first choice is a model the ESTATE has, not necessarily
+    # a model THIS box has. A box with nothing resident has not been
+    # loaded with anything, and the tier model may not even be downloaded
+    # on it: the device answers 404 "is not loaded", Hermes treats that as
+    # terminal, and the work hops to the paid provider invisibly. The
+    # generalist is the safest thing to ask for, and the loader will put
+    # it on the box if it is not there already.
+    return GENERALIST, f"{tier}->generalist"
 
 
 def merge_request_overrides(
