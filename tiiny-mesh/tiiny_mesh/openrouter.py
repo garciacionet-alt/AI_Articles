@@ -16,7 +16,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_CACHE = Path.home() / ".hermes" / "mesh" / ".openrouter_credits.json"
-CACHE_TTL = 86400  # 24 hours
+CACHE_TTL = 300  # seconds - the dashboard polls this, so a day-old balance is a broken balance
+
+CREDITS_URL = "https://openrouter.ai/api/v1/credits"
+KEY_URL = "https://openrouter.ai/api/v1/key"
 
 
 def _iso_now() -> str:
@@ -99,7 +102,12 @@ def _http_get(url: str, bearer: str, timeout: int = 15) -> tuple[int, dict | Non
         return 0, None, f"{type(e).__name__}: {e}"
 
 
-def _read_cache(cache_file: Path) -> dict | None:
+def _read_cache(cache_file: Path, max_age: float | None = CACHE_TTL) -> dict | None:
+    """The cached reading, if there is one.
+
+    max_age=None means "any age" - the safety net for when the background
+    refresh has not run yet and the caller must not wait on the network.
+    """
     if not cache_file.exists():
         return None
     try:
@@ -107,7 +115,7 @@ def _read_cache(cache_file: Path) -> dict | None:
         if not isinstance(data, dict):
             return None
         cached_at = data.get("_cached_at", 0)
-        if time.time() - cached_at < CACHE_TTL:
+        if max_age is None or time.time() - cached_at < max_age:
             out = dict(data)
             out.pop("_cached_at", None)
             out["cached"] = True
@@ -133,11 +141,125 @@ def _write_cache(cache_file: Path, payload: dict) -> None:
         pass
 
 
+def _num(value):
+    """A float, or None. OpenRouter sends null for "not set"."""
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _account_credits(fetch, bearers) -> tuple[dict | None, bool]:
+    """The account-wide credit balance.
+
+    /api/v1/credits answers for a management key and, on the current
+    OpenRouter API, for an ordinary API key on the same account. What it
+    reports is the money left in the account - credits bought minus
+    credits used - which is the number the dashboard leads with. It is a
+    different number from a key's daily budget, and mixing the two is
+    what makes a balance card lie.
+
+    Returns (balance_or_None, reached_openrouter).
+    """
+    reached = False
+    for bearer in bearers:
+        if not bearer:
+            continue
+        try:
+            status, data, err = fetch(CREDITS_URL, bearer)
+        except Exception:
+            continue
+        if status:
+            reached = True
+        if status != 200 or not isinstance(data, dict):
+            continue
+        d = data.get("data")
+        if not isinstance(d, dict):
+            continue
+        total_credits = _num(d.get("total_credits"))
+        if total_credits is None:
+            continue
+        total_usage = _num(d.get("total_usage"))
+        if total_usage is None:
+            total_usage = 0.0
+        return {
+            "total_credits": total_credits,
+            "total_usage": total_usage,
+            "balance": round(total_credits - total_usage, 4),
+        }, True
+    return None, reached
+
+
+def _key_budget(fetch, api_keys) -> tuple[dict, bool]:
+    """What one key is allowed to spend, and what it has spent.
+
+    A key carries a daily budget (limit / limit_remaining) that resets on
+    its own schedule. That is a rate limit, not a credit balance: it
+    blocks requests even when the account still has money in it, so it
+    is worth showing - as its own number.
+
+    Returns (budget_or_empty, reached_openrouter).
+    """
+    out: dict = {
+        "key_usage": None,
+        "key_usage_daily": None,
+        "key_limit": None,
+        "key_limit_remaining": None,
+        "key_resets_at": None,
+    }
+    reached = False
+    for api_key in api_keys:
+        if not api_key:
+            continue
+        try:
+            status, data, err = fetch(KEY_URL, api_key)
+        except Exception:
+            continue
+        if status:
+            reached = True
+        if status != 200 or not isinstance(data, dict):
+            continue
+        kd = data.get("data")
+        if not isinstance(kd, dict):
+            continue
+        budget = kd.get("effective_budget")
+        if not isinstance(budget, dict):
+            budget = {}
+        out["key_usage"] = _num(kd.get("usage"))
+        out["key_usage_daily"] = _num(kd.get("usage_daily"))
+        out["key_limit"] = _num(budget.get("limit_usd"))
+        out["key_limit_remaining"] = _num(budget.get("remaining_usd"))
+        out["key_resets_at"] = budget.get("resets_at")
+        if out["key_usage_daily"] is None:
+            out["key_usage_daily"] = _num(budget.get("spend_usd"))
+        if out["key_limit"] is None:
+            out["key_limit"] = _num(kd.get("limit"))
+        if out["key_limit_remaining"] is None:
+            out["key_limit_remaining"] = _num(kd.get("limit_remaining"))
+        if out["key_resets_at"] is None:
+            for b in kd.get("budgets") or []:
+                if isinstance(b, dict) and b.get("resets_at"):
+                    out["key_resets_at"] = b.get("resets_at")
+                    break
+        break
+    return out, reached
+
+
 def credits(cache_path: str | Path | None = None, force: bool = False,
             _fetcher=None) -> dict:
-    """Fetch OpenRouter account credit balance or per-key usage.
+    """The OpenRouter credit balance and the per-key daily budget.
 
-    Returns dict matching the contract specified in sprint-plan-2026-11-14.md.
+    Two different numbers, deliberately kept apart:
+
+      balance        - money left in the account (credits bought minus
+                      credits used). The headline.
+      key_limit_*   - the daily budget on one API key, which resets on a
+                      schedule and blocks requests on its own.
+
+    A poll that finds a cached answer uses it; force=True always asks
+    OpenRouter again.
     """
     cache_file = Path(cache_path) if cache_path else Path(os.environ.get("OPENROUTER_CREDITS_CACHE", str(DEFAULT_CACHE)))
 
@@ -145,74 +267,59 @@ def credits(cache_path: str | Path | None = None, force: bool = False,
         cached = _read_cache(cache_file)
         if cached is not None:
             return cached
+        # A reading exists but is past its TTL. The background refresh is
+        # what brings it up to date; this path must not block on the
+        # network, because it runs inside the dashboard snapshot.
+        stale = _read_cache(cache_file, max_age=None)
+        if stale is not None:
+            stale["stale"] = True
+            return stale
 
     fetch = _fetcher or _http_get
     mgmt_key, api_keys = _read_env_keys()
+    bearers = ([mgmt_key] if mgmt_key else []) + list(api_keys)
 
-    # Step 1: If management key is available, try GET /api/v1/credits
-    if mgmt_key:
-        status, data, err = fetch("https://openrouter.ai/api/v1/credits", mgmt_key)
-        if status == 200 and isinstance(data, dict) and "data" in data:
-            d = data["data"]
-            tot_credits = float(d.get("total_credits", 0.0))
-            tot_usage = float(d.get("total_usage", 0.0))
-            balance = round(tot_credits - tot_usage, 4)
-            result = {
-                "ok": True,
-                "scope": "account",
-                "balance": balance,
-                "total_credits": tot_credits,
-                "total_usage": tot_usage,
-                "key_usage": None,
-                "limit_remaining": None,
-                "fetched_at": _iso_now(),
-                "cached": False,
-                "error": None,
-                "needs": None,
-            }
-            _write_cache(cache_file, result)
-            return result
+    account, reached_a = _account_credits(fetch, bearers)
+    budget, reached_k = _key_budget(fetch, api_keys)
 
-    # Step 2: Fall back to GET /api/v1/key with candidate API keys
-    for api_key in api_keys:
-        status, data, err = fetch("https://openrouter.ai/api/v1/key", api_key)
-        if status == 200 and isinstance(data, dict) and "data" in data:
-            kd = data["data"]
-            key_usage = float(kd.get("usage", 0.0)) if kd.get("usage") is not None else None
-            lim_rem = float(kd.get("limit_remaining")) if kd.get("limit_remaining") is not None else None
-            result = {
-                "ok": True,
-                "scope": "key",
-                "balance": lim_rem,
-                "total_credits": None,
-                "total_usage": None,
-                "key_usage": key_usage,
-                "limit_remaining": lim_rem,
-                "fetched_at": _iso_now(),
-                "cached": False,
-                "error": None,
-                "needs": "management_key",
-            }
-            _write_cache(cache_file, result)
-            return result
-
-    # Step 3: Neither succeeded or no keys configured
-    error_msg = "No OpenRouter keys configured"
-    needs = "management_key"
-    if mgmt_key or api_keys:
-        error_msg = "OpenRouter authentication failed or API unreachable"
+    if account is None and budget.get("key_usage") is None and budget.get("key_limit") is None:
+        # Nothing readable came back.
+        if not bearers:
+            error_msg = "No OpenRouter keys configured"
+        elif reached_a or reached_k:
+            error_msg = "OpenRouter authentication failed or API unreachable"
+        else:
+            error_msg = "Could not reach OpenRouter"
+        return {
+            "ok": False,
+            "scope": None,
+            "balance": None,
+            "total_credits": None,
+            "total_usage": None,
+            "limit_remaining": None,
+            "key_usage": None,
+            "key_usage_daily": None,
+            "key_limit": None,
+            "key_limit_remaining": None,
+            "key_resets_at": None,
+            "fetched_at": _iso_now(),
+            "cached": False,
+            "error": error_msg,
+            "needs": "management_key",
+        }
 
     result = {
-        "ok": False,
-        "scope": None,
-        "balance": None,
-        "total_credits": None,
-        "total_usage": None,
-        "key_usage": None,
-        "limit_remaining": None,
+        "ok": True,
+        "scope": "account" if account else "key",
+        "balance": account["balance"] if account else budget.get("key_limit_remaining"),
+        "total_credits": account["total_credits"] if account else None,
+        "total_usage": account["total_usage"] if account else None,
+        "limit_remaining": budget.get("key_limit_remaining"),
         "fetched_at": _iso_now(),
         "cached": False,
-        "error": error_msg,
-        "needs": needs,
+        "error": None,
+        "needs": None if account else "management_key",
     }
+    result.update(budget)
+    _write_cache(cache_file, result)
     return result

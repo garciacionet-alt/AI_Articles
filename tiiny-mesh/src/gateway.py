@@ -451,10 +451,11 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("%s - %s\n" % (self.address_string(), format % args))
 
     # ---------------------------------------------------------------- utils
-    def _send(self, code, payload, ctype="application/json"):
+    def _send(self, code, payload, ctype="application/json", headers=None):
         if isinstance(payload, (bytes, bytearray)):
             self._send_binary(code, bytes(payload),
-                              ctype if ctype != "application/json" else "application/octet-stream")
+                              ctype if ctype != "application/json" else "application/octet-stream",
+                              headers)
             return
         if isinstance(payload, (dict, list)):
             body = json.dumps(payload).encode()
@@ -463,6 +464,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -484,10 +487,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-    def _send_binary(self, code, body: bytes, ctype="application/octet-stream"):
+    def _send_binary(self, code, body: bytes, ctype="application/octet-stream", headers=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -665,7 +670,13 @@ class Handler(BaseHTTPRequestHandler):
             if not page.exists():
                 self._send(404, {"error": "no dashboard at " + str(page)})
                 return
-            self._send(200, page.read_bytes(), "text/html; charset=utf-8")
+            # The dashboard is a live view and carries its own CSS and JS
+            # inline, so a cached copy is a copy of an OLD dashboard. Say
+            # so, or the browser keeps serving yesterday's buttons.
+            self._send(200, page.read_bytes(), "text/html; charset=utf-8",
+                       {"Cache-Control": "no-store, max-age=0",
+                        "Pragma": "no-cache",
+                        "Expires": "0"})
             return
 
         if path in ("/ui/background", "/mesh/background"):
@@ -1162,7 +1173,11 @@ def _restore_worker():
 
 
 def _credits_worker():
-    """Background daily refresh of OpenRouter credits."""
+    """Background refresh of OpenRouter credits.
+
+    Every five minutes, not every day: a balance that is a day old is
+    the same as no balance at all.
+    """
     import openrouter
     while True:
         try:
@@ -1171,7 +1186,7 @@ def _credits_worker():
                 sys.stderr.write(f"[credits] refreshed OpenRouter credits ({res.get('scope')})\n")
         except Exception as e:
             sys.stderr.write(f"[credits] refresh failed: {e}\n")
-        time.sleep(86400)
+        time.sleep(300)
 
 
 def _minimax_quota_worker():

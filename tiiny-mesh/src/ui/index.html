@@ -2195,7 +2195,10 @@ input.control[type="password"] {
     data: null,
     error: null,
     lastOk: 0,
-    loading: false
+    loading: false,
+    // A balance the user asked to refresh, held so the periodic poll
+    // cannot put the gateway's older cached reading back on screen.
+    creditsPinned: null
   };
 
   var policyCards = new Map();
@@ -3793,6 +3796,11 @@ input.control[type="password"] {
     });
   }
 
+  function money(v) {
+    if (v === null || v === undefined || isNaN(Number(v))) return "--";
+    return "$" + Number(v).toFixed(2);
+  }
+
   function renderCredits(creditsData) {
     var container = $("#credits-container");
     if (!container) return;
@@ -3806,17 +3814,28 @@ input.control[type="password"] {
 
     if (creditsData.ok) {
       if (creditsData.scope === "account") {
-        var balText = creditsData.balance !== null ? "$" + Number(creditsData.balance).toFixed(2) : "--";
-        card.appendChild(make("div", "credits-balance", balText));
-        var used = creditsData.total_usage !== null ? "$" + Number(creditsData.total_usage).toFixed(2) : "--";
-        var total = creditsData.total_credits !== null ? "$" + Number(creditsData.total_credits).toFixed(2) : "--";
-        card.appendChild(make("div", "credits-detail", "Used " + used + " of " + total + " total purchased credits"));
+        // The account balance is credits bought minus credits used. This is
+        // the number the card is named after.
+        card.appendChild(make("div", "credits-balance", money(creditsData.balance)));
+        var used = money(creditsData.total_usage);
+        var total = money(creditsData.total_credits);
+        card.appendChild(make("div", "credits-detail", "Used " + used + " of " + total + " purchased credits"));
       } else if (creditsData.scope === "key") {
-        var remText = creditsData.limit_remaining !== null ? "$" + Number(creditsData.limit_remaining).toFixed(2) : "No cap set";
-        card.appendChild(make("div", "credits-balance", remText));
-        var kused = creditsData.key_usage !== null ? "$" + Number(creditsData.key_usage).toFixed(2) : "--";
-        card.appendChild(make("div", "credits-detail", "Key spend: " + kused + " (limit remaining: " + remText + ")"));
-        card.appendChild(make("div", "credits-note", "Showing per-key usage (OPENROUTER_API_KEY). Set OPENROUTER_MANAGEMENT_KEY for account-wide credit balance."));
+        // No account scope: the key's own remaining budget is all there is.
+        card.appendChild(make("div", "credits-balance", money(creditsData.key_limit_remaining)));
+        var lim = money(creditsData.key_limit);
+        card.appendChild(make("div", "credits-detail", "Remaining on this key's daily budget of " + lim));
+        card.appendChild(make("div", "credits-note", "Account-wide balance unavailable - showing this key's daily budget."));
+      }
+
+      // The key's daily budget is a rate limit, not a credit balance. It
+      // still decides whether a request can be served, so it is shown
+      // separately and never as the headline.
+      if (creditsData.scope === "account" && creditsData.key_limit_remaining !== null
+          && creditsData.key_limit_remaining !== undefined) {
+        card.appendChild(make("div", "credits-detail",
+          "Key daily budget: " + money(creditsData.key_limit_remaining)
+          + " of " + money(creditsData.key_limit) + " remaining"));
       }
     } else {
       card.appendChild(make("div", "credits-balance", "--"));
@@ -3828,17 +3847,30 @@ input.control[type="password"] {
     var btn = make("button", "btn", "Refresh Credits ↻");
     btn.type = "button";
     btn.addEventListener("click", function () {
+      if (btn.disabled) return;
       btn.disabled = true;
-      setText(btn, "Refreshing...");
+      setText(btn, "Refreshing…");
+      // A failed fetch must leave the button usable. Without this the
+      // card's only way to recover is a page reload.
+      var finish = function (label) {
+        btn.disabled = false;
+        setText(btn, label);
+      };
       fetch(API_BASE + "/mesh/openrouter/credits?refresh=1", { cache: "no-store" })
-        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          if (!r.ok) throw new Error("the gateway answered HTTP " + r.status);
+          return r.json();
+        })
         .then(function (data) {
+          // Keep the fresh reading on screen. The periodic poll reads the
+          // gateway's cached copy, which can still be the old one, so
+          // remember what we just fetched and let the poll not undo it.
+          state.creditsPinned = data;
           renderCredits(data);
         })
         .catch(function (err) {
           console.error("Credits refresh failed", err);
-          btn.disabled = false;
-          setText(btn, "Refresh Credits ↻");
+          finish("Retry refresh ↻");
         });
     });
 
@@ -4011,7 +4043,16 @@ input.control[type="password"] {
     renderTargets(targets, computeRoles(policy));
     renderAMC(data.amc);
     renderMiniMaxQuota(data.minimax_quota);
-    renderCredits(data.openrouter_credits);
+    // A manual refresh wins over the polled reading until the poll is
+    // newer than it. Otherwise the refresh appears to do nothing.
+    var polled = data.openrouter_credits;
+    if (state.creditsPinned && polled &&
+        Date.parse(polled.fetched_at || 0) < Date.parse(state.creditsPinned.fetched_at || 0)) {
+      polled = state.creditsPinned;
+    } else if (state.creditsPinned && (!polled || Date.parse(polled.fetched_at || 0) >= Date.parse(state.creditsPinned.fetched_at || 0))) {
+      state.creditsPinned = null;
+    }
+    renderCredits(polled);
 
     setText($("#snap-time"), fmtTime(data.generated));
     setText($("#snap-age"), state.lastOk ? "snapshot " + fmtTime(data.generated) : "");
