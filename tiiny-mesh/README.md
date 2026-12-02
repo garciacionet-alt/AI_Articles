@@ -88,9 +88,39 @@ shipped for reference rather than as a standalone check.
 
 ---
 
-## Quick Start
+## Install
 
 ```bash
+pip install "git+https://github.com/garciacionet-alt/AI_Articles#subdirectory=tiiny-mesh"
+```
+
+That installs three commands:
+
+| command | what it does |
+|---|---|
+| `tiiny-mesh` | run the gateway, or `tiiny-mesh --check` to validate the config |
+| `tiiny-mesh-doctor` | report what this machine can actually reach |
+| `tiiny-reserve` | see and take reservations on the appliances |
+
+The gateway looks for its config in `~/.hermes/mesh/config.json`. To start
+from the example:
+
+```bash
+mkdir -p ~/.hermes/mesh
+python3 -c "import tiiny_mesh, pathlib; \
+  pathlib.Path('~/.hermes/mesh/config.json').expanduser().write_text(
+      pathlib.Path(tiiny_mesh.__file__).parent.joinpath('config.example.json').read_text())"
+$EDITOR ~/.hermes/mesh/config.json
+tiiny-mesh --check
+tiiny-mesh
+```
+
+## Quick Start
+
+Or, from a clone, without installing anything:
+
+```bash
+cd tiiny-mesh/src
 cp config.example.json config.json
 # Edit config.json with your local target endpoints and key environment variable names
 export TIINY_MESH_CONFIG="$PWD/config.json"
