@@ -21,14 +21,75 @@ rather than letting a stale number look authoritative.
 
 from __future__ import annotations
 
+import os
+
+
+def _env(name: str, default: str = "") -> str:
+    """Read a Hermes config value: runtime accessor, environment, then .env.
+
+    Hermes keeps these in ``~/.hermes/.env`` and resolves them through its
+    own accessor — they are not in the process environment. Reading
+    ``os.environ`` alone finds nothing, so every reader here falls through
+    to the file.
+    """
+    value = ""
+    try:
+        from hermes_cli.config import get_env_value_prefer_dotenv
+
+        value = get_env_value_prefer_dotenv(name) or ""
+    except Exception:
+        value = ""
+    value = (value or os.environ.get(name, "") or "").strip()
+    if value:
+        return value
+    try:
+        with open(os.path.expanduser("~/.hermes/.env"), "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if line.startswith(name + "="):
+                    return line.partition("=")[2].strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return default
+
+
+#: The two appliances, each with its own address, bearer and provider block.
+#:
+#: Residency is read from the SAME box the request goes to. The two carry
+#: the same catalogue but different resident sets, and the forwarder alias
+#: ``openai.api.tiiny`` serves one box at a time — so a residency read
+#: against it names a different device than the one that will answer, and
+#: the router then picks a model the target cannot serve. The device
+#: answers that with a 404, which Hermes treats as terminal and answers
+#: from the paid provider instead. Address each box by its own IP.
+BOXES: dict[str, dict[str, str]] = {
+    "ant": {
+        "base_url": _env("TIINY_BASE_URL", "http://198.51.100.198/v1").rstrip("/"),
+        "host": _env("TIINY_HOST", "http://198.51.100.198").rstrip("/"),
+        "provider": "custom:tiiny",
+        "key_env": "TIINY_API_KEY",
+        "mesh_target": "tiiny-ant",
+    },
+    "octo": {
+        "base_url": _env("TIINY_BASE_URL_2", "http://198.51.100.192/v1").rstrip("/"),
+        "host": _env("TIINY_HOST_2", "http://198.51.100.192").rstrip("/"),
+        "provider": "custom:tiiny2",
+        "key_env": "TIINY_API_KEY_2",
+        "mesh_target": "tiiny-octo",
+    },
+}
+
+#: The box used when the caller names none.
+DEFAULT_BOX = "ant"
+
 #: The device's OpenAI-compatible endpoint. Local, on the LAN.
-TIINY_BASE_URL = "http://openai.api.tiiny/v1"
+TIINY_BASE_URL = BOXES[DEFAULT_BOX]["base_url"]
 
 #: The device's management host. Serves the Model Store catalogue.
-TIINY_HOST = "http://tiinyhost.local"
+TIINY_HOST = BOXES[DEFAULT_BOX]["host"]
 
 #: Provider name as configured in ``providers:`` in config.yaml.
-TIINY_PROVIDER = "custom:tiiny"
+TIINY_PROVIDER = BOXES[DEFAULT_BOX]["provider"]
 
 #: Task tier -> (model id, NPU share, context window).
 #:

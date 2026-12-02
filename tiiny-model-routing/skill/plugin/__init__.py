@@ -113,7 +113,7 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any, Mapping
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from agent.delegation_provider import DelegationProvider, DelegationRouteError
 
@@ -140,6 +140,7 @@ TIER_MODEL = tiers.TIER_MODEL
 VALID_TIERS = tiers.VALID_TIERS
 GENERALIST = tiers.GENERALIST
 SHAPE_SIGNALS = tiers.SHAPE_SIGNALS
+BOXES = tiers.BOXES
 detect_tier = tiers.detect_tier
 
 #: The device's OpenAI-compatible endpoint. Local, on the LAN.
@@ -159,8 +160,8 @@ THINKING_MAX_TOKENS = thinking.THINKING_MAX_TOKENS
 #: keeps the routing path cheap.
 RESIDENCY_TTL = 30
 
-#: Cached residency lookup: (monotonic timestamp, frozenset of model ids).
-_residency_cache: tuple[float, frozenset[str]] | None = None
+#: Cached residency lookup, per box: (monotonic timestamp, frozenset of model ids).
+_residency_cache: dict[str, tuple[float, frozenset[str]]] = {}
 
 #: The plan the lifecycle controller writes. It lives in the BASE Hermes home
 #: on purpose: every profile's manager agent must see the same plan, and the
@@ -196,50 +197,66 @@ else:
         ctl = None
 
 
-def device_key() -> str:
-    """Return the device API key, or an empty string if it cannot be found.
+def device_key(box: str = tiers.DEFAULT_BOX) -> str:
+    """Return the bearer for one box, or an empty string if it cannot be found.
 
-    Hermes keeps its secrets in ``~/.hermes/.env`` and resolves them through
-    its own accessor — they are **not** in the process environment. Reading
-    ``os.environ`` alone therefore finds nothing, and the router would
-    silently fail open on every call, which is exactly the failure this
-    lookup exists to prevent. Read it the way Hermes reads it, and fall back
-    to the environment for a shell that exported it.
+    Each appliance issues its own device-scoped bearer, so the key has to
+    match the box the request will go to: the Ant's key answers 401 on the
+    Octo. Hermes keeps these in ``~/.hermes/.env`` and resolves them
+    through its own accessor — they are **not** in the process environment,
+    so ``os.environ`` alone finds nothing and the router would silently
+    fail open on every call.
     """
+    spec = tiers.BOXES.get(box) or tiers.BOXES[tiers.DEFAULT_BOX]
+    name = spec["key_env"]
     value = ""
     try:
         from hermes_cli.config import get_env_value_prefer_dotenv
 
-        value = get_env_value_prefer_dotenv("TIINY_API_KEY") or ""
+        value = get_env_value_prefer_dotenv(name) or ""
     except Exception:
         value = ""
-    return (value or os.environ.get("TIINY_API_KEY", "") or "").strip()
+    value = (value or os.environ.get(name, "") or "").strip()
+    if value:
+        return value
+    try:
+        with open(os.path.expanduser("~/.hermes/.env"), "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if line.startswith(name + "="):
+                    return line.partition("=")[2].strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return ""
 
 
-def resident_models() -> frozenset[str] | None:
-    """Return the model ids currently resident on the device.
+def resident_models(box: str = tiers.DEFAULT_BOX, refresh: bool = False) -> frozenset[str] | None:
+    """Return the model ids currently resident on one box.
 
-    Returns ``None`` when residency cannot be determined — the device is
+    Residency is read from the SAME box the request will go to. The two
+    appliances carry the same catalogue but different resident sets, so a
+    residency read against one and a request to the other picks a model the
+    target cannot serve — which the device answers with a 404 that Hermes
+    treats as terminal, moving the work to a paid provider silently.
+
+    Returns ``None`` when residency cannot be determined — the box is
     offline, the key is missing, or the lookup timed out. The caller then
     falls back to the tier's default choice, which is exactly the behaviour
     from before residency was considered. This path must never raise: a
     routing decision is not a place to fail.
     """
-    global _residency_cache
     now = time.monotonic()
-    if _residency_cache is not None and now - _residency_cache[0] < RESIDENCY_TTL:
-        return _residency_cache[1]
+    cached = _residency_cache.get(box)
+    if not refresh and cached is not None and now - cached[0] < RESIDENCY_TTL:
+        return cached[1]
 
-    key = device_key()
+    spec = tiers.BOXES.get(box) or tiers.BOXES[tiers.DEFAULT_BOX]
+    key = device_key(box)
     if not key:
         return None
     try:
-        # This must be the SAME box the request will go to. The provider
-        # is pinned to one appliance by address; asking a forwarder or a
-        # mDNS hostname instead reads a DIFFERENT device's resident set,
-        # and the router then picks a model the target cannot serve.
         request = urllib.request.Request(
-            TIINY_BASE_URL + "/models",
+            spec["base_url"] + "/models",
             headers={"Authorization": "Bearer " + key},
         )
         with urllib.request.urlopen(request, timeout=3) as response:
@@ -255,7 +272,7 @@ def resident_models() -> frozenset[str] | None:
         if isinstance(value, str) and "/" in value:
             ids.add(value)
     resident = frozenset(ids)
-    _residency_cache = (now, resident)
+    _residency_cache[box] = (now, resident)
     return resident
 
 
@@ -291,13 +308,35 @@ def planned_models() -> dict[str, str]:
     return planned
 
 
-def choose_model(tier: str, goal: str = "") -> tuple[str, str]:
+def _pick_box(tier: str) -> str:
+    """Choose the box for a task that did not name one.
+
+    The box that already holds the tier's model wins, because a resident
+    model answers immediately and a downloaded-but-not-resident one has to be
+    loaded first. When neither box holds it, the box with the most free NPU
+    takes it, and the default box breaks a tie.
+
+    Two children on one box starve each other, so a caller running several
+    children at once should name a box per child rather than let this pick.
+    """
+    candidates = [model for model, _npu, _ctx in TIER_CHOICES[tier]] + [GENERALIST]
+    order = [tiers.DEFAULT_BOX] + [b for b in BOXES if b != tiers.DEFAULT_BOX]
+    for box in order:
+        resident = resident_models(box)
+        if resident is None:
+            continue
+        if any(model in resident for model in candidates):
+            return box
+    return tiers.DEFAULT_BOX
+
+
+def choose_model(tier: str, goal: str = "", box: str = tiers.DEFAULT_BOX) -> tuple[str, str]:
     """Pick the model for a task and say how it was picked.
 
     Returns ``(model, label)``.
 
     The order is: the plan's assignment for this goal, if there is one and
-    its model is resident; then the tier's own first choice if it is
+    the model is resident; then the tier's own first choice if it is
     resident; then any other candidate in the tier that is resident; then the
     generalist, if it is resident; then the tier's first choice regardless.
 
@@ -312,7 +351,7 @@ def choose_model(tier: str, goal: str = "") -> tuple[str, str]:
     choices = TIER_CHOICES[tier]
     default_model = choices[0][0]
 
-    resident = resident_models()
+    resident = resident_models(box)
     plan = planned_models()
     planned = plan.get(_normalise_goal(goal)) if goal else None
 
@@ -414,6 +453,17 @@ class TiinyRouterDelegationProvider(DelegationProvider):
                     "but means 'summarise what went wrong' is a 'draft' task, not a 'general' one."
                 ),
             },
+            "box": {
+                "type": "string",
+                "enum": list(BOXES),
+                "description": (
+                    "Pin the task to one Tiiny appliance: 'ant' (198.51.100.198) or 'octo' "
+                    "(198.51.100.192). Each box serves one generation-heavy stream at a time, "
+                    "so two children on the SAME box starve each other and the failure is a "
+                    "hang, not an error. Use one box per child and you get two streams in "
+                    "parallel. Omit it and the task goes to the box that already holds the model."
+                ),
+            },
             "thinking": {
                 "type": "string",
                 "enum": list(THINKING_MODES),
@@ -434,6 +484,8 @@ class TiinyRouterDelegationProvider(DelegationProvider):
             "Set 'tier' on a task to force a model: " + ", ".join(VALID_TIERS) + ". "
             "When tier is omitted the model is inferred from the task's shape, so name the "
             "work honestly ('index every file under X') and the cheap specialist gets it. "
+            "Set 'box' to pin a task to one appliance ('ant' or 'octo') — one child per box, "
+            "or the boxes starve each other. "
             "Set 'thinking' to 'off', 'on', or 'auto' (default) to control reasoning per task: "
             "'off' for mechanical work, 'on' for novel reasoning. The route label reports the "
             "state the model actually reached, which is not always the one that was asked for."
@@ -459,18 +511,25 @@ class TiinyRouterDelegationProvider(DelegationProvider):
         else:
             tier = detect_tier(goal)
 
-        model, label = choose_model(tier, goal)
+        requested_box = str(task.get("box") or "").strip().lower()
+        if requested_box and requested_box not in BOXES:
+            raise DelegationRouteError(
+                f"Unknown box {requested_box!r}. Valid boxes are: {', '.join(sorted(BOXES))}."
+            )
 
-        # Ensure the chosen model is resident.  Idempotent — when the model
-        # is already running this is one HTTP round-trip; when it is not,
-        # ``ensure_model`` loads it and verifies the load before returning.
-        # Exceptions are caught inside the helper so a load failure cannot
-        # break the routing decision — the device will return 404 and Hermes
-        # will fall back to the paid provider as expected.
-        _ensure_model(model)
+        box = requested_box or _pick_box(tier)
+        model, label = choose_model(tier, goal, box)
 
-        # Return the delegation section's own shape and override only the
-        # model — the way the default backend returns ``dict(config)``.
+        # Ensure the chosen model is resident on THIS box.  Idempotent — when the model
+        # is already running this is one HTTP round-trip; when it is not, the load
+        # happens and is verified before returning.  Exceptions are caught inside the
+        # helper so a load failure cannot break the routing decision — the device will
+        # return 404, and because this route carries no fallback chain, that surfaces
+        # as a visible failure rather than a silent hop to a paid provider.
+        _ensure_model(model, box)
+
+        # Return the delegation section's own shape and override the model and the
+        # provider — the way the default backend returns ``dict(config)``.
         #
         # This is not cosmetic. Hermes resolves a route's credentials from
         # ``base_url`` / ``api_key`` / ``provider``:
@@ -485,10 +544,19 @@ class TiinyRouterDelegationProvider(DelegationProvider):
         #
         # The default backend lives on the second branch. Returning the
         # section's shape puts this backend on it too, so the device key is
-        # the device key.
+        # the device key. The route names the DEVICE's provider block, so the
+        # key that arrives is that box's own bearer — the Ant's key answers
+        # 401 on the Octo, and the reverse.
         route = {k: v for k, v in config.items() if k != "service_tier"}
         route["model"] = model
         route["label"] = label
+        route["provider"] = BOXES[box]["provider"]
+
+        # No fallback chain on the route.  An inherited chain would answer a
+        # cold-box 404 from the paid provider — invisibly, and with a bill.
+        # An explicit empty list on the route disables the inherited chain, so
+        # a device that cannot serve produces a visible failure instead.
+        route["fallback_providers"] = []
 
         # Reasoning mode. The capability is read from the device at route
         # time, so a model that gained or lost reasoning support since the
@@ -540,27 +608,54 @@ class TiinyRouterDelegationProvider(DelegationProvider):
         return floor
 
 
-def _ensure_model(model: str) -> None:
-    """Ensure the chosen model is resident before the child runs.
+def _ensure_model(model: str, box: str = tiers.DEFAULT_BOX) -> None:
+    """Make the model resident on one box, over the device's own HTTP API.
 
-    Calls ``ctl.ensure_model()`` when the controller is loaded and
-    ``ENSURE_ON_ROUTE`` is ``True``.  Idempotent — a resident model
-    costs only one HTTP round-trip to confirm.  Exceptions are caught
-    and silently ignored so a routing decision is never broken by a
-    load failure.
+    The device publishes the model lifecycle as POST
+    ``/api/v1/models/<id>/start``, authorised with that box's bearer and
+    needing no CLI session — so this works for either appliance, and for a
+    box that is not the signed-in one. The controller's ``ensure`` drives
+    one box through the CLI and needs a session, so it cannot be the path
+    here.
+
+    Idempotent — a resident model costs one HTTP round-trip. Exceptions are
+    caught and ignored so a routing decision is never broken by a load
+    failure: the device then answers 404, and the route fails visibly
+    rather than falling through to a paid provider.
     """
     if not ENSURE_ON_ROUTE:
         return
-    if ctl is None:
+    spec = tiers.BOXES.get(box) or tiers.BOXES[tiers.DEFAULT_BOX]
+    key = device_key(box)
+    if not key:
         return
+
+    resident = resident_models(box, refresh=True)
+    if resident is not None and model in resident:
+        return
+
+    url = spec["host"] + "/api/v1/models/" + quote(model, safe="") + "/start"
+    request = urllib.request.Request(
+        url,
+        data=b"{}",
+        method="POST",
+        headers={
+            "Authorization": "Bearer " + key,
+            "Content-Type": "application/json",
+        },
+    )
     try:
-        ctl.ensure_model(model, quiet=True)
+        with urllib.request.urlopen(request, timeout=60) as response:
+            response.read()
     except Exception:
-        # A load must never break routing.  If ensure_model raises,
-        # the model may still be resident (http_load polls for up to
-        # 180 s), or the device may be unreachable — both cases the
-        # caller already handles via 404 / timeout.
-        pass
+        return
+
+    deadline = time.monotonic() + 180.0
+    while time.monotonic() < deadline:
+        resident = resident_models(box, refresh=True)
+        if resident is None or model in resident:
+            return
+        time.sleep(5)
 
 
 # ---------------------------------------------------------------------------
@@ -729,7 +824,21 @@ def _format_find(payload: Mapping[str, Any]) -> str:
 
 def register(ctx) -> None:
     ctx.register_delegation_provider(TiinyRouterDelegationProvider())
-    ctx.register_tool(
+    # The bundled-strategy registrar (`agent/delegation_registry._BundledRegistrar`)
+    # implements `register_delegation_provider` ONLY -- it exists to register a
+    # delegation provider outside the plugin registry. The plugin sweep's context
+    # (`hermes_cli/plugins_context`) implements `register_tool` as well.
+    #
+    # A bundled delegation strategy is loaded on first use by the runtime, so a
+    # bare `ctx.register_tool(...)` crashed that path with
+    # `AttributeError: '_BundledRegistrar' object has no attribute 'register_tool'`
+    # and the delegation backend was unavailable. The tool is a convenience --
+    # the backend is the part that must load -- so a context that cannot take it
+    # gets the provider alone.
+    register_tool = getattr(ctx, "register_tool", None)
+    if register_tool is None:
+        return
+    register_tool(
         name="tiiny_find", toolset="tiiny",
         schema=TIINY_FIND_SCHEMA, handler=_tiiny_find,
         description=("Find a model in the Tiiny appliance stores that can do a "

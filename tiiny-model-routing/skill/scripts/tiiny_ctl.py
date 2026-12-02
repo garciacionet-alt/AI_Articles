@@ -54,8 +54,8 @@ Exit codes: 0 success, 1 the operation failed, 2 the usage was wrong.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
+import shutil
 import os
 import re
 import subprocess
@@ -230,6 +230,36 @@ VAULT = _find_vault()
 
 #: Shared state. These live in the BASE Hermes home, not the profile — see
 #: `_shared_home` for why, and for the failure that follows if they do not.
+# --------------------------------------------------------------------------
+# Cross-platform advisory lock
+# --------------------------------------------------------------------------
+# The lock serialises two agents racing for one device: a load is a SWAP, so
+# the loser would evict the model the winner is running on. ``fcntl.flock``
+# is the POSIX primitive and is present on macOS and Linux. Windows has no
+# ``fcntl``; ``msvcrt.locking`` is its equivalent. The shim exposes the
+# same call so the lock body reads the same on every platform.
+try:
+    import fcntl
+
+    def _lock_exclusive(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _lock_release(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+except ImportError:  # pragma: no cover - Windows
+    import msvcrt
+
+    def _lock_exclusive(fd: int) -> None:
+        # msvcrt locks byte ranges, so seek first and lock one byte.
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+    def _lock_release(fd: int) -> None:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
 SHARED_HOME = _shared_home()
 
 
@@ -676,6 +706,21 @@ def http_unload(model: str) -> bool:
     return False
 
 
+def cli_command(binary: Path, args: list[str]) -> list[str]:
+    """Build a command that runs the Tiiny CLI without a TTY.
+
+    The CLI refuses to run when stdout is not a terminal, so it is normally
+    wrapped in ``script -q /dev/null <binary>``. That wrapper is a POSIX
+    utility: it exists on macOS and on most Linux images, but not on
+    Windows and not on a minimal container. When it is absent, run the
+    binary directly and let it decide — some builds accept a piped stdout,
+    and a direct failure is a clear error rather than a missing-tool one.
+    """
+    if shutil.which("script"):
+        return ["script", "-q", "/dev/null", str(binary)] + args
+    return [str(binary)] + args
+
+
 def cli_load(model: str) -> bool:
     """Load a model onto the device.
 
@@ -693,12 +738,13 @@ def cli_load(model: str) -> bool:
     cfg_path = cli_config_path()
     if not cli_session_ok():
         return False
-    cmd = ["script", "-q", "/dev/null", str(TIINY_BIN)]
+    args: list[str] = []
     if cfg_path:
-        cmd += ["--config", str(cfg_path)]
-    cmd += ["load", model, "-y"]
+        args += ["--config", str(cfg_path)]
+    args += ["load", model, "-y"]
     if addr and not cfg_path:
-        cmd += ["--device-address", addr]
+        args += ["--device-address", addr]
+    cmd = cli_command(TIINY_BIN, args)
     try:
         result = subprocess.run(
             cmd,
@@ -727,12 +773,13 @@ def cli_unload(model: str) -> bool:
         return False
     addr = device_address()
     cfg_path = cli_config_path()
-    cmd = ["script", "-q", "/dev/null", str(TIINY_BIN)]
+    args = []
     if cfg_path:
-        cmd += ["--config", str(cfg_path)]
-    cmd += ["unload", model, "-y"]
+        args += ["--config", str(cfg_path)]
+    args += ["unload", model, "-y"]
     if addr and not cfg_path:
-        cmd += ["--device-address", addr]
+        args += ["--device-address", addr]
+    cmd = cli_command(TIINY_BIN, args)
     try:
         result = subprocess.run(
             cmd,
@@ -856,7 +903,7 @@ def lock_acquire(owner: str, task: str, ttl: int, models: list[str] | None = Non
     fd = _lock_fd()
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _lock_exclusive(fd)
         except OSError:
             return None, "another process is holding the lock right now"
 
@@ -900,7 +947,7 @@ def lock_acquire(owner: str, task: str, ttl: int, models: list[str] | None = Non
         return payload, ""
     finally:
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            _lock_release(fd)
         finally:
             os.close(fd)
 
@@ -910,7 +957,7 @@ def lock_release(owner: str, force: bool = False) -> tuple[bool, str]:
     fd = _lock_fd()
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _lock_exclusive(fd)
         except OSError:
             return False, "another process is holding the lock right now"
         current = lock_read() or {}
@@ -933,7 +980,7 @@ def lock_release(owner: str, force: bool = False) -> tuple[bool, str]:
         return True, ""
     finally:
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            _lock_release(fd)
         finally:
             os.close(fd)
 

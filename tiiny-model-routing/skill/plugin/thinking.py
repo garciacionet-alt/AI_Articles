@@ -76,11 +76,33 @@ import time
 import urllib.request
 from typing import Any, Mapping
 
+def _env(name: str, default: str) -> str:
+    """Read an address from the environment, then from ``~/.hermes/.env``.
+
+    Hermes keeps these in its dotenv file rather than the process
+    environment, so ``os.environ`` alone finds nothing and the reader falls
+    back to the forwarder alias — which serves one box at a time and is not
+    the box a request is going to.
+    """
+    value = (os.environ.get(name) or "").strip()
+    if value:
+        return value
+    try:
+        with open(os.path.expanduser("~/.hermes/.env"), "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if line.startswith(name + "="):
+                    return line.partition("=")[2].strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return default
+
+
 #: The device's OpenAI-compatible endpoint. Local, on the LAN.
-TIINY_BASE_URL = os.environ.get("TIINY_BASE_URL", "http://openai.api.tiiny/v1").rstrip("/")
+TIINY_BASE_URL = _env("TIINY_BASE_URL", "http://198.51.100.198/v1").rstrip("/")
 
 #: The device's management host. Serves the full Model Store catalogue.
-TIINY_HOST = os.environ.get("TIINY_HOST", "http://tiinyhost.local").rstrip("/")
+TIINY_HOST = _env("TIINY_HOST", "http://198.51.100.198").rstrip("/")
 
 #: Reasoning levels, cheapest first. Used only to pick the cheapest and the
 #: most expensive level out of the ones a model declares. A level the device

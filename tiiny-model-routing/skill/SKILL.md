@@ -873,6 +873,60 @@ hand the human a script for it (see the pitfall below).
   reservation, because a provider pinned to a wandering address fails
   silently as a fallback to the paid provider.
 
+- **Probing residency through the alias makes a warm box look cold.** The
+  alias serves ONE device at a time, so a residency check made through it
+  describes whichever box the desktop app happens to have selected. Read
+  residency from **each box's own endpoint, with that box's own bearer** —
+  the Ant's bearer answers 401 on the Octo and the reverse. A per-box
+  residency cache is not an optimization; it is the only way the answer is
+  about the box you are about to use.
+
+- **A route that names a box must carry no fallback chain.** Set
+  `route["fallback_providers"] = []` on the device route. An inherited chain
+  answers a cold-box 404 from the paid provider, invisibly, with a good
+  answer and a bill. With an empty list the same 404 surfaces as a visible
+  failure. **Fail closed is the point:** a route that cannot serve must be
+  legible, not quiet.
+
+- **A cron job pinned to a device provider bypasses the router's residency
+  check — and fails with a 404, daily.** The router can ensure a model is
+  resident before a child runs; a job that pins `provider: custom:tiiny`
+  does not go through the router at all, so it inherits none of that. When
+  the Ant evicts its model, such a job fails with
+  `HTTP 404: "Qwen/Qwen3.6-35B-A3B" is not loaded` — which reads like a
+  model-id typo and is actually a residency problem. Two fixes, in order of
+  preference: pin the job to the **subscription** provider instead of a box
+  (the parent judges; the heavy work delegates), or accept that the job's
+  provider must be warm at exactly the minute it fires.
+
+- **The plugin's `register()` must tolerate a context without
+  `register_tool`.** The bundled-strategy registrar
+  (`agent/delegation_registry._BundledRegistrar`) implements
+  `register_delegation_provider` **only** — it exists to keep the provider
+  out of the plugin registry. The plugin sweep's context
+  (`hermes_cli/plugins_context`) implements `register_tool` as well. A bare
+  `ctx.register_tool(...)` crashes the bundled path with
+  `AttributeError: '_BundledRegistrar' object has no attribute 'register_tool'`
+  and the backend reads as unavailable. Guard it with
+  `getattr(ctx, "register_tool", None)`: the tool is a convenience, the
+  backend is the part that must load.
+
+- **Two boxes means one child per box, pinned by name — not by hope.** The
+  `box` task parameter (`"ant"` | `"octo"`) selects the appliance. Without it
+  both children can land on the same box and starve each other, and the
+  failure is a **hang**, not an error, so it looks like slow progress. Two
+  boxes are two free streams; use both, one child each. An unknown `box`
+  value must be refused loudly, never mapped to a default.
+
+- **A `hermes -z` session loads the plugin from disk at start — restart it
+  after deploying one.** The delegate_task schema is built from the active
+  backend's declared task parameters at session start. A session started
+  before the plugin was deployed sees the OLD parameter set and will route
+  a `box="ant"` task to whichever box it can reach. The symptom is a
+  correct-looking run with both children on one box; the evidence is the
+  route label and the delegation manifest's `provider` field, not the
+  child's report.
+
 - **Serving and loading are different paths.** A model that is already
   running answers immediately — no CLI session needed. The CLI session is
   needed only by the CLI, and the device's HTTP API does load, unload and
