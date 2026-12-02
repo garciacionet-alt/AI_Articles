@@ -41,27 +41,37 @@ from pathlib import Path
 
 #: Where the plugin's shared modules may live, relative to this script.
 _PLUGIN_DIRS = (
+    Path("."),
     Path("plugin"),
     Path("examples") / "tiiny-mesh-router",
 )
 
 
 def _load(name: str, filename: str):
-    """Load a shared plugin module by path, whichever layout it sits in."""
-    here = Path(__file__).resolve().parent.parent
-    for candidate in _PLUGIN_DIRS:
-        path = here / candidate / filename
-        if not path.exists():
-            continue
-        spec = importlib.util.spec_from_file_location(name, path)
-        if spec is None or spec.loader is None:
-            continue
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
+    """Load a shared plugin module by path, whichever layout it sits in.
+
+    Three layouts ship the same three files: inside a skill (the plugin
+    directory is beside the scripts directory), inside the published
+    article (an ``examples/`` directory), and inside the installed
+    package (the shared modules are beside this script). So the search
+    covers both this script's own directory and its parent, and each of
+    them with every known layout.
+    """
+    here = Path(__file__).resolve().parent
+    for base in (here, here.parent):
+        for candidate in _PLUGIN_DIRS:
+            path = base / candidate / filename
+            if not path.exists():
+                continue
+            spec = importlib.util.spec_from_file_location(name, path)
+            if spec is None or spec.loader is None:
+                continue
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
     raise SystemExit(
         f"could not find {filename}. It ships next to the plugin: look in "
-        + ", ".join(str(here / c) for c in _PLUGIN_DIRS)
+        + ", ".join(str(base / c) for base in (here, here.parent) for c in _PLUGIN_DIRS)
         + "."
     )
 
