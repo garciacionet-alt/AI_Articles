@@ -347,10 +347,38 @@ turnaround, an adapter for cutting a subject out of an existing photo. It
 is the kind of thing that looks like a bonus and turns out to be the reason
 the image pipeline works at all.
 
+## Install
+
+```bash
+pip install "git+https://github.com/garciacionet-alt/AI_Articles#subdirectory=tiiny-model-routing"
+```
+
+That installs two commands:
+
+| command | what it does |
+|---|---|
+| `tiiny-route` | show what any goal would be routed to |
+| `tiiny-ctl` | control the appliance: plan, reserve, load, release, status |
+
+```bash
+tiiny-route --all
+tiiny-ctl status
+```
+
+The delegation plugin itself is a Hermes plugin and ships with Hermes, so
+it is not part of the wheel. The tier table and the thinking policy it
+reads are the same files this package installs.
+
 ## What the reader gets
 
 The routing table, the backend, the swap script, and a checker that shows
 what any given goal would be routed to:
+
+```bash
+tiiny-route "index every file under the vault and classify each"
+```
+
+Or, from a clone, without installing anything:
 
 ```bash
 python3 scripts/route_check.py "index every file under the vault and classify each"
