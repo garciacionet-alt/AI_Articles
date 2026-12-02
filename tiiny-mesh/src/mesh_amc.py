@@ -18,7 +18,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_ENGRAPHIS_DB = Path.home() / ".engraphis" / "engraphis.db"
-DEFAULT_VAULT_PATH = Path.home() / "Library" / "Mobile Documents" / "CloudDocs" / "OpenHuman" / "projects"
+# The vault lives in iCloud Drive on macOS. That path does not exist on
+# Linux, so it is a DEFAULT and not a requirement: TIINY_VAULT_PATH (or
+# HERMES_VAULT) overrides it, and a platform without the directory simply
+# reports the memory layer as absent rather than failing to start.
+DEFAULT_VAULT_PATH = Path(os.environ.get(
+    "TIINY_VAULT_PATH",
+    str(Path.home() / "Library" / "Mobile Documents" / "CloudDocs" / "OpenHuman" / "projects"),
+))
 
 _CACHE: dict = {}
 _CACHE_TIME = 0.0
@@ -41,13 +48,44 @@ def _format_age(seconds: float | None) -> str:
 
 
 def _is_process_running(pattern: str) -> bool:
-    """Check if process matching pattern is running via pgrep."""
+    """Check if a process matching *pattern* is running.
+
+    ``pgrep -f`` is the primary route because it is present on both macOS
+    and Linux, but it is not everywhere: a minimal container image may not
+    ship procps. The fallback reads ``/proc`` directly, which is Linux-only
+    and the reason this function has a branch at all. If neither works the
+    answer is False — a monitor that cannot see the process reports it as
+    down, which is the safe direction for a health probe.
+    """
     try:
         res = subprocess.run(["pgrep", "-f", pattern],
                              capture_output=True, text=True, timeout=3)
-        return res.returncode == 0
+        if res.returncode == 0:
+            return True
+        # pgrep ran and found nothing: that is a real answer on a platform
+        # that has pgrep. Only fall through when pgrep is absent entirely.
+        if res.returncode == 1:
+            return False
+    except FileNotFoundError:
+        pass
     except Exception:
         return False
+
+    # No pgrep. Read /proc directly (Linux, and WSL).
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                    cmdline = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace")
+            except Exception:
+                continue
+            if pattern in cmdline:
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def probe_engraphis(db_path: str | Path) -> dict:
