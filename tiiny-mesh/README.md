@@ -114,6 +114,32 @@ open http://127.0.0.1:8767/ui
 
 ---
 
+> ### A modest machine is enough
+>
+> The Tiiny boxes are the compute, but they do not have to be the only
+> compute. **Off Grid AI Desktop** (`:7878`), **Ollama** (`:11434`) and
+> **LM Studio** (`:1234`) all speak the OpenAI API, so each one is a
+> single line in the config — and each one is optional. The shipped
+> `config.example.json` has them switched off, because they are not
+> always running.
+>
+> Turn one on with:
+>
+> ```sh
+> tiiny-mesh doctor --add ollama --write
+> ```
+>
+> A chat model wants a GPU. **An embedding model does not.** `bge-m3` runs
+> on a laptop CPU in a couple of gigabytes, and it is all that is needed
+> to turn text into vectors — which is what **Engraphis**, the service
+> that augments agent memory, does. So a machine with no Tiiny, no GPU
+> and nothing but Ollama can still run a local embedding model and give
+> an agent real semantic recall over its own history.
+>
+> One endpoint, one catalogue, and a capability the router can pick:
+> embed locally, chat on the Tiiny, fall back to the cloud only when it
+> must.
+
 ## Routes Summary
 
 ```
@@ -144,6 +170,10 @@ GET  /mesh/amc                 Agent Memory Commons health matrix
 GET  /mesh/fallback            current cloud fallback status
 POST /mesh/fallback            toggle fallback between openrouter and minimax
 GET  /mesh/readme              styled HTML view of documentation
+
+# Configuration
+GET  /mesh/config               the targets, defaults and policy as configured
+POST /mesh/config               update the config
 
 # Reservations - who has which Tiiny, and for how long
 GET    /mesh/reservations      every live reservation: box, agent, purpose, time left
@@ -215,6 +245,37 @@ A request for a model that another box can serve is simply routed there.
 Only a request the reserved box alone can serve is refused.
 
 ---
+
+## Starting from one Tiiny
+
+One Tiiny is a complete mesh. The shipped `config.example.json` has
+`tiiny-ant` enabled and every default pointing at it — chat, embedding,
+ASR and image generation all resolve to that one box.
+
+**Scaling to several.** Set `"enabled": true` on `tiiny-octo`, point it at
+your second box's address, and give it its own `key_env`. Nothing else
+changes. The boxes are then ranked by `priority`, and a bare model id
+resolves to whichever one holds it.
+
+**Adding local AI.** `ogad`, `ollama` and `lmstudio` are local servers on
+your own machine, and they are optional — switched off in the shipped
+config, because they are not always running. Turn one on by setting
+`"enabled": true`, or let the doctor find it:
+
+```sh
+tiiny-mesh doctor                     # what is up, what is off, what breaks
+tiiny-mesh doctor --add ollama        # find Ollama and offer to add it
+tiiny-mesh doctor --enable ollama     # switch a configured target on
+tiiny-mesh doctor --disable lmstudio  # switch one off
+tiiny-mesh doctor --write             # save the changes
+```
+
+The doctor is the answer to the first question a newcomer has. It probes
+every configured target, finds the local servers that are running but not
+yet in the mesh, and — the useful part — reports what each capability
+*would* resolve to given what is actually up. A capability whose default
+points at a target that is switched off, or installed but not answering,
+is a hole that would otherwise only show up as a failed request.
 
 ## Deep Dive
 

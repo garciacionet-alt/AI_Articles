@@ -84,6 +84,15 @@ class Target:
     keep_resident: list[str] = field(default_factory=list)  # re-loaded after a device reboot
     capabilities: list[str] = field(default_factory=list)    # what this target can do at all
     note: str = ""
+    # Whether this target is part of the mesh right now. A target that is
+    # not installed - Ollama on a machine without it, LM Studio on a
+    # server - stays in the config, so turning it on later is a one-word
+    # edit rather than a hunt for what it used to be. But while it is
+    # off, the mesh does not probe it, route to it, or count it.
+    #
+    # True by default, so a config written before this field existed
+    # behaves exactly as it did.
+    enabled: bool = True
 
     # -- credential ------------------------------------------------------
     def key(self) -> str:
@@ -498,6 +507,10 @@ class Mesh:
         # whether a reserved Tiiny may be used: the holder may, and nobody
         # else may.
         self.agent: str = ""
+        # The targets the config lists but has switched off. Kept so the
+        # panel and the doctor can say "you have Ollama configured but it
+        # is off" rather than making the user remember what they wrote.
+        self.disabled_targets: list[str] = []
 
     # -- construction ----------------------------------------------------
     @classmethod
@@ -512,6 +525,7 @@ class Mesh:
             raise ValueError(
                 f"the mesh config at {p} is not valid JSON: {e}") from None
         targets = []
+        disabled: list[str] = []
         for tid, spec in (raw.get("targets") or {}).items():
             if not isinstance(spec, dict):
                 raise ValueError(
@@ -520,12 +534,21 @@ class Mesh:
             spec = dict(spec)
             spec["id"] = tid
             try:
-                targets.append(Target(**spec))
+                target = Target(**spec)
             except TypeError as e:
                 raise ValueError(
                     f"target {tid!r} in {p} has a bad field: {e}") from None
+            if not target.enabled:
+                # A target the user has switched off is not part of the
+                # mesh. It stays in the config, so turning it back on is
+                # one word of edit, but nothing here will probe it, route
+                # to it, or count it.
+                disabled.append(tid)
+                continue
+            targets.append(target)
         mesh = cls(targets, raw.get("defaults"), raw.get("policy"), str(p))
         mesh.raw = raw
+        mesh.disabled_targets = disabled
         return mesh
 
     # -- capability routing ----------------------------------------------

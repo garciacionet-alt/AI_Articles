@@ -3,6 +3,27 @@
     "TiinyMesh - an example config.",
     "",
     "Copy this, edit it, and point the gateway at it:",
+    [
+      "",
+      "SCALING FROM ONE TINY TO MANY",
+      "",
+      "One Tiiny is a complete mesh: tiiny-ant is enabled below and the",
+      "defaults all point at it. To add a second box, set \"enabled\": true",
+      "on tiiny-octo, point it at your box's address, and give it its own",
+      "key_env. Nothing else changes.",
+      "",
+      "LOCAL AI IS OPTIONAL",
+      "",
+      "ogad (Off Grid AI Desktop), ollama and lmstudio are local servers on",
+      "your own machine. They are switched off below because they are not",
+      "always running - a mesh that probes three dead ports is noise. Turn",
+      "one on by setting \"enabled\": true, or run:",
+      "",
+      "    tiiny-mesh doctor --add ollama --write",
+      "",
+      "which finds it, adds it, and tells you what each capability will then",
+      "resolve to."
+    ],
     "    TIINY_MESH_CONFIG=./config.json python3 gateway.py",
     "",
     "A TARGET is one of four things: an id, a base URL, an optional",
@@ -50,11 +71,10 @@
     "384-dim model. Every embedding response carries its dimension."
   ],
   "defaults": {
-    "embedding": "ollama/bge-m3:latest",
-    "tts": "ogad",
-    "asr": "ogad",
-    "image_gen": "ogad",
-    "chat": "tiiny-ant/Qwen/Qwen3.6-35B-A3B"
+    "chat": "tiiny-ant/Qwen/Qwen3.6-35B-A3B",
+    "embedding": "tiiny-ant/Qwen/Qwen3-Embedding-0.6B",
+    "asr": "tiiny-ant/Qwen/Qwen3-ASR-1.7B",
+    "image_gen": "tiiny-ant/Qwen/Qwen-Image-2.1"
   },
   "targets": {
     "tiiny-ant": {
@@ -63,14 +83,30 @@
       "base_url": "http://192.0.2.10/v1",
       "key_env": "TIINY_API_KEY",
       "priority": 10,
-      "keep_resident": ["Qwen/Qwen3.6-35B-A3B"],
-      "capabilities": ["chat", "vision", "embedding", "rerank", "asr", "tts",
-                       "image_gen", "ocr", "audio_understand", "music_gen",
-                       "classification", "video_gen", "three_d"],
+      "keep_resident": [
+        "Qwen/Qwen3.6-35B-A3B"
+      ],
+      "capabilities": [
+        "chat",
+        "vision",
+        "embedding",
+        "rerank",
+        "asr",
+        "tts",
+        "image_gen",
+        "ocr",
+        "audio_understand",
+        "music_gen",
+        "classification",
+        "video_gen",
+        "three_d"
+      ],
       "extra_body": {
-        "chat_template_kwargs": {"enable_thinking": false}
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        }
       },
-      "note": "the vault box"
+      "note": "the vault box. This is the minimum: one Tiiny is a working mesh."
     },
     "tiiny-octo": {
       "kind": "tiiny",
@@ -78,46 +114,91 @@
       "base_url": "http://192.0.2.11/v1",
       "key_env": "TIINY_API_KEY_2",
       "priority": 11,
-      "capabilities": ["chat", "vision", "embedding", "rerank", "asr", "tts",
-                       "image_gen", "ocr", "audio_understand", "music_gen",
-                       "classification", "video_gen", "three_d"],
+      "capabilities": [
+        "chat",
+        "vision",
+        "embedding",
+        "rerank",
+        "asr",
+        "tts",
+        "image_gen",
+        "ocr",
+        "audio_understand",
+        "music_gen",
+        "classification",
+        "video_gen",
+        "three_d"
+      ],
       "extra_body": {
-        "chat_template_kwargs": {"enable_thinking": false}
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        }
       },
-      "note": "the flex box - specialists"
+      "note": "the flex box - specialists. Switched off by default. Set \"enabled\": true, and point it at your second box, to scale from one Tiiny to several.",
+      "enabled": false
     },
     "ogad": {
       "kind": "openai",
       "base_url": "http://127.0.0.1:7878/v1",
       "priority": 20,
-      "capabilities": ["chat", "vision", "embedding", "asr", "tts", "image_gen", "grounding"],
+      "capabilities": [
+        "chat",
+        "vision",
+        "embedding",
+        "asr",
+        "tts",
+        "image_gen",
+        "grounding"
+      ],
       "extra_body": {
-        "chat_template_kwargs": {"enable_thinking": false}
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        }
       },
-      "note": "Off Grid AI Desktop on this Mac"
+      "note": "Off Grid AI Desktop on this Mac. Switched off by default - nothing is listening on 7878 unless you start it. Set \"enabled\": true to use it.",
+      "enabled": false
     },
     "ollama": {
       "kind": "openai",
       "base_url": "http://127.0.0.1:11434/v1",
       "priority": 30,
-      "capabilities": ["chat", "embedding"],
-      "note": "the embeddings tier - bge-m3:latest"
+      "capabilities": [
+        "chat",
+        "embedding"
+      ],
+      "note": "the embeddings tier - bge-m3:latest. Switched off by default. Even a modest machine can run a local embedding model; set \"enabled\": true if Ollama is running.",
+      "enabled": false
     },
     "lmstudio": {
       "kind": "openai",
       "base_url": "http://127.0.0.1:1234/v1",
       "priority": 40,
-      "capabilities": ["chat", "vision", "embedding"],
-      "boot": ["lms", "server", "start"],
-      "note": "the specialist tier"
+      "capabilities": [
+        "chat",
+        "vision",
+        "embedding"
+      ],
+      "boot": [
+        "lms",
+        "server",
+        "start"
+      ],
+      "note": "the specialist tier. Switched off by default. Set \"enabled\": true if LM Studio is running.",
+      "enabled": false
     },
     "minimax": {
       "kind": "openai",
       "base_url": "https://api.minimax.io/v1",
       "key_env": "MINIMAX_API_KEY",
-      "models": ["MiniMax-M3", "MiniMax-M3.1-Flash"],
+      "models": [
+        "MiniMax-M3",
+        "MiniMax-M3.1-Flash"
+      ],
       "priority": 60,
-      "capabilities": ["chat", "reasoning"],
+      "capabilities": [
+        "chat",
+        "reasoning"
+      ],
       "note": "cloud - last in priority, and the only paid tier"
     },
     "openrouter": {
@@ -126,7 +207,9 @@
       "key_env": "OPENROUTER_API_KEY",
       "models": [],
       "priority": 70,
-      "capabilities": ["chat"],
+      "capabilities": [
+        "chat"
+      ],
       "note": "OpenRouter aggregated models"
     }
   }
