@@ -10,7 +10,7 @@ The tier table comes from the plugin's ``tiers.py`` and the reasoning control
 from its ``thinking.py``: the same files the routing plugin reads, so this
 script and the backend cannot drift apart. Both are located relative to this
 file, because the plugin and the checker ship side by side in two layouts —
-``plugin/`` inside a skill, ``examples/tiiny-router/`` inside an article.
+``plugin/`` inside a skill, ``examples/tiiny-mesh-router/`` inside an article.
 
 Usage:
     python3 route_check.py "index every file under the vault and classify each"
@@ -42,7 +42,7 @@ from pathlib import Path
 #: Where the plugin's shared modules may live, relative to this script.
 _PLUGIN_DIRS = (
     Path("plugin"),
-    Path("examples") / "tiiny-router",
+    Path("examples") / "tiiny-mesh-router",
 )
 
 

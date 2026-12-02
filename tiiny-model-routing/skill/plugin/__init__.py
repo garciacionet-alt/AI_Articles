@@ -1,4 +1,4 @@
-"""Tiiny routing delegation backend (``delegation.backend: tiiny-router``).
+"""Tiiny routing delegation backend (``delegation.backend: tiiny-mesh-router``).
 
 Routes each ``delegate_task`` subtask to the Tiiny model that suits its shape,
 instead of sending every subtask to one pinned model.
@@ -321,12 +321,38 @@ def _pick_box(tier: str) -> str:
     """
     candidates = [model for model, _npu, _ctx in TIER_CHOICES[tier]] + [GENERALIST]
     order = [tiers.DEFAULT_BOX] + [b for b in BOXES if b != tiers.DEFAULT_BOX]
+
+    # A box another agent has reserved is not ours to use. Skipping it here
+    # is what makes a reservation mean something: without it the router
+    # would put a child on a box another agent is working on, and the two
+    # would evict each other's models.
+    me = agent_identity()
+    availability = mesh_availability()
+    reserved_elsewhere = set()
+    for device, row in availability.items():
+        if not isinstance(row, Mapping):
+            continue
+        if row.get("reserved_by") and row.get("reserved_by") != me:
+            # The mesh names a box "tiiny-ant"; the router calls it "ant".
+            # BOXES carries the mapping, so the comparison is by mesh target.
+            for box_name, spec in BOXES.items():
+                if spec.get("mesh_target") == device:
+                    reserved_elsewhere.add(box_name)
+            else:
+                reserved_elsewhere.add(device)
+
     for box in order:
+        if box in reserved_elsewhere:
+            continue
         resident = resident_models(box)
         if resident is None:
             continue
         if any(model in resident for model in candidates):
             return box
+    # Every box is reserved by somebody else. The mesh will refuse the
+    # request with a message that says who holds it and for how long, so
+    # the caller gets an actionable answer instead of a silent hang. Fall
+    # back to the default box and let the mesh decide.
     return tiers.DEFAULT_BOX
 
 
@@ -431,11 +457,11 @@ class TiinyRouterDelegationProvider(DelegationProvider):
 
     @property
     def name(self) -> str:
-        return "tiiny-router"
+        return "tiiny-mesh-router"
 
     @property
     def display_name(self) -> str:
-        return "Tiiny Router"
+        return "TiinyMeshRouter"
 
     @property
     def summary(self) -> str:
@@ -594,7 +620,7 @@ class TiinyRouterDelegationProvider(DelegationProvider):
         The floor defaults to the budget children already run with. An
         operator who raises their own budget should raise this with it, or a
         reasoning child is quietly clamped back down. That is what
-        ``delegation.backends.tiiny-router.thinking_max_tokens`` is for.
+        ``delegation.backends.tiiny-mesh-router.thinking_max_tokens`` is for.
         """
         floor = THINKING_MAX_TOKENS
         try:
@@ -740,12 +766,50 @@ def mesh_key() -> str:
     return (value or os.environ.get("TIINY_MESH_KEY") or "").strip()
 
 
+def agent_identity() -> str:
+    """Who this router is, for the mesh's reservation system.
+
+    The mesh asks "is this box reserved, and by whom?" so that a box one
+    agent has claimed is not handed to another. The answer has to name the
+    agent, so this reads it from the environment.
+
+    ``TIINY_AGENT`` is the explicit form. The Hermes profile name is the
+    useful default, because a router running under the ``pax`` profile is
+    a different agent from one running under ``friendly`` and the two must
+    not collide on a box.
+    """
+    for var in ("TIINY_AGENT", "HERMES_PROFILE", "HERMES_AGENT"):
+        value = (os.environ.get(var) or "").strip()
+        if value:
+            return value
+    return "hermes"
+
+
+def mesh_availability(timeout: int = 10) -> dict:
+    """What the mesh says about the boxes. Empty on any failure.
+
+    The mesh is the authority on reservations. If it cannot be reached the
+    router proceeds as it always did: a missing answer is not a reason to
+    refuse work, it is a reason to work without the extra information.
+    """
+    ok, payload = _mesh_get("/mesh/availability", timeout=timeout)
+    if not ok or not isinstance(payload, Mapping):
+        return {}
+    rows = payload.get("targets")
+    if not isinstance(rows, list):
+        return {}
+    return {str(r.get("device")): r for r in rows if isinstance(r, Mapping)}
+
+
 def _mesh_get(path: str, timeout: int = 45):
     """GET a mesh route. Returns (ok, payload_or_error_text)."""
     headers = {"Accept": "application/json"}
     key = mesh_key()
     if key:
         headers["X-Mesh-Key"] = key
+    # Name ourselves. The mesh uses this to decide whether a reserved
+    # Tiiny may be used for this caller's request.
+    headers["X-Tiiny-Agent"] = agent_identity()
     try:
         request = urllib.request.Request(mesh_url() + path, headers=headers)
         with urllib.request.urlopen(request, timeout=timeout) as response:

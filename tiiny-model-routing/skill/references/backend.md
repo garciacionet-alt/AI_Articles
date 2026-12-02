@@ -28,7 +28,7 @@ becomes the specialist the child actually runs on.
    `thinking.py` holds the reasoning-mode control:
 
    ```bash
-   cp -r plugin ~/.hermes/hermes-agent/plugins/delegation/tiiny-router/
+   cp -r plugin ~/.hermes/hermes-agent/plugins/delegation/tiiny-mesh-router/
    ```
 
 2. Add the device as a provider in the active profile's `config.yaml`:
@@ -63,7 +63,7 @@ becomes the specialist the child actually runs on.
 
    ```yaml
    delegation:
-     backend: tiiny-router
+     backend: tiiny-mesh-router
      fallback_providers:
        - provider: minimax
          model: MiniMax-M3
@@ -135,7 +135,7 @@ general [think:unsupported]
 A reasoning model also needs an output floor. With a small `max_tokens` the
 trace eats the budget and the request comes back HTTP 200 with an empty
 answer. The router applies a floor of 4096; raise it with
-`delegation.backends.tiiny-router.thinking_max_tokens` if you raise your own
+`delegation.backends.tiiny-mesh-router.thinking_max_tokens` if you raise your own
 budget.
 
 ## The tiers

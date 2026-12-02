@@ -1,7 +1,7 @@
 ---
 name: tiiny-model-routing
-description: "Run delegated sub-agents on the Tiiny device. Chooses the model that fits each subtask, loads it, locks the device against other agents, supervises the child, verifies its work, and releases the device."
-version: 2.1.0
+description: "Run delegated sub-agents on the Tiiny device. Chooses the model that fits each subtask, loads it, respects other agents' mesh reservations, locks the device against other agents, supervises the child, verifies its work, and releases the device."
+version: 2.2.0
 author: Gary Garcia (garciacionet-alt), Hermes Agent
 license: MIT
 platforms: [linux, macos]
@@ -10,11 +10,12 @@ metadata:
     tags: [tiiny, delegation, model-routing, local-inference, agents, locking, lifecycle, thinking]
 ---
 
-# Tiiny Model Routing
+# TiinyMeshRouter
 
 Let a manager agent use the Tiiny appliance as the host for its sub-agents:
 choose the model that fits each subtask, load it, keep other agents off the
-device while it works, supervise the child, check what it produced, and hand
+device while it works - including by asking TiinyMesh which boxes are
+reserved and refusing the ones another agent holds - supervise the child, check what it produced, and hand
 the device back.
 
 The shape of it: **a frontier model on a paid plan supervises, and the device
@@ -63,7 +64,7 @@ case where the models are not yet known, or the batch spans several.
   live on the device, authorised with the box's bearer, and they need **no session**.
   `tiiny login` is interactive (email + code) and is a human step.
 - The routing backend plugin installed (see [references/backend.md](references/backend.md)), and
-  `delegation.backend: tiiny-router` set in the active profile's config.
+  `delegation.backend: tiiny-mesh-router` set in the active profile's config.
 - **Models already downloaded.** The skill never downloads anything. It
   chooses and loads from what is already on the device, and a model that is
   not downloaded cannot be loaded — the plan will say so and pick something
@@ -264,6 +265,11 @@ This takes the lock and writes a notice into the vault's `hot.md` so other
 agents in the AMC can see that Tiiny is spoken for. If the device is already
 held, the reserve **refuses** and tells you who holds it and until when.
 
+The lock is a local mutex. If another agent on another machine might want
+this box, take a **mesh reservation** as well — see "Reserving a box in the
+mesh" above. The mesh reservation is the one that is enforced across
+agents; the lock is the one that serialises processes on this one.
+
 *Done when:* the lock is held and the notice is in `hot.md`.
 
 ### 5 — Load the batch's models
@@ -457,7 +463,7 @@ back down:
 ```yaml
 delegation:
   backends:
-    tiiny-router:
+    tiiny-mesh-router:
       thinking_max_tokens: 8192
 ```
 
@@ -485,6 +491,48 @@ An image model evicts the chat models — the NPU is one pool — so image work
 belongs inside a reserved batch, and the release puts everything back. See
 [references/image-models.md](references/image-models.md) for the sizes that
 work and the ones that do not.
+
+## Reserving a box in the mesh
+
+The lock below is a local mutex: it stops two processes on this machine
+racing for the device. It is not visible to an agent on another machine,
+and it is not visible to a tool that does not know about it.
+
+The mesh reservation is the shared layer. It lives in TiinyMesh, it names
+the agent that holds a box, and the mesh **enforces** it: a reserved box
+is not offered to anybody but its holder, and a request the reserved box
+alone could serve is refused with the holder's name and the time left.
+
+```bash
+tiiny-reserve --list                              # what is free, who has what
+tiiny-reserve --any --for 20m --task "reindex"    # take a free box
+tiiny-reserve --device tiiny-ant --minutes 30     # take a named box
+tiiny-reserve --release <id>                      # give it back early
+```
+
+**This router participates.** It asks the mesh which boxes are free and
+skips the ones another agent has reserved, so a child never lands on a box
+somebody else is working on. It also names itself on every mesh request,
+so the mesh can tell this router's children apart from another agent's.
+
+The identity comes from `TIINY_AGENT`, falling back to `HERMES_PROFILE`
+and then to `hermes`. **Set it.** Two agents that both call themselves
+`hermes` will not be able to tell each other's reservations apart, and
+the mesh will refuse one of them for no reason it can explain.
+
+Two different mechanisms, two different jobs:
+
+| | The lock | The mesh reservation |
+|---|---|---|
+| **Scope** | this machine | every agent that talks to the mesh |
+| **Granularity** | one device, one holder | one box, per agent |
+| **Enforced by** | `flock` — the other holder waits | the mesh — the other agent is refused |
+| **Expires** | yes | yes |
+
+Use the lock when you are coordinating processes on one machine. Use the
+mesh reservation when another agent might want the same box.
+
+---
 
 ## The lock
 
@@ -574,8 +622,8 @@ edit ``ENSURE_ON_ROUTE`` in the plugin.
 **The plugin is edited in the vault, never in place.** The canonical source is
 ``$VAULT_HOME/skills/tiiny-model-routing/plugin/``. Hermes does *not*
 load the plugin from the skill directory — it loads the bundled copy at
-``~/.hermes/hermes-agent/plugins/delegation/tiiny-router/``. Edit the vault
-source, then run ``bash ~/.hermes/scripts/sync-tiiny-router-skill.sh`` to
+``~/.hermes/hermes-agent/plugins/delegation/tiiny-mesh-router/``. Edit the vault
+source, then run ``bash ~/.hermes/scripts/sync-tiiny-mesh-router-skill.sh`` to
 push it to every live copy, then reload the gateway. A hand-edit to a deployed
 copy is erased by the next sync, and nothing fails while it is wrong.
 The full load-path map and the reload procedure are in
@@ -1073,7 +1121,7 @@ hand the human a script for it (see the pitfall below).
   overwriting, and check the hash of every file you did not intend to change.
 
 - **The vault copy is the DEPLOY SOURCE — write there first.** The routing
-  layer lives in several places, and `sync-tiiny-router-skill.sh` copies
+  layer lives in several places, and `sync-tiiny-mesh-router-skill.sh` copies
   **from** `skills/tiiny-model-routing/` **to** three live skill roots and
   the plugin directory, because the Hermes install copies are overwritten on
   every Hermes update and the vault copy is the one that survives. A hand
@@ -1144,7 +1192,7 @@ I write?** If not, it is curiosity — ask instead of digging.
   path wearing a green check. And a rewrite that alters a path *mentioned
   inside prose* has changed what the sentence says; read the changed
   lines in context before accepting the batch.
-- **The route label is the invoice.** `tiiny-router` means the box served
+- **The route label is the invoice.** `tiiny-mesh-router` means the box served
   it; anything else means the paid provider did. Watch it every wave.
 - **One heavy child per box.** Two boxes are two free streams.
 - **Release after every wave.** Stop the specialist, restore the required

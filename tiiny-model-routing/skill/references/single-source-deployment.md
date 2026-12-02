@@ -84,8 +84,8 @@ location Hermes loads it from is not the location a reader would guess.
 |---|---|---|
 | the vault's `skills/tiiny-model-routing/plugin/` | **real file — canonical** | no |
 | `~/.hermes/skills/mlops/tiiny-model-routing/plugin/` | real copy | no |
-| `~/.hermes/hermes-agent/plugins/delegation/tiiny-router/` | real copy | **yes — bundled** |
-| `~/.hermes/installs/*/environments/*/workspace/plugins/delegation/tiiny-router/` | real copy | yes, per install tree |
+| `~/.hermes/hermes-agent/plugins/delegation/tiiny-mesh-router/` | real copy | **yes — bundled** |
+| `~/.hermes/installs/*/environments/*/workspace/plugins/delegation/tiiny-mesh-router/` | real copy | yes, per install tree |
 
 **A skill directory's `plugin/` subdirectory is not a load path.** Plugin
 discovery scans the Hermes repo's `plugins/`, `~/.hermes/plugins/`, and the
@@ -103,12 +103,12 @@ behaviour and no error explains why.
 $EDITOR $VAULT_HOME/skills/tiiny-model-routing/plugin/__init__.py
 
 # 2. push it to every live copy (vault script; --check verifies without writing)
-bash ~/.hermes/scripts/sync-tiiny-router-skill.sh --check
-bash ~/.hermes/scripts/sync-tiiny-router-skill.sh
+bash ~/.hermes/scripts/sync-tiiny-mesh-router-skill.sh --check
+bash ~/.hermes/scripts/sync-tiiny-mesh-router-skill.sh
 
 # 3. verify all copies hash the same
 shasum -a 256 $VAULT_HOME/skills/tiiny-model-routing/plugin/__init__.py \
-  ~/.hermes/hermes-agent/plugins/delegation/tiiny-router/__init__.py
+  ~/.hermes/hermes-agent/plugins/delegation/tiiny-mesh-router/__init__.py
 ```
 
 ### The script cannot be executed from the vault
@@ -143,7 +143,7 @@ A synced file is not a live process. Two things follow:
   `hermes plugins list` are authoritative about what is *loaded*.
   `hermes plugins show <name>` resolves by short name and can report
   "not enabled" for a plugin whose key is namespaced (the router's key is
-  `delegation/tiiny-router`); that disagreement is a lookup quirk, not a
+  `delegation/tiiny-mesh-router`); that disagreement is a lookup quirk, not a
   load failure. Say which one you checked.
 
 ## Counting honestly, and answering "why N"

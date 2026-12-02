@@ -506,10 +506,10 @@ def _load_tiers():
     candidates = [
         SKILL_ROOT / "plugin" / "tiers.py",
         SKILL_ROOT / "skill" / "plugin" / "tiers.py",
-        SKILL_ROOT / "examples" / "tiiny-router" / "tiers.py",
+        SKILL_ROOT / "examples" / "tiiny-mesh-router" / "tiers.py",
         HERE / "tiers.py",
         Path(os.path.expanduser(
-            "~/.hermes/hermes-agent/plugins/delegation/tiiny-router/tiers.py")),
+            "~/.hermes/hermes-agent/plugins/delegation/tiiny-mesh-router/tiers.py")),
     ]
     path = next((c for c in candidates if c.exists()), None)
     if path is None:

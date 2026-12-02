@@ -226,7 +226,7 @@ time on a box.
   `Bearer ***` where the file actually reads `Bearer $(_key)`. Check by
   length, or grep for the literal value, before raising a leak alarm —
   that is the tool protecting the secret, not the child leaking it.
-- Read the **route label**. `tiiny-router` means the box served it.
+- Read the **route label**. `tiiny-mesh-router` means the box served it.
   Anything else means the paid provider did the work.
 - If the child ran long, look for its file on disk before concluding it
   produced nothing — the hang is often in the handover, not the work.
@@ -280,7 +280,7 @@ Three guards, strongest first:
 
 1. **Preflight** — makes it nearly impossible.
 2. **The route label** — read it every wave.
-3. **A ledger** — count the children whose route is not `tiiny-router`.
+3. **A ledger** — count the children whose route is not `tiiny-mesh-router`.
    That count *is* the paid spend, and it should be zero.
 
 ---
