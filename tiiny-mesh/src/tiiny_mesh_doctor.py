@@ -78,6 +78,20 @@ KNOWN_LOCAL = (
 )
 
 
+#: The RFC 5737 documentation ranges. An address in one of these is a
+#: placeholder from the shipped example config, not a real target. A
+#: doctor that reports "not answering" for one is telling a newcomer
+#: their config is broken when the truth is that they have not filled it
+#: in yet - which is a different problem with a different fix.
+_DOC_RANGES = ("192.0.2.", "198.51.100.", "203.0.113.")
+
+
+def _is_example_address(url: str) -> bool:
+    """Is this the placeholder address from the shipped example config?"""
+    text = url or ""
+    return any(prefix in text for prefix in _DOC_RANGES)
+
+
 def _probe(base_url: str, timeout: float = 2.0,
            key: str = "") -> tuple[bool, int, int]:
     """Is something answering at this OpenAI-compatible URL?
@@ -153,26 +167,40 @@ def _capability_report(mesh: "M.Mesh") -> list[dict]:
             "resolves": False,
             "how": "",
             "problem": "",
+            "kind": "",
         }
         if not entry:
+            row["kind"] = "not-configured"
             row["problem"] = "no default configured"
             report.append(row)
             continue
         target_id = entry.split("/", 1)[0] if "/" in entry else entry
         if target_id in mesh.disabled_targets:
+            row["kind"] = "not-configured"
             row["problem"] = (f"default is {target_id}, which is configured but "
                               f"switched off (enabled: false)")
             report.append(row)
             continue
         if target_id not in mesh.by_id:
+            row["kind"] = "not-configured"
             row["problem"] = f"default is {target_id}, which is not in the config"
             report.append(row)
             continue
         target = mesh.by_id[target_id]
         row["target"] = target_id
+        # An address from the shipped example is not a broken target; it
+        # is an unfilled one. Saying "not answering" for it reads as a
+        # fault in the config when the fix is to edit the address.
+        if _is_example_address(target.base_url):
+            row["kind"] = "not-configured"
+            row["problem"] = (f"default is {target_id}, which still has the "
+                              f"example address - point it at your own Tiiny")
+            report.append(row)
+            continue
         # Is it answering?
         up, _status, _models = _probe(target.models_url(), timeout=2.0, key=target.key())
         if not up:
+            row["kind"] = "broken"
             row["problem"] = f"default is {target_id}, which is not answering"
             report.append(row)
             continue
@@ -180,6 +208,7 @@ def _capability_report(mesh: "M.Mesh") -> list[dict]:
             resolved, _upstream, how = mesh.resolve_capability(cap)
             row["resolves"] = resolved is not None
             row["how"] = how
+            row["kind"] = "ok" if resolved is not None else "broken"
             if resolved is not None:
                 row["target"] = resolved.id
             else:
@@ -223,17 +252,33 @@ def _print_target_table(mesh: "M.Mesh", local: list[dict]) -> None:
 
 
 def _print_capabilities(report: list[dict]) -> bool:
+    """Print the capability table. Returns True when nothing is actually broken.
+
+    Two kinds of not-working are reported differently, because they have
+    different fixes. A capability pointing at the shipped example address
+    is UNFILLED: the reader has not pointed the mesh at their own box yet.
+    A capability pointing at a real box that is not answering is BROKEN:
+    the reader has something to start or fix.
+
+    Reporting both as "PROBLEM" makes a newcomer's first run look like a
+    fault in the config, when the config is exactly right for someone who
+    has not filled it in yet.
+    """
     print()
     print("CAPABILITIES")
     print("-" * 78)
-    ok = True
+    unfilled = []
+    broken = []
     for row in report:
         if row["resolves"]:
             print(f"  {row['capability']:12s} -> {row['target']:12s} ({row['how']})")
+        elif row.get("kind") == "not-configured":
+            unfilled.append(row)
+            print(f"  {row['capability']:12s} -> {'-':12s} NOT SET UP: {row['problem']}")
         else:
-            ok = False
-            print(f"  {row['capability']:12s} -> {'-':12s} PROBLEM: {row['problem']}")
-    return ok
+            broken.append(row)
+            print(f"  {row['capability']:12s} -> {'-':12s} BROKEN: {row['problem']}")
+    return not broken
 
 
 def main(argv=None) -> int:
@@ -336,6 +381,7 @@ def main(argv=None) -> int:
 
     local = _find_local_servers()
     report = _capability_report(mesh)
+    unfilled = [r for r in report if r.get("kind") == "not-configured"]
 
     if args.json:
         print(json.dumps({
@@ -361,6 +407,11 @@ def main(argv=None) -> int:
     print()
     if not ok:
         print("Some capabilities will fail as configured. The messages above say why.")
+    elif unfilled:
+        print("Nothing is broken. Some capabilities are not set up yet - the "
+              "example config still has placeholder addresses.")
+        print("Edit them, or run 'tiiny-mesh doctor --add <name> --write' to "
+              "add a local server that is already running.")
     found = [e["id"] for e in local if e["running"]]
     if found:
         missing = [e for e in found if e not in mesh.by_id]
