@@ -181,3 +181,186 @@ def test_concurrent_reservations_do_not_both_win():
     for p in procs:
         p.join(20)
     assert list(results).count(1) == 1, f"exactly one must win, got {list(results)}"
+
+
+# ── Scheduled-start tests ──────────────────────────────────────────────────
+
+BASE_TIME = 1765000000.0          # a fixed epoch to control all time
+
+
+def test_holds_now_respects_starts_at():
+    """A future reservation does NOT hold the box now; a live one DOES."""
+    future = BASE_TIME + 3600       # 1 hour ahead
+    past = BASE_TIME                # "now" for the live one
+    live = {"created": past, "expires": past + 600, "starts_at": past}
+    future_entry = {"created": past, "expires": future + 600,
+                    "starts_at": future}
+    # Mock _now to return our controlled time
+    R._now = lambda: BASE_TIME
+    assert R.holds_now(live) is True, "live reservation should hold now"
+    assert R.holds_now(future_entry) is False, "future reservation should NOT hold now"
+
+
+def test_different_devices_overlap_ok():
+    """Two reservations on DIFFERENT devices with OVERLAPPING windows both succeed."""
+    # Reserve tiiny-ant now
+    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600)
+    assert r1 is not None
+    # Reserve tiiny-octo overlapping the same time window — must succeed
+    r2, err = R.reserve(["tiiny-octo"], "bob", ttl=600)
+    assert r2 is not None, f"different devices should not conflict, but got: {err}"
+    assert err == ""
+    assert len(R.active()) == 2
+
+
+def test_same_device_nonoverlap_ok():
+    """Two reservations on the SAME device with NON-overlapping windows both succeed."""
+    # We need to mock _now so we can specify starts_at precisely
+    clock = [BASE_TIME]
+    R._now = lambda: clock[0]
+
+    # First: now → now+600 (expires at BASE_TIME+600)
+    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600, starts_at=BASE_TIME)
+    assert r1 is not None
+    # Second: starts exactly where first ends — non-overlapping
+    r2, err = R.reserve(
+        ["tiiny-ant"], "bob", ttl=600, starts_at=BASE_TIME + 600)
+    assert r2 is not None, (
+        f"non-overlapping windows should not conflict, but got: {err}")
+    assert err == ""
+    assert len(R.active()) == 2
+
+
+def test_same_device_overlap_refused():
+    """Two reservations on the SAME device with OVERLAPPING windows:
+    the second is refused and the message names device + holder + window."""
+    clock = [BASE_TIME]
+    R._now = lambda: clock[0]
+
+    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600, starts_at=BASE_TIME)
+    assert r1 is not None
+
+    r2, err = R.reserve(
+        ["tiiny-ant"], "bob", ttl=600,
+        starts_at=BASE_TIME + 300)  # overlaps in the middle
+    assert r2 is None
+    assert "already reserved" in err
+    assert "tiiny-ant" in err
+    assert "alice" in err
+
+
+def test_scheduled_in_active():
+    """A scheduled (future-start) reservation appears in active()."""
+    clock = [BASE_TIME]
+    R._now = lambda: clock[0]
+
+    future = BASE_TIME + 3600
+    r, _ = R.reserve(["tiiny-ant"], "alice", ttl=600, starts_at=future)
+    assert r is not None
+    active = R.active()
+    assert len(active) == 1
+    assert active[0]["device"] == "tiiny-ant"
+    assert active[0]["owner"] == "alice"
+
+
+def test_holder_extends_scheduled_expiry():
+    """The holder may extend its own scheduled reservation and its expiry moves."""
+    clock = [BASE_TIME]
+    R._now = lambda: clock[0]
+
+    future = BASE_TIME + 3600
+    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600,
+                       starts_at=future, purpose="first")
+    assert r1 is not None
+    assert r1["id"]
+
+    # Extend with a new expiry window
+    r2, err = R.reserve(
+        ["tiiny-ant"], "alice", ttl=1200,
+        starts_at=future, purpose="extended")
+    assert r2 is not None
+    assert err == ""
+    assert r2["id"] == r1["id"]  # same reservation, extended
+    assert r2["purpose"] == "extended"
+    # Expiry should be future + 1200
+    assert r2["expires"] == future + 1200
+    # Still only one live reservation
+    assert len(R.active()) == 1
+
+
+def test_public_state_scheduled_active_expired():
+    """_public() reports scheduled / active / expired correctly."""
+    clock = [BASE_TIME]
+    R._now = lambda: clock[0]
+
+    future = BASE_TIME + 3600
+    r, _ = R.reserve(["tiiny-ant"], "alice", ttl=600, starts_at=future)
+    assert r is not None
+    assert r["state"] == "scheduled"
+    assert "starts_at" in r
+
+    # Advance time past starts_at but before expires → active
+    clock[0] = future + 1
+    r = R.active()[0]
+    assert r["state"] == "active"
+
+    # Advance past expiry → expired
+    clock[0] = r["expires"] + 1
+    r = R.active()  # expired entries are not in active()
+    assert len(r) == 0
+    # Check via _read to get the raw entry
+    doc = R._read()
+    entry = doc["reservations"][0]
+    p = R._public(entry)
+    assert p["state"] == "expired"
+
+
+def test_legacy_entry_no_starts_at():
+    """An entry with no "starts_at" key (legacy shape) is treated as
+    starting at "created" and still conflicts correctly."""
+    clock = [BASE_TIME]
+    R._now = lambda: clock[0]
+
+    # Manually insert a legacy entry (no starts_at key)
+    legacy = {
+        "id": "legacy1",
+        "device": "tiiny-ant",
+        "owner": "ancient",
+        "purpose": "old job",
+        "models": [],
+        "created": BASE_TIME,
+        "expires": BASE_TIME + 600,
+    }
+    doc = {"reservations": [legacy]}
+    R._write(doc)
+
+    # holds_now should treat it as starting at created (=now)
+    assert R.holds_now(legacy) is True
+
+    # A future reservation overlapping this window should be refused
+    r, err = R.reserve(
+        ["tiiny-ant"], "newone", ttl=300,
+        starts_at=BASE_TIME + 100)
+    assert r is None
+    assert "already reserved" in err
+    assert "ancient" in err
+
+
+def test_touching_windows_no_conflict():
+    """Two touching windows (one ends exactly when the other starts) do NOT conflict."""
+    clock = [BASE_TIME]
+    R._now = lambda: clock[0]
+
+    # First: BASE_TIME to BASE_TIME+600 (expires at +600)
+    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600,
+                       starts_at=BASE_TIME)
+    assert r1 is not None
+
+    # Second starts exactly where first expires — touching, NOT overlapping
+    r2, err = R.reserve(
+        ["tiiny-ant"], "bob", ttl=600,
+        starts_at=BASE_TIME + 600)
+    assert r2 is not None, (
+        f"touching windows should not conflict, got: {err}")
+    assert err == ""
+    assert len(R.active()) == 2

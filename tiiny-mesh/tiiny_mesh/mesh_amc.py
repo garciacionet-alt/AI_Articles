@@ -221,20 +221,50 @@ def probe_obsidian(vault_path: str | Path) -> dict:
     }
 
 
-def _is_icloud_path(p: Path) -> bool:
-    """Is this path inside the iCloud Drive the host keeps in step?
+def _detect_provider(p: Path) -> str:
+    """Return the cloud-storage provider for *p*.
 
-    iCloud Drive is not a mounted volume - it is a folder the file
-    provider manages - so the ordinary "is it mounted" question does
-    not apply to it, and answering "no" would report a perfectly
-    healthy filesystem as broken.
+    Returns one of: "iCloud", "OneDrive", "GoogleDrive", "local".
+
+    The heuristics look at path components because CloudStorage
+    FileProvider paths differ by provider:
+
+    * iCloud:      ~/Library/Documents/CloudDocs
+    * OneDrive:    ~/Library/CloudStorage/OneDrive-*
+    * Google Drive: ~/Library/CloudStorage/GoogleDrive-*
+    * Local:       anything else
+
+    We deliberately avoid resolve() to keep symlinks intact —
+    CloudStorage mounts are behind symlinks, so resolve would
+    strip the provider-specific directory name.
     """
-    root = Path.home() / "Library" / "Mobile Documents" / "CloudDocs"
-    try:
-        p.resolve().relative_to(root.resolve())
-        return True
-    except (ValueError, OSError):
-        return False
+    # expanduser() so ~/... works; avoid resolve() — symlinks on
+    # CloudStorage paths would swallow the OneDrive-*/GoogleDrive-*
+    # segment we need to detect.
+    p_str = str(p.expanduser()).lower()
+
+    # iCloud: always check first — it has the most distinctive path segment
+    if "com~apple~clouddocs" in p_str or "mobile documents/com~apple~clouddocs" in p_str:
+        return "iCloud"
+
+    # OneDrive: matches ~/OneDrive or ~/Library/CloudStorage/OneDrive-*
+    if "onedrive" in p_str:
+        return "OneDrive"
+
+    # Google Drive: matches ~/Library/CloudStorage/GDDirectSync or similar
+    if "gddirectsync" in p_str:
+        return "GoogleDrive"
+    if "google" in p_str and "drive" in p_str:
+        return "GoogleDrive"
+
+    return "local"
+
+
+def _provider_label(provider: str) -> str:
+    """Human-readable label for a provider."""
+    return {"iCloud": "iCloud Drive", "OneDrive": "OneDrive", "GoogleDrive": "Google Drive", "local": "iDrive"}.get(
+        provider, provider
+    )
 
 
 def _materialised(path: Path, sample: int = 40, depth: int = 3) -> tuple[int, int]:
@@ -279,11 +309,9 @@ def _materialised(path: Path, sample: int = 40, depth: int = 3) -> tuple[int, in
 def probe_idrive(paths: list[str | Path]) -> dict:
     """Probe the shared and replicated filesystem.
 
-    A configured path can be a mounted volume or a folder the system
-    keeps in step for us. iCloud Drive is the second kind: it is never
-    a mount point, and it is the thing the AMC vault and the whole
-    shared work product actually live on. So "present" is the test for
-    health, and "mounted" is only one way to be present.
+    Supports iCloud Drive, OneDrive, Google Drive, and local paths.
+    Detects provider type per path and produces a combined report
+    with per-provider breakdowns.
     """
     if not paths:
         return {
@@ -296,9 +324,10 @@ def probe_idrive(paths: list[str | Path]) -> dict:
             "error": None,
         }
 
-    present = []
-    missing = []
-    icloud = False
+    present: list[dict] = []
+    missing: list[str] = []
+    providers_seen: set[str] = set()
+
     for p in paths:
         sp = Path(str(p)).expanduser()
         if sp.exists():
@@ -309,8 +338,7 @@ def probe_idrive(paths: list[str | Path]) -> dict:
                 entry["total_gb"] = round((st.f_blocks * st.f_frsize) / (1024 ** 3), 1)
             except Exception:
                 pass
-            if _is_icloud_path(sp):
-                icloud = True
+            providers_seen.add(_detect_provider(sp))
             present.append(entry)
         else:
             missing.append(str(sp))
@@ -327,31 +355,59 @@ def probe_idrive(paths: list[str | Path]) -> dict:
         summary = (f"{len(present)} mount(s) active" if mounts == len(present)
                    else f"{len(present)} path(s) available")
 
-    detail = {"paths": ", ".join(e["path"] for e in present)}
+    # Build provider labels for the summary
+    provider_labels = [_provider_label(p) for p in sorted(providers_seen)]
+    summary_prefix = ", ".join(provider_labels) if provider_labels else f"{len(present)} path(s) available"
+
+    # Sample every configured path for placeholder / materiality check.
+    # UF_DATALESS flag applies to all macOS FileProvider-managed drives
+    # (iCloud, OneDrive, Google Drive).
+    total_sampled = 0
+    total_placeholders = 0
+    for entry in present:
+        n, ph = _materialised(Path(entry["path"]))
+        total_sampled += n
+        total_placeholders += ph
+
+    # Build provider breakdowns in detail
+    provider_details: dict[str, dict] = {}
+    for provider in ("iCloud", "OneDrive", "GoogleDrive"):
+        provider_paths = [e for e in present if _detect_provider(Path(e["path"])) == provider]
+        if not provider_paths:
+            continue
+        n, ph = 0, 0
+        for pp in provider_paths:
+            ps, pp_h = _materialised(Path(pp["path"]))
+            n += ps
+            ph += pp_h
+        provider_details[provider] = {
+            "files": f"{n - ph} of {n} local" if n else None,
+            "status": "files local" if ph == 0 else f"{ph} file(s) not downloaded",
+        }
+
+    # Override state if we have undownloaded placeholders
+    if total_placeholders > 0:
+        state = "degraded"
+
+    # Build per-provider detail
+    provider_detail_lines = {}
+    for provider, info in provider_details.items():
+        provider_detail_lines[provider] = info.get("status")
+
+    # Build the files/locality part of summary
+    if total_placeholders > 0:
+        summary = f"{summary_prefix}, {total_placeholders} file(s) not downloaded"
+    elif total_sampled:
+        summary = f"{summary_prefix}, files local"
+    else:
+        summary = summary_prefix
+
+    detail = {
+        "paths": ", ".join(e["path"] for e in present),
+        "providers": list(sorted(providers_seen)),
+    }
     if present and present[0].get("free_gb") is not None:
         detail["free"] = f"{present[0]['free_gb']} GB of {present[0].get('total_gb')} GB"
-
-    # Sample every configured path, so a list of shared locations is
-    # reported on as a whole.
-    sampled = 0
-    placeholders = 0
-    for entry in present:
-        n, not_here = _materialised(Path(entry["path"]))
-        sampled += n
-        placeholders += not_here
-
-    if icloud:
-        # The path being inside the iCloud Drive is a fact about the
-        # filesystem. The question that matters is whether the files are
-        # actually here - a drive whose contents are still placeholders
-        # is present but not usable.
-        if sampled:
-            detail["files"] = f"{sampled - placeholders} of {sampled} local"
-        if placeholders:
-            state = "degraded"
-            summary = f"iCloud Drive, {placeholders} file(s) not downloaded"
-        else:
-            summary = "iCloud Drive, files local" if sampled else "iCloud Drive"
 
     return {
         "id": "idrive",

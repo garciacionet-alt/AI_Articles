@@ -39,6 +39,7 @@ import json
 import os
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -144,14 +145,36 @@ def _unlock(fd: int) -> None:
         pass
 
 
+def _start(entry: dict) -> float:
+    """Effective start time of a reservation entry (resolves legacy no-starts_at)."""
+    if "starts_at" in entry:
+        return float(entry["starts_at"])
+    return float(entry.get("created") or 0)
+
+
 def _expired(entry: dict) -> bool:
     return _now() >= float(entry.get("expires") or 0)
+
+
+def holds_now(entry: dict) -> bool:
+    """True when this reservation's window covers the present moment."""
+    start = _start(entry)
+    expires = float(entry.get("expires") or 0)
+    now = _now()
+    return start <= now < expires
 
 
 def _public(entry: dict, now: float | None = None) -> dict:
     """A reservation as an agent sees it."""
     now = now if now is not None else _now()
     expires = float(entry.get("expires") or 0)
+    starts_at = _start(entry)
+    if expires <= now:
+        state = "expired"
+    elif starts_at > now:
+        state = "scheduled"
+    else:
+        state = "active"
     return {
         "id": entry.get("id"),
         "device": entry.get("device"),
@@ -159,9 +182,11 @@ def _public(entry: dict, now: float | None = None) -> dict:
         "purpose": entry.get("purpose"),
         "models": list(entry.get("models") or []),
         "created": entry.get("created"),
+        "starts_at": starts_at,
         "expires": expires,
         "expires_in": max(0, int(expires - now)),
         "expired": expires <= now,
+        "state": state,
     }
 
 
@@ -198,7 +223,8 @@ def holder(device: str, agent: str) -> bool:
 
 def reserve(devices: list[str], owner: str, ttl: int = 900,
             purpose: str = "", models: list[str] | None = None,
-            retry: int = 40) -> tuple[dict | None, str]:
+            starts_at: float | None = None, retry: int = 40
+            ) -> tuple[dict | None, str]:
     """Reserve one or more Tiiny boxes, all or nothing.
 
     Returns ``(reservation, error)``. ``reservation`` is None on failure.
@@ -220,6 +246,12 @@ def reserve(devices: list[str], owner: str, ttl: int = 900,
     if ttl > MAX_TTL:
         ttl = MAX_TTL
 
+    now = _now()
+    if starts_at is None:
+        starts_at = now  # current behaviour: start immediately
+
+    expires = starts_at + ttl
+
     for attempt in range(max(1, retry)):
         fd = None
         try:
@@ -232,34 +264,61 @@ def reserve(devices: list[str], owner: str, ttl: int = 900,
             entries = [e for e in doc.get("reservations", []) if isinstance(e, dict)]
             live = [e for e in entries if not _expired(e)]
 
-            # A conflict is only a conflict when somebody ELSE holds the
-            # box. The holder reserving again is extending, not colliding:
-            # it takes the same entry and moves its expiry, so a box does
-            # not collect a stack of reservations from one agent.
-            mine = []
-            theirs = []
-            for e in live:
-                holder = str(e.get("owner") or "")
-                (mine if holder == owner else theirs).append(e)
-            if theirs:
-                held = ", ".join(
-                    f"{c['device']} by {c['owner']} for {c['expires_in']}s"
-                    for c in (_public(e) for e in theirs))
-                return None, f"already reserved: {held}"
+            # Window-based conflict: two reservations conflict only when
+            # they share a device AND their windows overlap.
+            # Window = (starts_at, expires).  Overlap when a.start < b.end
+            # and b.start < a.end.  Touching edges do NOT overlap.
+            # The holder's own reservation is extended, not rejected.
+            def _windows_overlap(e1: dict, e2: dict) -> bool:
+                s1 = _start(e1)
+                ex1 = float(e1.get("expires") or 0)
+                s2 = _start(e2)
+                ex2 = float(e2.get("expires") or 0)
+                return s1 < ex2 and s2 < ex1
 
-            now = _now()
-            if mine:
+            new_start = float(starts_at)
+            conflicts = []  # (entry, owner_of_entry, device)
+            my_entries = []
+            for e in live:
+                other_start = _start(e)
+                other_expires = float(e.get("expires") or 0)
+                # Must check every live reservation for device + window overlap
+                e_device = e.get("device")
+                for w in wanted:
+                    if str(e_device) == str(w) and _windows_overlap(e,
+                            { "starts_at": new_start, "expires": expires }):
+                        owner_of = str(e.get("owner") or "")
+                        if owner_of == owner:
+                            my_entries.append(e)
+                        else:
+                            conflicts.append((e, owner_of, e_device))
+                        break  # this e already matched w, don't re-match same e
+
+            if conflicts:
+                # Refuse: name the device, the holder, and the window
+                c = conflicts[0]
+                c_start = _start(c[0])
+                c_expires = float(c[0].get("expires") or 0)
+                # Format the window for the error message
+                c_start_dt = datetime.fromtimestamp(c_start, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+                c_ex_dt = datetime.fromtimestamp(c_expires, tz=timezone.utc).strftime("%H:%M")
+                return None, (
+                    f"already reserved: {c[2]} by {c[1]} "
+                    f"for {c_start_dt}-{c_ex_dt}"
+                )
+
+            if my_entries:
                 # Extend the holder's own reservation rather than adding a
                 # second one for the same box.
-                for e in mine:
-                    e["expires"] = now + ttl
+                for e in my_entries:
+                    e["expires"] = expires
                     if purpose:
                         e["purpose"] = purpose
                     if models:
                         e["models"] = list(models)
                 doc["reservations"] = entries
                 _write(doc)
-                return _public(mine[0], now), ""
+                return _public(my_entries[0], now), ""
 
             entry = {
                 "id": uuid.uuid4().hex[:12],
@@ -269,7 +328,8 @@ def reserve(devices: list[str], owner: str, ttl: int = 900,
                 "purpose": purpose or "",
                 "models": list(models or []),
                 "created": now,
-                "expires": now + ttl,
+                "starts_at": starts_at,
+                "expires": expires,
             }
             entries.append(entry)
             doc["reservations"] = entries

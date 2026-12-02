@@ -374,6 +374,10 @@ def _reservations_view(m, act_by_target) -> dict:
     live = RESV.active()
     by_device = {}
     for entry in live:
+        # Only a window that covers now holds the box; a scheduled one
+        # is a plan, and it belongs on the calendar, not on this card.
+        if not _reservation_holds_now(entry):
+            continue
         for device in entry.get("devices") or [entry.get("device")]:
             if device:
                 by_device[device] = entry
@@ -411,6 +415,57 @@ def _reservations_view(m, act_by_target) -> dict:
     return {"targets": rows, "reservations": live}
 
 
+def _reservation_holds_now(entry) -> bool:
+    """Does this reservation's window cover the present moment?
+
+    A reservation scheduled for next week claims that window but does not
+    hold the box today, so it must not make the box read as reserved now.
+    The reservations module owns the rule; this is the fallback for a
+    record whose shape predates it.
+    """
+    fn = getattr(RESV, "holds_now", None)
+    if fn is not None:
+        try:
+            return bool(fn(entry))
+        except Exception:
+            pass
+    start = entry.get("starts_at")
+    if start is None:
+        start = entry.get("created")
+    try:
+        start = float(start)
+        end = float(entry.get("expires") or 0)
+    except (TypeError, ValueError):
+        return False
+    now = time.time()
+    return start <= now < end
+
+
+def _parse_starts_at(value):
+    """A scheduled start: epoch seconds, or a local ISO-8601 timestamp.
+
+    The calendar is read in the operator's own wall clock, so a
+    human-written "2026-12-03 03:00" means their 3am, not UTC.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S",
+                "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return time.mktime(time.strptime(text, fmt))
+        except ValueError:
+            continue
+    return None
+
 def _availability(m) -> dict:
     """Per-Tiiny state: reserved by whom, or busy, or free.
 
@@ -437,6 +492,10 @@ def _availability(m) -> dict:
     live_reservations = RESV.active()
     by_device = {}
     for entry in live_reservations:
+        # A reservation scheduled for a future window does not hold the
+        # box yet. It claims the window; it does not take the box now.
+        if not _reservation_holds_now(entry):
+            continue
         for device in entry.get("devices") or [entry.get("device")]:
             if device:
                 by_device[device] = entry
@@ -1145,10 +1204,12 @@ class Handler(BaseHTTPRequestHandler):
                 ttl = int(b.get("ttl") or b.get("seconds") or 900)
             except (TypeError, ValueError):
                 ttl = 900
+            starts_at = _parse_starts_at(b.get("starts_at") or b.get("start"))
             reservation, error = RESV.reserve(
                 devices, agent, ttl=ttl,
                 purpose=str(b.get("purpose") or b.get("task") or ""),
-                models=list(b.get("models") or []))
+                models=list(b.get("models") or []),
+                starts_at=starts_at)
             if reservation is None:
                 self._send(409, {"error": error})
                 return

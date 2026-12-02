@@ -1836,3 +1836,214 @@ input.control[type="password"] {
   text-align: right;
   overflow-wrap: anywhere;
 }
+
+/* --------------------------------------------------------------- week -- */
+/* A reservation is a window of time on a box, so the calendar is the
+   honest way to show it. Blocks are absolutely positioned inside their
+   day column; the hour lines are a background gradient rather than 24
+   elements per column. */
+.week-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.week-title {
+  font-weight: 640;
+  font-size: var(--tm-step-0, 13px);
+  min-width: 200px;
+  text-align: center;
+  color: var(--tm-fg, #e9edf7);
+}
+.week-legend {
+  display: flex;
+  gap: 14px;
+  margin-left: auto;
+  font-size: var(--tm-step--1, 11px);
+  color: var(--tm-muted, #98a3b8);
+}
+.wk-lg { display: inline-flex; align-items: center; gap: 6px; }
+.wk-lgdot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  display: inline-block;
+  background: var(--tm-accent, #5b8cff);
+}
+.wk-lgdot.d-octo { background: #7c5cff; }
+
+.week-scroll {
+  overflow: auto;
+  max-height: 640px;
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 14px);
+  background: var(--tm-surface, #0f1420);
+}
+.week-grid {
+  display: grid;
+  grid-template-columns: 46px repeat(7, minmax(0, 1fr));
+  width: 100%;
+}
+.wk-corner {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--tm-surface-2, #161b28);
+  border-bottom: 1px solid var(--tm-border, #212a3c);
+}
+.wk-dayhead {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--tm-surface-2, #161b28);
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--tm-border, #212a3c);
+  border-left: 1px solid var(--tm-border, #212a3c);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.wk-dayhead.today { background: var(--tm-accent-soft, rgba(91, 140, 255, 0.14)); }
+.wk-dow {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--tm-muted, #98a3b8);
+}
+.wk-dayhead.today .wk-dow { color: var(--tm-accent-text, #fff); }
+.wk-dnum { font-size: 15px; font-weight: 640; color: var(--tm-fg, #e9edf7); }
+
+.wk-gutter {
+  position: relative;
+  border-right: 1px solid var(--tm-border, #212a3c);
+  background: var(--tm-surface-2, #161b28);
+}
+.wk-hour {
+  height: 32px;
+  position: relative;
+  top: -7px;
+  font-size: 10px;
+  color: var(--tm-muted, #98a3b8);
+  text-align: right;
+  padding: 0 7px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.wk-col {
+  position: relative;
+  height: 768px;
+  border-left: 1px solid var(--tm-border, #212a3c);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--tm-border, #212a3c) 0 1px,
+    transparent 1px 32px
+  );
+}
+.wk-col.today { background-color: rgba(91, 140, 255, 0.05); }
+
+.wk-block {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  border-radius: 5px;
+  padding: 3px 5px;
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 1.2;
+  border: 1px solid;
+  box-sizing: border-box;
+  z-index: 2;
+  transition: transform 0.1s ease, z-index 0.1s ease;
+  cursor: pointer;
+}
+.wk-block:hover {
+  z-index: 10;
+  min-height: 44px !important;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  background: var(--tm-surface-2, #161b28) !important;
+}
+.wk-block.d-ant {
+  background: var(--tm-accent-soft, rgba(91, 140, 255, 0.2));
+  border-color: rgba(91, 140, 255, 0.5);
+}
+.wk-block.d-octo {
+  background: rgba(124, 92, 255, 0.18);
+  border-color: rgba(124, 92, 255, 0.5);
+}
+/* A window that has not started yet: outlined, not filled, so a plan
+   never reads as a thing that is happening now. */
+.wk-block.scheduled {
+  background: transparent;
+  border-style: dashed;
+}
+.wk-block.expired { opacity: 0.4; }
+.wk-bhead { display: flex; flex-direction: column; gap: 0; }
+.wk-bdev { font-weight: 700; font-size: 11px; color: var(--tm-fg, #e9edf7); }
+.wk-bowner { font-size: 10px; color: var(--tm-fg, #e9edf7); opacity: 0.75; }
+.wk-bpur {
+  font-size: 10px;
+  color: var(--tm-fg, #e9edf7);
+  opacity: 0.6;
+  margin-top: 1px;
+}
+
+.wk-now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #ff5f7e;
+  z-index: 8;
+  pointer-events: none;
+  box-shadow: 0 0 4px rgba(255, 95, 126, 0.6);
+}
+.wk-nowtag {
+  position: absolute;
+  right: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #ff5f7e;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  z-index: 6;
+}
+.wk-nowlabel {
+  position: absolute;
+  right: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #ff5f7e;
+  z-index: 6;
+}
+.wk-now::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff5f7e;
+}
+
+.amc-docs-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: var(--tm-step--1, 11px);
+  font-weight: 580;
+  color: var(--tm-accent, #5b8cff);
+  text-decoration: none;
+  padding: 4px 10px;
+  border-radius: var(--tm-radius-sm, 8px);
+  background: var(--tm-accent-soft, rgba(91, 140, 255, 0.12));
+  border: 1px solid var(--tm-accent-line, rgba(91, 140, 255, 0.3));
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+.amc-docs-link:hover {
+  opacity: 1;
+  background: var(--tm-accent-soft, rgba(91, 140, 255, 0.22));
+  color: #fff;
+}

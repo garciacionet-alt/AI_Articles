@@ -87,7 +87,7 @@ def test_idrive_present_path_is_not_a_missing_mount():
         res = mesh_amc.probe_idrive([str(real)])
         assert res["state"] == "up", res
         assert res["error"] is None, res
-        assert "mount" in res["summary"] or "path" in res["summary"], res["summary"]
+        assert "mount" in res["summary"] or "path" in res["summary"] or "local" in res["summary"].lower(), res["summary"]
 
 def test_idrive_missing_among_present_is_degraded():
     """One good path and one bad path is degraded, not down."""
@@ -105,12 +105,104 @@ def test_collect():
     ids = [s["id"] for s in res["subsystems"]]
     assert ids == ["engraphis", "obsidian", "idrive"]
 
+
+# ---------------------------------------------------------------------------
+# New tests for multi-provider detection (iCloud, OneDrive, Google Drive)
+# ---------------------------------------------------------------------------
+
+def test_detect_provider():
+    """_detect_provider correctly classifies paths for all four types."""
+    home = str(pathlib.Path.home())
+
+    # iCloud
+    p = pathlib.Path(home) / "Library" / "Mobile Documents" / "CloudDocs" / "Foo"
+    assert mesh_amc._detect_provider(p) == "iCloud"
+
+    # OneDrive (direct ~/OneDrive)
+    p = pathlib.Path(home) / "OneDrive" / "Documents"
+    assert mesh_amc._detect_provider(p) == "OneDrive"
+
+    # OneDrive (CloudStorage path)
+    p = pathlib.Path(home) / "Library" / "CloudStorage" / "OneDrive - Personal" / "Docs"
+    assert mesh_amc._detect_provider(p) == "OneDrive"
+
+    # Google Drive (CloudStorage path)
+    p = pathlib.Path(home) / "Library" / "CloudStorage" / "GDDirectSync" / "My Drive"
+    assert mesh_amc._detect_provider(p) == "GoogleDrive"
+
+    # OneDrive Business variant
+    p = pathlib.Path(home) / "Library" / "CloudStorage" / "OneDriveBusiness" / "shared"
+    assert mesh_amc._detect_provider(p) == "OneDrive"
+
+    # Local — use a known temp directory
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td) / "foo"
+        assert mesh_amc._detect_provider(p) == "local"
+
+
+def test_onedrive_probe():
+    """OneDrive paths are identified, summarised, and scanned for placeholders."""
+    with tempfile.TemporaryDirectory() as td:
+        # Create a fake OneDrive path under a directory named OneDrive
+        fake_od = pathlib.Path(td) / "OneDrive" / "Shared"
+        fake_od.mkdir(parents=True)
+        (fake_od / "doc.txt").write_text("hello", encoding="utf-8")
+
+        res = mesh_amc.probe_idrive([str(fake_od)])
+        assert res["state"] == "up", res
+        assert res["error"] is None, res
+        # Summary must mention OneDrive
+        assert "OneDrive" in res["summary"], res["summary"]
+        # Provider list must include OneDrive
+        assert "providers" in res["detail"], res["detail"]
+        assert "OneDrive" in res["detail"]["providers"], res["detail"]["providers"]
+
+
+def test_googledrive_probe():
+    """Google Drive paths are identified, summarised, and scanned for placeholders."""
+    with tempfile.TemporaryDirectory() as td:
+        # Create a fake Google Drive path under a directory named Google Drive
+        fake_gd = pathlib.Path(td) / "Google Drive" / "My Files"
+        fake_gd.mkdir(parents=True)
+        (fake_gd / "sheet.csv").write_text("a,b,c\n1,2,3", encoding="utf-8")
+
+        res = mesh_amc.probe_idrive([str(fake_gd)])
+        assert res["state"] == "up", res
+        assert res["error"] is None, res
+        # Summary must mention Google Drive
+        assert "Google Drive" in res["summary"], res["summary"]
+        assert "providers" in res["detail"], res["detail"]
+        assert "GoogleDrive" in res["detail"]["providers"], res["detail"]["providers"]
+
+
+def test_local_probe():
+    """A plain temp directory reports as local, not a cloud provider."""
+    with tempfile.TemporaryDirectory() as td:
+        real = pathlib.Path(td) / "local_shared"
+        real.mkdir()
+        (real / "file.txt").write_text("data", encoding="utf-8")
+
+        res = mesh_amc.probe_idrive([str(real)])
+        assert res["state"] == "up", res
+        assert res["error"] is None, res
+        # Summary should mention the provider label or 'local'
+        summary_lower = res["summary"].lower()
+        assert "local" in summary_lower or "idrive" in summary_lower, res["summary"]
+        # Provider should be in the detail
+        assert "providers" in res["detail"], res["detail"]
+        assert "local" in res["detail"]["providers"], res["detail"]["providers"]
+
+
 fails += t("engraphis probe states", test_engraphis_probe)
 fails += t("obsidian probe states", test_obsidian_probe)
 fails += t("idrive probe states", test_idrive_probe)
 fails += t("idrive present path is not a missing mount", test_idrive_present_path_is_not_a_missing_mount)
 fails += t("idrive missing among present is degraded", test_idrive_missing_among_present_is_degraded)
 fails += t("collect aggregation", test_collect)
+fails += t("detect provider returns correct type", test_detect_provider)
+fails += t("OneDrive path identification and summary", test_onedrive_probe)
+fails += t("Google Drive path identification and summary", test_googledrive_probe)
+fails += t("local path identification and summary", test_local_probe)
 
 print("FAILURES:", fails)
 sys.exit(1 if fails else 0)

@@ -1593,6 +1593,8 @@
   }
 
   function revealKeyField() {
+    // Appearance is inside the Overview tab; switch there first so it is visible.
+    selectTab("overview");
     var field = $("#ap-key");
     if (!field) return;
     var section = $("#appearance");
@@ -2158,7 +2160,8 @@
     { id: "overview", label: "Overview" },
     { id: "routing", label: "Routing" },
     { id: "credits", label: "Credits" },
-    { id: "tiiny", label: "Tiiny" }
+    { id: "tiiny", label: "Tiiny" },
+    { id: "week", label: "Week" }
   ];
 
   function tabIds() {
@@ -2293,6 +2296,206 @@
     });
   }
 
+
+  /* --------------------------------------------------------------- week -- */
+  // A reservation is a claim on a box for a WINDOW of time, so the honest
+  // way to show one is as time on a calendar. Two kinds of block:
+  //   active    - the window covers right now, the box is held
+  //   scheduled - the window is in the future, which is the cron case
+  // The browser's own timezone is used, because the operator reads the
+  // calendar in their own wall clock, not in UTC.
+
+  var WEEK_HOUR_PX = 32;
+  var weekOffset = 0;          // 0 = this week, -1 = last week
+  var weekScrolled = false;
+
+  function weekStart(offset) {
+    var now = new Date();
+    var d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    // Monday-first: the week starts on the day most people call the
+    // first working day.
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + offset * 7);
+    return d;
+  }
+
+  function dayKey(d) {
+    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  }
+
+  function fmtClock(d) {
+    var h = d.getHours();
+    var m = d.getMinutes();
+    return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
+  }
+
+  function fmtDay(d) {
+    var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    return d.getDate() + " " + months[d.getMonth()];
+  }
+
+  function resvDevices(r) {
+    var list = [];
+    if (r.devices) list = list.concat(r.devices);
+    if (r.device) list = list.concat(Array.isArray(r.device) ? r.device : [r.device]);
+    var seen = {};
+    return list.filter(function (x) {
+      if (!x || seen[x]) return false;
+      seen[x] = true;
+      return true;
+    });
+  }
+
+  // A device id like "tiiny-ant" becomes a stable class suffix so each
+  // box keeps its own colour on the calendar.
+  function deviceSlot(device) {
+    var tail = String(device || "").split("-").pop();
+    return "d-" + String(tail || "x").replace(/[^a-z0-9]/gi, "");
+  }
+
+  function renderWeek(resvData) {
+    var grid = $("#week-grid");
+    if (!grid) return;
+    var resvs = (resvData && resvData.reservations) || [];
+    var start = weekStart(weekOffset);
+    var days = [];
+    for (var i = 0; i < 7; i++) {
+      var d = new Date(start.getTime());
+      d.setDate(d.getDate() + i);
+      days.push(d);
+    }
+
+    var title = $("#week-title");
+    if (title) {
+      var last = new Date(days[6].getTime());
+      title.textContent = fmtDay(days[0]) + " - " + fmtDay(last) + " " + last.getFullYear();
+    }
+
+    grid.innerHTML = "";
+
+    // Header row: the corner cell plus one cell per day.
+    grid.appendChild(make("div", "wk-corner"));
+    days.forEach(function (d) {
+      var isToday = dayKey(d) === dayKey(new Date());
+      var cell = make("div", "wk-dayhead" + (isToday ? " today" : ""));
+      cell.appendChild(make("span", "wk-dow", ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"][(d.getDay() + 6) % 7]));
+      cell.appendChild(make("span", "wk-dnum", String(d.getDate())));
+      grid.appendChild(cell);
+    });
+
+    // Body: a time gutter and one positioned column per day.
+    var now = new Date();
+    var gutter = make("div", "wk-gutter");
+    for (var h = 0; h < 24; h++) {
+      gutter.appendChild(make("div", "wk-hour", h === 0 ? "00:00" : (h < 10 ? "0" : "") + h + ":00"));
+    }
+    // The current time, printed in the gutter beside the now line.
+    var nowTag = make("div", "wk-nowtag", fmtClock(now));
+    nowTag.style.top = (now.getHours() * WEEK_HOUR_PX + now.getMinutes() * WEEK_HOUR_PX / 60 - 6) + "px";
+    gutter.appendChild(nowTag);
+    grid.appendChild(gutter);
+
+    var placed = 0;
+    days.forEach(function (day) {
+      var col = make("div", "wk-col" + (dayKey(day) === dayKey(now) ? " today" : ""));
+      col.setAttribute("data-day", dayKey(day));
+
+      resvs.forEach(function (r) {
+        var devices = resvDevices(r);
+        if (!devices.length) return;
+        var startAt = new Date((r.starts_at !== undefined && r.starts_at !== null ? r.starts_at : r.created) * 1000);
+        var endAt = new Date(r.expires * 1000);
+        if (isNaN(startAt.getTime()) || isNaN(endAt.getTime())) return;
+        // Which day column does this belong to? A window that runs
+        // past midnight belongs to the day it starts on, and is drawn
+        // clipped to that column.
+        if (dayKey(startAt) !== dayKey(day)) return;
+        var from = startAt.getHours() + startAt.getMinutes() / 60;
+        var to = endAt.getHours() + endAt.getMinutes() / 60;
+        if (endAt.getTime() <= day.getTime()) return;
+        if (to <= from) to = from + 0.5;
+        var state = r.state || (r.expires * 1000 <= now.getTime() ? "expired" : "active");
+
+        var block = make("div", "wk-block " + deviceSlot(devices[0]) + " " + state);
+        block.style.top = (from * WEEK_HOUR_PX) + "px";
+        block.style.height = Math.max(22, (to - from) * WEEK_HOUR_PX - 2) + "px";
+        block.title = devices.join(", ") + " - " + (r.owner || "unowned") +
+          (r.purpose ? " - " + r.purpose : "") +
+          "\n" + fmtClock(startAt) + " to " + fmtClock(endAt) +
+          (state === "scheduled" ? " (scheduled)" : "");
+        var devShort = devices[0].replace(/^tiiny-/, "");
+        var head = make("div", "wk-bhead");
+        head.appendChild(make("span", "wk-bdev", devShort));
+        head.appendChild(make("span", "wk-bowner", r.owner || ""));
+        block.appendChild(head);
+        if (r.purpose) {
+          block.appendChild(make("div", "wk-bpur", r.purpose));
+        }
+        col.appendChild(block);
+        placed++;
+      });
+
+      // The "now" line, so the operator can see where in the week they
+      // are. It is tagged with the time in the gutter and labelled, so
+      // it cannot be mistaken for the top edge of a reservation.
+      if (dayKey(day) === dayKey(now)) {
+        var line = make("div", "wk-now");
+        var mins = now.getHours() + now.getMinutes() / 60;
+        line.style.top = (mins * WEEK_HOUR_PX) + "px";
+        col.appendChild(line);
+        var lbl = make("div", "wk-nowlabel", "now");
+        lbl.style.top = (mins * WEEK_HOUR_PX - 14) + "px";
+        col.appendChild(lbl);
+      }
+      grid.appendChild(col);
+    });
+
+    var empty = $("#week-empty");
+    if (empty) empty.hidden = placed > 0;
+
+    // Legend: which colour is which box, built from the boxes that
+    // actually have something on the calendar.
+    var legend = $("#week-legend");
+    if (legend) {
+      legend.innerHTML = "";
+      var seen = {};
+      resvs.forEach(function (r) {
+        resvDevices(r).forEach(function (d) {
+          if (!seen[d]) {
+            seen[d] = true;
+            var item = make("span", "wk-lg");
+            item.appendChild(make("span", "wk-lgdot " + deviceSlot(d)));
+            item.appendChild(make("span", "", d));
+            legend.appendChild(item);
+          }
+        });
+      });
+      if (!resvs.length) legend.appendChild(make("span", "wk-lg", "no reservations"));
+    }
+
+    // Scroll to the working day once, not on every poll.
+    if (!weekScrolled) {
+      weekScrolled = true;
+      var scroller = $("#week-scroll");
+      if (scroller) {
+        var nowHour = new Date().getHours() * WEEK_HOUR_PX;
+        scroller.scrollTop = Math.max(0, nowHour - 120);
+      }
+    }
+  }
+
+  function buildWeekNav() {
+    var prev = $("#week-prev");
+    var next = $("#week-next");
+    var today = $("#week-today");
+    if (prev) prev.addEventListener("click", function () { weekOffset -= 1; renderWeek(lastReservations); });
+    if (next) next.addEventListener("click", function () { weekOffset += 1; renderWeek(lastReservations); });
+    if (today) today.addEventListener("click", function () { weekOffset = 0; renderWeek(lastReservations); });
+  }
+
+  // The last snapshot's reservations, so the week arrows can re-render
+  // without waiting for the next poll.
+  var lastReservations = { reservations: [] };
+
   /* ------------------------------------------------------- status strip -- */
 
   // Three facts that matter on every tab, including the one where you
@@ -2359,7 +2562,9 @@
     renderTargets(targets, computeRoles(policy));
     renderAMC(data.amc);
     renderMiniMaxQuota(data.minimax_quota);
-    renderReservations(data.reservations);
+    lastReservations = data.reservations || { reservations: [] };
+   renderReservations(data.reservations);
+   renderWeek(data.reservations);
     // A manual refresh wins over the polled reading until the poll is
     // newer than it. Otherwise the refresh appears to do nothing.
     var polled = data.openrouter_credits;
@@ -2488,10 +2693,16 @@
 
     buildThemeControl();
     buildTabs();
+  buildWeekNav();
 
-    // The appearance section goes last in the main flow, after the targets.
-    var main = $("main");
-    if (main) main.appendChild(buildAppearance());
+    // The appearance section lives only in the Overview tab, at the bottom.
+    var overviewPanel = $("#panel-overview");
+    if (overviewPanel) {
+      overviewPanel.appendChild(buildAppearance());
+    } else {
+      var main = $("main");
+      if (main) main.appendChild(buildAppearance());
+    }
 
     var retry = $("#retry");
     if (retry) {

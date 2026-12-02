@@ -1102,6 +1102,9 @@ class Mesh:
             return True
         if entry is None:
             return True
+        fn = getattr(RESV, "holds_now", None)
+        if fn is not None and not fn(entry):
+            return True
         owner = str(entry.get("owner") or "")
         if not owner:
             return True
@@ -1129,6 +1132,10 @@ class Mesh:
             return None
         blocked = []
         for entry in entries:
+            # A future reservation does not hold the box right now
+            fn = getattr(RESV, "holds_now", None)
+            if fn is not None and not fn(entry):
+                continue
             for device in entry.get("devices") or [entry.get("device")]:
                 if not device:
                     continue

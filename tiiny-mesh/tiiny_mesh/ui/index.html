@@ -1864,6 +1864,217 @@ input.control[type="password"] {
   text-align: right;
   overflow-wrap: anywhere;
 }
+
+/* --------------------------------------------------------------- week -- */
+/* A reservation is a window of time on a box, so the calendar is the
+   honest way to show it. Blocks are absolutely positioned inside their
+   day column; the hour lines are a background gradient rather than 24
+   elements per column. */
+.week-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.week-title {
+  font-weight: 640;
+  font-size: var(--tm-step-0, 13px);
+  min-width: 200px;
+  text-align: center;
+  color: var(--tm-fg, #e9edf7);
+}
+.week-legend {
+  display: flex;
+  gap: 14px;
+  margin-left: auto;
+  font-size: var(--tm-step--1, 11px);
+  color: var(--tm-muted, #98a3b8);
+}
+.wk-lg { display: inline-flex; align-items: center; gap: 6px; }
+.wk-lgdot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  display: inline-block;
+  background: var(--tm-accent, #5b8cff);
+}
+.wk-lgdot.d-octo { background: #7c5cff; }
+
+.week-scroll {
+  overflow: auto;
+  max-height: 640px;
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 14px);
+  background: var(--tm-surface, #0f1420);
+}
+.week-grid {
+  display: grid;
+  grid-template-columns: 46px repeat(7, minmax(0, 1fr));
+  width: 100%;
+}
+.wk-corner {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--tm-surface-2, #161b28);
+  border-bottom: 1px solid var(--tm-border, #212a3c);
+}
+.wk-dayhead {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--tm-surface-2, #161b28);
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--tm-border, #212a3c);
+  border-left: 1px solid var(--tm-border, #212a3c);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.wk-dayhead.today { background: var(--tm-accent-soft, rgba(91, 140, 255, 0.14)); }
+.wk-dow {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--tm-muted, #98a3b8);
+}
+.wk-dayhead.today .wk-dow { color: var(--tm-accent-text, #fff); }
+.wk-dnum { font-size: 15px; font-weight: 640; color: var(--tm-fg, #e9edf7); }
+
+.wk-gutter {
+  position: relative;
+  border-right: 1px solid var(--tm-border, #212a3c);
+  background: var(--tm-surface-2, #161b28);
+}
+.wk-hour {
+  height: 32px;
+  position: relative;
+  top: -7px;
+  font-size: 10px;
+  color: var(--tm-muted, #98a3b8);
+  text-align: right;
+  padding: 0 7px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.wk-col {
+  position: relative;
+  height: 768px;
+  border-left: 1px solid var(--tm-border, #212a3c);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--tm-border, #212a3c) 0 1px,
+    transparent 1px 32px
+  );
+}
+.wk-col.today { background-color: rgba(91, 140, 255, 0.05); }
+
+.wk-block {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  border-radius: 5px;
+  padding: 3px 5px;
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 1.2;
+  border: 1px solid;
+  box-sizing: border-box;
+  z-index: 2;
+  transition: transform 0.1s ease, z-index 0.1s ease;
+  cursor: pointer;
+}
+.wk-block:hover {
+  z-index: 10;
+  min-height: 44px !important;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  background: var(--tm-surface-2, #161b28) !important;
+}
+.wk-block.d-ant {
+  background: var(--tm-accent-soft, rgba(91, 140, 255, 0.2));
+  border-color: rgba(91, 140, 255, 0.5);
+}
+.wk-block.d-octo {
+  background: rgba(124, 92, 255, 0.18);
+  border-color: rgba(124, 92, 255, 0.5);
+}
+/* A window that has not started yet: outlined, not filled, so a plan
+   never reads as a thing that is happening now. */
+.wk-block.scheduled {
+  background: transparent;
+  border-style: dashed;
+}
+.wk-block.expired { opacity: 0.4; }
+.wk-bhead { display: flex; flex-direction: column; gap: 0; }
+.wk-bdev { font-weight: 700; font-size: 11px; color: var(--tm-fg, #e9edf7); }
+.wk-bowner { font-size: 10px; color: var(--tm-fg, #e9edf7); opacity: 0.75; }
+.wk-bpur {
+  font-size: 10px;
+  color: var(--tm-fg, #e9edf7);
+  opacity: 0.6;
+  margin-top: 1px;
+}
+
+.wk-now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #ff5f7e;
+  z-index: 8;
+  pointer-events: none;
+  box-shadow: 0 0 4px rgba(255, 95, 126, 0.6);
+}
+.wk-nowtag {
+  position: absolute;
+  right: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #ff5f7e;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  z-index: 6;
+}
+.wk-nowlabel {
+  position: absolute;
+  right: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #ff5f7e;
+  z-index: 6;
+}
+.wk-now::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff5f7e;
+}
+
+.amc-docs-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: var(--tm-step--1, 11px);
+  font-weight: 580;
+  color: var(--tm-accent, #5b8cff);
+  text-decoration: none;
+  padding: 4px 10px;
+  border-radius: var(--tm-radius-sm, 8px);
+  background: var(--tm-accent-soft, rgba(91, 140, 255, 0.12));
+  border: 1px solid var(--tm-accent-line, rgba(91, 140, 255, 0.3));
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+.amc-docs-link:hover {
+  opacity: 1;
+  background: var(--tm-accent-soft, rgba(91, 140, 255, 0.22));
+  color: #fff;
+}
 /* == end MESH_CSS == */
 </style>
 </head>
@@ -1939,6 +2150,7 @@ input.control[type="password"] {
       <button type="button" class="tab" role="tab" id="tab-routing" aria-controls="panel-routing" aria-selected="false" tabindex="-1">Routing</button>
       <button type="button" class="tab" role="tab" id="tab-credits" aria-controls="panel-credits" aria-selected="false" tabindex="-1">Credits</button>
       <button type="button" class="tab" role="tab" id="tab-tiiny" aria-controls="panel-tiiny" aria-selected="false" tabindex="-1">Tiiny</button>
+      <button type="button" class="tab" role="tab" id="tab-week" aria-controls="panel-week" aria-selected="false" tabindex="-1">Week</button>
     </div>
 
     <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
@@ -1971,6 +2183,10 @@ input.control[type="password"] {
       <div class="section-head">
         <h2 id="h-amc">AMC Health</h2>
         <span class="hint">Agent Memory Commons subsystems</span>
+        <a href="https://github.com/garciacionet-alt/AI_Articles#readme" target="_blank" rel="noopener noreferrer" class="amc-docs-link" title="Open AMC architecture and repository documentation on GitHub">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+          AMC README
+        </a>
       </div>
       <div class="amc-grid" id="amc-grid"></div>
       <div class="empty" id="amc-empty" hidden>No AMC subsystem status reported.</div>
@@ -2035,6 +2251,26 @@ input.control[type="password"] {
       </div>
       <div class="resv-grid" id="resv-grid"></div>
       <div class="empty" id="resv-empty" hidden>The gateway has not reported any Tiiny reservations yet.</div>
+    </section>
+    </div>
+
+    <div role="tabpanel" id="panel-week" aria-labelledby="tab-week" tabindex="0" hidden>
+    <section class="section" aria-labelledby="h-week">
+      <div class="section-head">
+        <h2 id="h-week">Week</h2>
+        <span class="hint">when each Tiiny is claimed &mdash; live now, and scheduled ahead</span>
+      </div>
+      <div class="week-bar">
+        <button type="button" class="btn" id="week-prev" aria-label="Previous week">&#8249;</button>
+        <div class="week-title" id="week-title">&mdash;</div>
+        <button type="button" class="btn" id="week-next" aria-label="Next week">&#8250;</button>
+        <button type="button" class="btn" id="week-today">this week</button>
+        <div class="week-legend" id="week-legend"></div>
+      </div>
+      <div class="week-scroll" id="week-scroll">
+        <div class="week-grid" id="week-grid"></div>
+      </div>
+      <div class="empty" id="week-empty" hidden>No Tiiny is claimed in this week.</div>
     </section>
     </div>
 
@@ -3645,6 +3881,8 @@ input.control[type="password"] {
   }
 
   function revealKeyField() {
+    // Appearance is inside the Overview tab; switch there first so it is visible.
+    selectTab("overview");
     var field = $("#ap-key");
     if (!field) return;
     var section = $("#appearance");
@@ -4210,7 +4448,8 @@ input.control[type="password"] {
     { id: "overview", label: "Overview" },
     { id: "routing", label: "Routing" },
     { id: "credits", label: "Credits" },
-    { id: "tiiny", label: "Tiiny" }
+    { id: "tiiny", label: "Tiiny" },
+    { id: "week", label: "Week" }
   ];
 
   function tabIds() {
@@ -4345,6 +4584,206 @@ input.control[type="password"] {
     });
   }
 
+
+  /* --------------------------------------------------------------- week -- */
+  // A reservation is a claim on a box for a WINDOW of time, so the honest
+  // way to show one is as time on a calendar. Two kinds of block:
+  //   active    - the window covers right now, the box is held
+  //   scheduled - the window is in the future, which is the cron case
+  // The browser's own timezone is used, because the operator reads the
+  // calendar in their own wall clock, not in UTC.
+
+  var WEEK_HOUR_PX = 32;
+  var weekOffset = 0;          // 0 = this week, -1 = last week
+  var weekScrolled = false;
+
+  function weekStart(offset) {
+    var now = new Date();
+    var d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    // Monday-first: the week starts on the day most people call the
+    // first working day.
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + offset * 7);
+    return d;
+  }
+
+  function dayKey(d) {
+    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  }
+
+  function fmtClock(d) {
+    var h = d.getHours();
+    var m = d.getMinutes();
+    return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
+  }
+
+  function fmtDay(d) {
+    var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    return d.getDate() + " " + months[d.getMonth()];
+  }
+
+  function resvDevices(r) {
+    var list = [];
+    if (r.devices) list = list.concat(r.devices);
+    if (r.device) list = list.concat(Array.isArray(r.device) ? r.device : [r.device]);
+    var seen = {};
+    return list.filter(function (x) {
+      if (!x || seen[x]) return false;
+      seen[x] = true;
+      return true;
+    });
+  }
+
+  // A device id like "tiiny-ant" becomes a stable class suffix so each
+  // box keeps its own colour on the calendar.
+  function deviceSlot(device) {
+    var tail = String(device || "").split("-").pop();
+    return "d-" + String(tail || "x").replace(/[^a-z0-9]/gi, "");
+  }
+
+  function renderWeek(resvData) {
+    var grid = $("#week-grid");
+    if (!grid) return;
+    var resvs = (resvData && resvData.reservations) || [];
+    var start = weekStart(weekOffset);
+    var days = [];
+    for (var i = 0; i < 7; i++) {
+      var d = new Date(start.getTime());
+      d.setDate(d.getDate() + i);
+      days.push(d);
+    }
+
+    var title = $("#week-title");
+    if (title) {
+      var last = new Date(days[6].getTime());
+      title.textContent = fmtDay(days[0]) + " - " + fmtDay(last) + " " + last.getFullYear();
+    }
+
+    grid.innerHTML = "";
+
+    // Header row: the corner cell plus one cell per day.
+    grid.appendChild(make("div", "wk-corner"));
+    days.forEach(function (d) {
+      var isToday = dayKey(d) === dayKey(new Date());
+      var cell = make("div", "wk-dayhead" + (isToday ? " today" : ""));
+      cell.appendChild(make("span", "wk-dow", ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"][(d.getDay() + 6) % 7]));
+      cell.appendChild(make("span", "wk-dnum", String(d.getDate())));
+      grid.appendChild(cell);
+    });
+
+    // Body: a time gutter and one positioned column per day.
+    var now = new Date();
+    var gutter = make("div", "wk-gutter");
+    for (var h = 0; h < 24; h++) {
+      gutter.appendChild(make("div", "wk-hour", h === 0 ? "00:00" : (h < 10 ? "0" : "") + h + ":00"));
+    }
+    // The current time, printed in the gutter beside the now line.
+    var nowTag = make("div", "wk-nowtag", fmtClock(now));
+    nowTag.style.top = (now.getHours() * WEEK_HOUR_PX + now.getMinutes() * WEEK_HOUR_PX / 60 - 6) + "px";
+    gutter.appendChild(nowTag);
+    grid.appendChild(gutter);
+
+    var placed = 0;
+    days.forEach(function (day) {
+      var col = make("div", "wk-col" + (dayKey(day) === dayKey(now) ? " today" : ""));
+      col.setAttribute("data-day", dayKey(day));
+
+      resvs.forEach(function (r) {
+        var devices = resvDevices(r);
+        if (!devices.length) return;
+        var startAt = new Date((r.starts_at !== undefined && r.starts_at !== null ? r.starts_at : r.created) * 1000);
+        var endAt = new Date(r.expires * 1000);
+        if (isNaN(startAt.getTime()) || isNaN(endAt.getTime())) return;
+        // Which day column does this belong to? A window that runs
+        // past midnight belongs to the day it starts on, and is drawn
+        // clipped to that column.
+        if (dayKey(startAt) !== dayKey(day)) return;
+        var from = startAt.getHours() + startAt.getMinutes() / 60;
+        var to = endAt.getHours() + endAt.getMinutes() / 60;
+        if (endAt.getTime() <= day.getTime()) return;
+        if (to <= from) to = from + 0.5;
+        var state = r.state || (r.expires * 1000 <= now.getTime() ? "expired" : "active");
+
+        var block = make("div", "wk-block " + deviceSlot(devices[0]) + " " + state);
+        block.style.top = (from * WEEK_HOUR_PX) + "px";
+        block.style.height = Math.max(22, (to - from) * WEEK_HOUR_PX - 2) + "px";
+        block.title = devices.join(", ") + " - " + (r.owner || "unowned") +
+          (r.purpose ? " - " + r.purpose : "") +
+          "\n" + fmtClock(startAt) + " to " + fmtClock(endAt) +
+          (state === "scheduled" ? " (scheduled)" : "");
+        var devShort = devices[0].replace(/^tiiny-/, "");
+        var head = make("div", "wk-bhead");
+        head.appendChild(make("span", "wk-bdev", devShort));
+        head.appendChild(make("span", "wk-bowner", r.owner || ""));
+        block.appendChild(head);
+        if (r.purpose) {
+          block.appendChild(make("div", "wk-bpur", r.purpose));
+        }
+        col.appendChild(block);
+        placed++;
+      });
+
+      // The "now" line, so the operator can see where in the week they
+      // are. It is tagged with the time in the gutter and labelled, so
+      // it cannot be mistaken for the top edge of a reservation.
+      if (dayKey(day) === dayKey(now)) {
+        var line = make("div", "wk-now");
+        var mins = now.getHours() + now.getMinutes() / 60;
+        line.style.top = (mins * WEEK_HOUR_PX) + "px";
+        col.appendChild(line);
+        var lbl = make("div", "wk-nowlabel", "now");
+        lbl.style.top = (mins * WEEK_HOUR_PX - 14) + "px";
+        col.appendChild(lbl);
+      }
+      grid.appendChild(col);
+    });
+
+    var empty = $("#week-empty");
+    if (empty) empty.hidden = placed > 0;
+
+    // Legend: which colour is which box, built from the boxes that
+    // actually have something on the calendar.
+    var legend = $("#week-legend");
+    if (legend) {
+      legend.innerHTML = "";
+      var seen = {};
+      resvs.forEach(function (r) {
+        resvDevices(r).forEach(function (d) {
+          if (!seen[d]) {
+            seen[d] = true;
+            var item = make("span", "wk-lg");
+            item.appendChild(make("span", "wk-lgdot " + deviceSlot(d)));
+            item.appendChild(make("span", "", d));
+            legend.appendChild(item);
+          }
+        });
+      });
+      if (!resvs.length) legend.appendChild(make("span", "wk-lg", "no reservations"));
+    }
+
+    // Scroll to the working day once, not on every poll.
+    if (!weekScrolled) {
+      weekScrolled = true;
+      var scroller = $("#week-scroll");
+      if (scroller) {
+        var nowHour = new Date().getHours() * WEEK_HOUR_PX;
+        scroller.scrollTop = Math.max(0, nowHour - 120);
+      }
+    }
+  }
+
+  function buildWeekNav() {
+    var prev = $("#week-prev");
+    var next = $("#week-next");
+    var today = $("#week-today");
+    if (prev) prev.addEventListener("click", function () { weekOffset -= 1; renderWeek(lastReservations); });
+    if (next) next.addEventListener("click", function () { weekOffset += 1; renderWeek(lastReservations); });
+    if (today) today.addEventListener("click", function () { weekOffset = 0; renderWeek(lastReservations); });
+  }
+
+  // The last snapshot's reservations, so the week arrows can re-render
+  // without waiting for the next poll.
+  var lastReservations = { reservations: [] };
+
   /* ------------------------------------------------------- status strip -- */
 
   // Three facts that matter on every tab, including the one where you
@@ -4411,7 +4850,9 @@ input.control[type="password"] {
     renderTargets(targets, computeRoles(policy));
     renderAMC(data.amc);
     renderMiniMaxQuota(data.minimax_quota);
-    renderReservations(data.reservations);
+    lastReservations = data.reservations || { reservations: [] };
+   renderReservations(data.reservations);
+   renderWeek(data.reservations);
     // A manual refresh wins over the polled reading until the poll is
     // newer than it. Otherwise the refresh appears to do nothing.
     var polled = data.openrouter_credits;
@@ -4540,10 +4981,16 @@ input.control[type="password"] {
 
     buildThemeControl();
     buildTabs();
+  buildWeekNav();
 
-    // The appearance section goes last in the main flow, after the targets.
-    var main = $("main");
-    if (main) main.appendChild(buildAppearance());
+    // The appearance section lives only in the Overview tab, at the bottom.
+    var overviewPanel = $("#panel-overview");
+    if (overviewPanel) {
+      overviewPanel.appendChild(buildAppearance());
+    } else {
+      var main = $("main");
+      if (main) main.appendChild(buildAppearance());
+    }
 
     var retry = $("#retry");
     if (retry) {
