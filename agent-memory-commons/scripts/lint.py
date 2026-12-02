@@ -49,11 +49,22 @@ VAULT = os.path.expanduser("~/<vault>/projects")
 #     import overwrites.
 # Fixing the 13 dangling links this tree produced was the alternative; it
 # was rejected as editing third-party content that is not ours to fix.
+#
+# "evidence" is the survey's captured source pages — the raw article bodies
+# behind a corpus, one file per publisher article, written by the fetch
+# stage rather than authored here. They are raw captures of THIRD-PARTY
+# pages, so their internal links are the publisher's links and they resolve
+# against the publisher's site, not against the vault. The lint read them as
+# vault links and reported them as dangling: 2026-11-25's securityweek
+# capture and 2026-11-27's Atos capture both carried one. The alternative —
+# editing a captured body so its text stops looking like a link — edits the
+# evidence to satisfy a linter, which is the wrong trade. Captures are
+# skipped; the vault's own documents are not.
 SKIP_DIRS = {
     ".git", "node_modules", ".venv", "__pycache__", ".obsidian",
     "restore", "_archive", "generated-media", "Consulting", "TensorMem",
     "artifacts", "outputs", "storage-downloads", "himalaya", "~",
-    "skill_library",
+    "skill_library", "evidence",
 }
 
 # The wiki's own page types (wiki/schema.md).
