@@ -502,6 +502,12 @@ class Mesh:
         # every question.
         self._storage_cache: tuple | None = None
         self._find_cache: tuple | None = None
+        # The model catalogue is the third slow read. It is the most
+        # expensive one: every appliance's full store, and the answer is
+        # the same for the whole of a snapshot. So it is held briefly,
+        # and one snapshot pays for one fetch instead of one per
+        # question asked of it.
+        self._catalogue_cache: tuple | None = None
         # The identity of the caller on whose behalf this mesh is routing.
         # Set by the gateway from the request's agent header. It decides
         # whether a reserved Tiiny may be used: the holder may, and nobody
@@ -798,12 +804,26 @@ class Mesh:
         return {"ok": True, "capability": capability, "policy": policy}
 
     # -- catalogue -------------------------------------------------------
-    def catalogue(self, full: bool = False) -> list[dict]:
+    def catalogue(self, full: bool = False, ttl: float = 20.0) -> list[dict]:
         """Every model every target can serve, one row each, target tagged.
 
         ``full`` adds the descriptive fields a search needs - the
         description, the tags, the device's own recommendation rank.
+
+        The result is cached briefly. The dashboard's snapshot asks the
+        same question several times - once for the rows, and again for
+        every policy entry that names a bare target - and each of those
+        used to cost a round trip to every appliance. One snapshot now
+        pays for one fetch.
+
+        The cache is a tuple of (when, rows) rather than a bare list, so
+        a caller that mutates the rows it gets back cannot corrupt the
+        copy the next caller reads.
         """
+        now = time.time()
+        if (self._catalogue_cache is not None
+                and now - self._catalogue_cache[0] < ttl):
+            return list(self._catalogue_cache[1])
         rows = []
         for t in self.targets:
             info = catalogue(t, full=full)
@@ -819,6 +839,7 @@ class Mesh:
                 row["capabilities"] = _classify(m, t)
                 row["routable"] = self._routable(t, row)
                 rows.append(row)
+        self._catalogue_cache = (now, list(rows))
         return rows
 
     # -- disk ------------------------------------------------------------
