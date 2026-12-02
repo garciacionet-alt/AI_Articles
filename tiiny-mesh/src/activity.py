@@ -304,7 +304,8 @@ class ActivityMonitor:
                 "error": sample.get("error"),
                 "sampled_at": sample.get("t"),
                 "busy_since": self._busy_since(target_id, sample),
-                # the reservation: who claimed the box, if anybody
+                # the model hold: which agent is pinning a model here.
+                # Not a reservation - that is the mesh's own claim file.
                 "held_by": hold.get("owner"),
                 "held_models": hold.get("models") or [],
                 "hold_expires": hold.get("expires"),

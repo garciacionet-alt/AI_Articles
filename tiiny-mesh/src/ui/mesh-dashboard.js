@@ -711,15 +711,18 @@
     }
 
     card.reserve.textContent = "";
+    // A hold is the router pinning a model on the box. It is not a
+    // reservation - that is the mesh's own claim file, and the two cards
+    // that show them must not use the same word.
     if (entry.held_by) {
-      card.reserve.appendChild(make("span", "act-k", "reserved by"));
+      card.reserve.appendChild(make("span", "act-k", "model hold"));
       card.reserve.appendChild(make("span", "act-v", entry.held_by));
       if ((entry.held_models || []).length) {
         card.reserve.appendChild(make("span", "act-desc", entry.held_models.join(", ")));
       }
     } else {
-      card.reserve.appendChild(make("span", "act-k", "reserved by"));
-      card.reserve.appendChild(make("span", "act-v dim", "nobody"));
+      card.reserve.appendChild(make("span", "act-k", "model hold"));
+      card.reserve.appendChild(make("span", "act-v dim", "none"));
     }
   }
 
@@ -2140,6 +2143,199 @@
     }
   }
 
+
+  /* ------------------------------------------------------------------ tabs -- */
+
+  // The dashboard answers three questions - where work goes, what it
+  // costs, what the hardware is doing - and answering all three at once
+  // buried two of them under the fold. One tab per question.
+  //
+  // The tab is in the address bar, so a view can be linked to and
+  // survives a reload, and it is remembered for the next visit.
+  var TAB_KEY = "tiiny-mesh.tab";
+  var TABS = [
+    { id: "overview", label: "Overview" },
+    { id: "routing", label: "Routing" },
+    { id: "credits", label: "Credits" },
+    { id: "tiiny", label: "Tiiny" }
+  ];
+
+  function tabIds() {
+    return TABS.map(function (t) { return t.id; });
+  }
+
+  function currentTab() {
+    var sel = document.querySelector('.tab[aria-selected="true"]');
+    return sel ? sel.id.replace(/^tab-/, "") : "overview";
+  }
+
+  function selectTab(id, focus) {
+    if (tabIds().indexOf(id) === -1) id = "overview";
+    TABS.forEach(function (t) {
+      var btn = $("#tab-" + t.id);
+      var panel = $("#panel-" + t.id);
+      if (!btn || !panel) return;
+      var on = t.id === id;
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+      btn.tabIndex = on ? 0 : -1;
+      panel.hidden = !on;
+    });
+    try { localStorage.setItem(TAB_KEY, id); } catch (e) { /* private mode */ }
+    // replaceState, not push: the back button should leave the page,
+    // not walk back through the tabs.
+    if (location.hash.replace(/^#/, "") !== id) {
+      try { history.replaceState(null, "", "#" + id); } catch (e) { location.hash = id; }
+    }
+    if (focus) {
+      var btn = $("#tab-" + id);
+      if (btn) btn.focus();
+    }
+    return id;
+  }
+
+  function buildTabs() {
+    var bar = $(".tabbar");
+    if (!bar) return;
+
+    TABS.forEach(function (t) {
+      var btn = $("#tab-" + t.id);
+      if (!btn) return;
+      btn.addEventListener("click", function () { selectTab(t.id); });
+      btn.addEventListener("keydown", function (ev) {
+        var ids = tabIds();
+        var here = ids.indexOf(currentTab());
+        var next = null;
+        if (ev.key === "ArrowRight" || ev.key === "ArrowDown") next = (here + 1) % ids.length;
+        else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = (here - 1 + ids.length) % ids.length;
+        else if (ev.key === "Home") next = 0;
+        else if (ev.key === "End") next = ids.length - 1;
+        if (next === null) return;
+        ev.preventDefault();
+        selectTab(ids[next], true);
+      });
+    });
+
+    // A link wins over the remembered tab, and the remembered tab wins
+    // over the default.
+    var wanted = location.hash.replace(/^#/, "");
+    if (tabIds().indexOf(wanted) === -1) {
+      try { wanted = localStorage.getItem(TAB_KEY) || ""; } catch (e) { wanted = ""; }
+    }
+    selectTab(tabIds().indexOf(wanted) !== -1 ? wanted : "overview");
+
+    window.addEventListener("hashchange", function () {
+      var id = location.hash.replace(/^#/, "");
+      if (tabIds().indexOf(id) !== -1 && id !== currentTab()) selectTab(id);
+    });
+  }
+
+
+  // How long is left, in words a person would use. formatRemainingTime
+  // says "resets in" because that is what a quota does; a reservation
+  // expires.
+  function formatDuration(sec) {
+    if (sec === null || sec === undefined || sec <= 0) return "now";
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    if (h > 0) return h + "h " + m + "m";
+    if (m > 0) return m + "m";
+    return Math.floor(sec) + "s";
+  }
+
+  /* ---------------------------------------------------------- reservations -- */
+
+  // Who holds which Tiiny. A reservation is a claim on a box and live
+  // occupancy says whether it is actually working; the card shows both,
+  // because "reserved" and "busy" are different questions.
+  function renderReservations(resvData) {
+    var grid = $("#resv-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    var rows = (resvData && resvData.targets) || [];
+    var empty = $("#resv-empty");
+    if (empty) empty.hidden = rows.length > 0;
+
+    rows.forEach(function (r) {
+      var card = make("div", "resv-card");
+      var head = make("div", "card-head");
+      var dot = make("span", "dot " + (r.state === "free" ? "up" : (r.state === "busy" ? "busy" : "reserved")));
+      head.appendChild(dot);
+      head.appendChild(make("h3", "", r.device));
+      card.appendChild(head);
+
+      var state = make("div", "resv-state " + (r.state || "free"));
+      state.textContent = r.state === "free" ? "free"
+        : (r.state === "busy" ? "busy" : "reserved");
+      card.appendChild(state);
+
+      var table = make("div", "resv-rows");
+      function row(k, v) {
+        var line = make("div", "resv-row");
+        line.appendChild(make("div", "resv-k", k));
+        line.appendChild(make("div", "resv-v", v));
+        table.appendChild(line);
+      }
+      // This card answers one question - who has this box - so it does
+      // not repeat the load and request counts that the activity card
+      // directly above it already shows.
+      if (r.reserved_by) {
+        row("reserved by", r.reserved_by);
+        if (r.purpose) row("for", r.purpose);
+        if (r.reserved_for) row("expires in", formatDuration(r.reserved_for));
+      } else if (r.busy) {
+        row("claim", "none - in use, not reserved");
+      } else {
+        row("claim", "none");
+      }
+      card.appendChild(table);
+      grid.appendChild(card);
+    });
+  }
+
+  /* ------------------------------------------------------- status strip -- */
+
+  // Three facts that matter on every tab, including the one where you
+  // are about to spend money.
+  function renderStatusStrip(data) {
+    var totals = (data && data.totals) || {};
+
+    var up = $("#ss-up");
+    if (up) {
+      var b = up.querySelector("b");
+      if (b) b.textContent = (totals.up !== undefined ? totals.up : "—") +
+        (totals.targets !== undefined ? " / " + totals.targets : "");
+      var dot = up.querySelector(".dot");
+      if (dot) {
+        var allUp = totals.targets !== undefined && totals.up === totals.targets;
+        dot.className = "dot " + (allUp ? "up" : (totals.up ? "busy" : "down"));
+      }
+    }
+
+    var credits = $("#ss-credits");
+    if (credits) {
+      var c = data && data.openrouter_credits;
+      var b2 = credits.querySelector("b");
+      if (b2) {
+        if (c && c.ok && c.scope === "account" && c.balance !== null && c.balance !== undefined) {
+          b2.textContent = "$" + Number(c.balance).toFixed(2);
+        } else if (c && c.ok && c.balance !== null && c.balance !== undefined) {
+          b2.textContent = "$" + Number(c.balance).toFixed(2) + " (key)";
+        } else {
+          b2.textContent = "—";
+        }
+      }
+    }
+
+    var tiiny = $("#ss-tiiny");
+    if (tiiny) {
+      var resv = (data && data.reservations) || {};
+      var rows = resv.targets || [];
+      var free = rows.filter(function (r) { return r.state === "free"; }).length;
+      var b3 = tiiny.querySelector("b");
+      if (b3) b3.textContent = rows.length ? free + " / " + rows.length : "—";
+    }
+  }
+
   function renderAll(data) {
     var theme = data.theme || {};
     applyAccent(theme);
@@ -2162,6 +2358,7 @@
     renderTargets(targets, computeRoles(policy));
     renderAMC(data.amc);
     renderMiniMaxQuota(data.minimax_quota);
+    renderReservations(data.reservations);
     // A manual refresh wins over the polled reading until the poll is
     // newer than it. Otherwise the refresh appears to do nothing.
     var polled = data.openrouter_credits;
@@ -2173,6 +2370,7 @@
     }
     renderCredits(polled);
 
+    renderStatusStrip(data);
     setText($("#snap-time"), fmtTime(data.generated));
     setText($("#snap-age"), state.lastOk ? "snapshot " + fmtTime(data.generated) : "");
 
@@ -2288,6 +2486,7 @@
     setText($("#api-endpoint"), API_BASE + "/mesh/ui");
 
     buildThemeControl();
+    buildTabs();
 
     // The appearance section goes last in the main flow, after the targets.
     var main = $("main");

@@ -208,6 +208,10 @@ def _ui_payload(m) -> dict:
         "amc": mesh_amc.collect({"amc": m.raw.get("amc", {})}),
         "openrouter_credits": openrouter.credits(),
         "minimax_quota": minimax_quota.quota(),
+        # Who holds which Tiiny, and for how much longer. Same question
+        # the availability endpoint answers, folded into the snapshot so
+        # the dashboard has it without a second round trip.
+        "reservations": _reservations_view(m, act_by_target),
         "cloud_fallback": {
             "current": "openrouter" if "openrouter" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "minimax" if "minimax" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "other",
             "model": ((m.policy.get("chat") or {}).get("secondary") or "").strip(),
@@ -354,6 +358,57 @@ def _caller_agent(handler) -> str:
                 name = unquote_plus(part[len("agent="):])
                 break
     return name.strip()
+
+
+def _reservations_view(m, act_by_target) -> dict:
+    """Who holds which Tiiny, and for how much longer.
+
+    A reservation is a claim on a box. Live occupancy says whether the
+    box is actually working. They are different questions, and an agent
+    needs both before it dispatches work, so they belong on one card.
+
+    Only Tiiny boxes appear: the mesh also routes to local servers and
+    to cloud APIs, and calling those "reservable" would promise
+    exclusivity they cannot honour.
+    """
+    live = RESV.active()
+    by_device = {}
+    for entry in live:
+        for device in entry.get("devices") or [entry.get("device")]:
+            if device:
+                by_device[device] = entry
+
+    rows = []
+    for target in m.targets:
+        if target.kind != "tiiny":
+            continue
+        device = target.id
+        reservation = by_device.get(device)
+        act = act_by_target.get(device) or {}
+        requests = int(act.get("active_requests") or 0)
+        row = {
+            "device": device,
+            "state": "free",
+            "reserved_by": None,
+            "reserved_for": 0,
+            "purpose": None,
+            "busy": False,
+            "active_requests": requests,
+            "util_percent": act.get("util_percent"),
+        }
+        if reservation:
+            row["state"] = "reserved"
+            row["reserved_by"] = reservation.get("owner")
+            row["reserved_for"] = reservation.get("expires_in", 0)
+            row["purpose"] = reservation.get("purpose") or ""
+            row["reservation_id"] = reservation.get("id")
+        if act.get("busy") or requests:
+            row["busy"] = True
+            if row["state"] == "free":
+                row["state"] = "busy"
+        rows.append(row)
+
+    return {"targets": rows, "reservations": live}
 
 
 def _availability(m) -> dict:

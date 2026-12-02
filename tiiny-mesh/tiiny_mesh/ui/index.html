@@ -1723,6 +1723,138 @@ input.control[type="password"] {
     display: none;
   }
 }
+
+
+/* ------------------------------------------------------------------ tabs -- */
+
+/* The dashboard answers three questions - where does work go, what does
+   it cost, and what is the hardware doing - and answering all three at
+   once buried two of them under the fold. Tabs are page-level
+   navigation, so they get their own bar rather than borrowing the
+   segmented-control look of the fallback toggle. */
+.tabbar {
+  display: flex;
+  gap: 2px;
+  margin-top: 18px;
+  border-bottom: 1px solid var(--tm-border, #212a3c);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabbar::-webkit-scrollbar { display: none; }
+
+.tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--tm-muted, #98a3b8);
+  font-family: inherit;
+  font-size: var(--tm-step-0, 13px);
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  padding: 11px 16px 12px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.tab:hover { color: var(--tm-fg, #e9edf7); }
+.tab:focus-visible {
+  outline: 2px solid var(--tm-accent, #5b8cff);
+  outline-offset: -2px;
+  border-radius: var(--tm-radius-sm, 9px) var(--tm-radius-sm, 9px) 0 0;
+}
+.tab[aria-selected="true"] {
+  color: var(--tm-fg, #e9edf7);
+  border-bottom-color: var(--tm-accent, #5b8cff);
+}
+.tab .tab-badge {
+  margin-left: 7px;
+  font-size: var(--tm-step--2, 10px);
+  font-weight: 700;
+  color: var(--tm-accent-text, #fff);
+  background: var(--tm-accent-soft, rgba(91, 140, 255, 0.16));
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+/* The status strip is the answer to "is anything wrong", and it has to
+   be readable from every tab - including the one where you are about to
+   spend money. */
+.statusstrip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 14px;
+  padding: 9px 14px;
+  background: var(--tm-surface, #111623);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 14px);
+}
+.ss-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--tm-step--1, 11px);
+  color: var(--tm-muted, #98a3b8);
+}
+.ss-item + .ss-item {
+  border-left: 1px solid var(--tm-border, #212a3c);
+  padding-left: 18px;
+}
+.ss-item b {
+  color: var(--tm-fg, #e9edf7);
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------- reservations -- */
+
+.resv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--tm-gap, 12px);
+  align-items: start;
+}
+.resv-card {
+  background: var(--tm-surface, #111623);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 14px);
+  padding: 14px 16px;
+}
+.resv-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--tm-step--1, 11px);
+  font-weight: 620;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.dot.reserved {
+  background: var(--tm-accent, #5b8cff);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--tm-accent, #5b8cff) 20%, transparent);
+}
+.resv-state.free { color: var(--tm-ok, #3ddc97); }
+.resv-state.busy { color: var(--tm-warn, #f7b955); }
+.resv-state.reserved { color: var(--tm-accent, #5b8cff); }
+.resv-rows { margin-top: 10px; }
+.resv-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: var(--tm-step--1, 11px);
+  padding: 4px 0;
+  border-top: 1px solid var(--tm-border, #212a3c);
+}
+.resv-row:first-child { border-top: none; }
+.resv-k { color: var(--tm-muted, #98a3b8); flex: none; }
+.resv-v {
+  color: var(--tm-fg, #e9edf7);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 /* == end MESH_CSS == */
 </style>
 </head>
@@ -1787,6 +1919,20 @@ input.control[type="password"] {
 
   <main>
 
+    <div class="statusstrip" id="statusstrip" aria-label="Mesh status">
+      <span class="ss-item" id="ss-up"><span class="dot up" aria-hidden="true"></span><b>&mdash;</b> targets up</span>
+      <span class="ss-item" id="ss-credits"><b>&mdash;</b> credits</span>
+      <span class="ss-item" id="ss-tiiny"><b>&mdash;</b> Tiiny free</span>
+    </div>
+
+    <div class="tabbar" role="tablist" aria-label="Dashboard sections">
+      <button type="button" class="tab" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true">Overview</button>
+      <button type="button" class="tab" role="tab" id="tab-routing" aria-controls="panel-routing" aria-selected="false" tabindex="-1">Routing</button>
+      <button type="button" class="tab" role="tab" id="tab-credits" aria-controls="panel-credits" aria-selected="false" tabindex="-1">Credits</button>
+      <button type="button" class="tab" role="tab" id="tab-tiiny" aria-controls="panel-tiiny" aria-selected="false" tabindex="-1">Tiiny</button>
+    </div>
+
+    <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
     <section class="section" aria-labelledby="h-totals">
       <div class="section-head">
         <h2 id="h-totals">Mesh at a glance</h2>
@@ -1812,6 +1958,17 @@ input.control[type="password"] {
       </div>
     </section>
 
+    <section class="section" aria-labelledby="h-amc">
+      <div class="section-head">
+        <h2 id="h-amc">AMC Health</h2>
+        <span class="hint">Agent Memory Commons subsystems</span>
+      </div>
+      <div class="amc-grid" id="amc-grid"></div>
+      <div class="empty" id="amc-empty" hidden>No AMC subsystem status reported.</div>
+    </section>
+    </div>
+
+    <div role="tabpanel" id="panel-routing" aria-labelledby="tab-routing" tabindex="0" hidden>
     <section class="section" aria-labelledby="h-policy">
       <div class="section-head">
         <h2 id="h-policy">Routing policy</h2>
@@ -1837,25 +1994,9 @@ input.control[type="password"] {
       <div class="target-grid" id="target-grid"></div>
       <div class="empty" id="target-empty" hidden>The gateway has not reported any targets yet.</div>
     </section>
+    </div>
 
-    <section class="section" aria-labelledby="h-activity">
-      <div class="section-head">
-        <h2 id="h-activity">Device activity</h2>
-        <span class="hint">live NPU load — is a Tiiny working right now?</span>
-      </div>
-      <div class="activity-grid" id="activity-grid"></div>
-      <div class="empty" id="activity-empty" hidden>The gateway has not reported any device activity yet.</div>
-    </section>
-
-    <section class="section" aria-labelledby="h-amc">
-      <div class="section-head">
-        <h2 id="h-amc">AMC Health</h2>
-        <span class="hint">Agent Memory Commons subsystems</span>
-      </div>
-      <div class="amc-grid" id="amc-grid"></div>
-      <div class="empty" id="amc-empty" hidden>No AMC subsystem status reported.</div>
-    </section>
-
+    <div role="tabpanel" id="panel-credits" aria-labelledby="tab-credits" tabindex="0" hidden>
     <section class="section" aria-labelledby="h-cloud">
       <div class="section-head">
         <h2 id="h-cloud">Cloud Subscriptions &amp; Quotas</h2>
@@ -1866,6 +2007,27 @@ input.control[type="password"] {
         <div id="credits-container"></div>
       </div>
     </section>
+    </div>
+
+    <div role="tabpanel" id="panel-tiiny" aria-labelledby="tab-tiiny" tabindex="0" hidden>
+    <section class="section" aria-labelledby="h-activity">
+      <div class="section-head">
+        <h2 id="h-activity">Device activity</h2>
+        <span class="hint">live NPU load — is a Tiiny working right now?</span>
+      </div>
+      <div class="activity-grid" id="activity-grid"></div>
+      <div class="empty" id="activity-empty" hidden>The gateway has not reported any device activity yet.</div>
+    </section>
+
+    <section class="section" aria-labelledby="h-resv">
+      <div class="section-head">
+        <h2 id="h-resv">Reservations</h2>
+        <span class="hint">who holds which Tiiny, and for how much longer</span>
+      </div>
+      <div class="resv-grid" id="resv-grid"></div>
+      <div class="empty" id="resv-empty" hidden>The gateway has not reported any Tiiny reservations yet.</div>
+    </section>
+    </div>
 
   </main>
 
@@ -2592,15 +2754,18 @@ input.control[type="password"] {
     }
 
     card.reserve.textContent = "";
+    // A hold is the router pinning a model on the box. It is not a
+    // reservation - that is the mesh's own claim file, and the two cards
+    // that show them must not use the same word.
     if (entry.held_by) {
-      card.reserve.appendChild(make("span", "act-k", "reserved by"));
+      card.reserve.appendChild(make("span", "act-k", "model hold"));
       card.reserve.appendChild(make("span", "act-v", entry.held_by));
       if ((entry.held_models || []).length) {
         card.reserve.appendChild(make("span", "act-desc", entry.held_models.join(", ")));
       }
     } else {
-      card.reserve.appendChild(make("span", "act-k", "reserved by"));
-      card.reserve.appendChild(make("span", "act-v dim", "nobody"));
+      card.reserve.appendChild(make("span", "act-k", "model hold"));
+      card.reserve.appendChild(make("span", "act-v dim", "none"));
     }
   }
 
@@ -4021,6 +4186,199 @@ input.control[type="password"] {
     }
   }
 
+
+  /* ------------------------------------------------------------------ tabs -- */
+
+  // The dashboard answers three questions - where work goes, what it
+  // costs, what the hardware is doing - and answering all three at once
+  // buried two of them under the fold. One tab per question.
+  //
+  // The tab is in the address bar, so a view can be linked to and
+  // survives a reload, and it is remembered for the next visit.
+  var TAB_KEY = "tiiny-mesh.tab";
+  var TABS = [
+    { id: "overview", label: "Overview" },
+    { id: "routing", label: "Routing" },
+    { id: "credits", label: "Credits" },
+    { id: "tiiny", label: "Tiiny" }
+  ];
+
+  function tabIds() {
+    return TABS.map(function (t) { return t.id; });
+  }
+
+  function currentTab() {
+    var sel = document.querySelector('.tab[aria-selected="true"]');
+    return sel ? sel.id.replace(/^tab-/, "") : "overview";
+  }
+
+  function selectTab(id, focus) {
+    if (tabIds().indexOf(id) === -1) id = "overview";
+    TABS.forEach(function (t) {
+      var btn = $("#tab-" + t.id);
+      var panel = $("#panel-" + t.id);
+      if (!btn || !panel) return;
+      var on = t.id === id;
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+      btn.tabIndex = on ? 0 : -1;
+      panel.hidden = !on;
+    });
+    try { localStorage.setItem(TAB_KEY, id); } catch (e) { /* private mode */ }
+    // replaceState, not push: the back button should leave the page,
+    // not walk back through the tabs.
+    if (location.hash.replace(/^#/, "") !== id) {
+      try { history.replaceState(null, "", "#" + id); } catch (e) { location.hash = id; }
+    }
+    if (focus) {
+      var btn = $("#tab-" + id);
+      if (btn) btn.focus();
+    }
+    return id;
+  }
+
+  function buildTabs() {
+    var bar = $(".tabbar");
+    if (!bar) return;
+
+    TABS.forEach(function (t) {
+      var btn = $("#tab-" + t.id);
+      if (!btn) return;
+      btn.addEventListener("click", function () { selectTab(t.id); });
+      btn.addEventListener("keydown", function (ev) {
+        var ids = tabIds();
+        var here = ids.indexOf(currentTab());
+        var next = null;
+        if (ev.key === "ArrowRight" || ev.key === "ArrowDown") next = (here + 1) % ids.length;
+        else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = (here - 1 + ids.length) % ids.length;
+        else if (ev.key === "Home") next = 0;
+        else if (ev.key === "End") next = ids.length - 1;
+        if (next === null) return;
+        ev.preventDefault();
+        selectTab(ids[next], true);
+      });
+    });
+
+    // A link wins over the remembered tab, and the remembered tab wins
+    // over the default.
+    var wanted = location.hash.replace(/^#/, "");
+    if (tabIds().indexOf(wanted) === -1) {
+      try { wanted = localStorage.getItem(TAB_KEY) || ""; } catch (e) { wanted = ""; }
+    }
+    selectTab(tabIds().indexOf(wanted) !== -1 ? wanted : "overview");
+
+    window.addEventListener("hashchange", function () {
+      var id = location.hash.replace(/^#/, "");
+      if (tabIds().indexOf(id) !== -1 && id !== currentTab()) selectTab(id);
+    });
+  }
+
+
+  // How long is left, in words a person would use. formatRemainingTime
+  // says "resets in" because that is what a quota does; a reservation
+  // expires.
+  function formatDuration(sec) {
+    if (sec === null || sec === undefined || sec <= 0) return "now";
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    if (h > 0) return h + "h " + m + "m";
+    if (m > 0) return m + "m";
+    return Math.floor(sec) + "s";
+  }
+
+  /* ---------------------------------------------------------- reservations -- */
+
+  // Who holds which Tiiny. A reservation is a claim on a box and live
+  // occupancy says whether it is actually working; the card shows both,
+  // because "reserved" and "busy" are different questions.
+  function renderReservations(resvData) {
+    var grid = $("#resv-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    var rows = (resvData && resvData.targets) || [];
+    var empty = $("#resv-empty");
+    if (empty) empty.hidden = rows.length > 0;
+
+    rows.forEach(function (r) {
+      var card = make("div", "resv-card");
+      var head = make("div", "card-head");
+      var dot = make("span", "dot " + (r.state === "free" ? "up" : (r.state === "busy" ? "busy" : "reserved")));
+      head.appendChild(dot);
+      head.appendChild(make("h3", "", r.device));
+      card.appendChild(head);
+
+      var state = make("div", "resv-state " + (r.state || "free"));
+      state.textContent = r.state === "free" ? "free"
+        : (r.state === "busy" ? "busy" : "reserved");
+      card.appendChild(state);
+
+      var table = make("div", "resv-rows");
+      function row(k, v) {
+        var line = make("div", "resv-row");
+        line.appendChild(make("div", "resv-k", k));
+        line.appendChild(make("div", "resv-v", v));
+        table.appendChild(line);
+      }
+      // This card answers one question - who has this box - so it does
+      // not repeat the load and request counts that the activity card
+      // directly above it already shows.
+      if (r.reserved_by) {
+        row("reserved by", r.reserved_by);
+        if (r.purpose) row("for", r.purpose);
+        if (r.reserved_for) row("expires in", formatDuration(r.reserved_for));
+      } else if (r.busy) {
+        row("claim", "none - in use, not reserved");
+      } else {
+        row("claim", "none");
+      }
+      card.appendChild(table);
+      grid.appendChild(card);
+    });
+  }
+
+  /* ------------------------------------------------------- status strip -- */
+
+  // Three facts that matter on every tab, including the one where you
+  // are about to spend money.
+  function renderStatusStrip(data) {
+    var totals = (data && data.totals) || {};
+
+    var up = $("#ss-up");
+    if (up) {
+      var b = up.querySelector("b");
+      if (b) b.textContent = (totals.up !== undefined ? totals.up : "—") +
+        (totals.targets !== undefined ? " / " + totals.targets : "");
+      var dot = up.querySelector(".dot");
+      if (dot) {
+        var allUp = totals.targets !== undefined && totals.up === totals.targets;
+        dot.className = "dot " + (allUp ? "up" : (totals.up ? "busy" : "down"));
+      }
+    }
+
+    var credits = $("#ss-credits");
+    if (credits) {
+      var c = data && data.openrouter_credits;
+      var b2 = credits.querySelector("b");
+      if (b2) {
+        if (c && c.ok && c.scope === "account" && c.balance !== null && c.balance !== undefined) {
+          b2.textContent = "$" + Number(c.balance).toFixed(2);
+        } else if (c && c.ok && c.balance !== null && c.balance !== undefined) {
+          b2.textContent = "$" + Number(c.balance).toFixed(2) + " (key)";
+        } else {
+          b2.textContent = "—";
+        }
+      }
+    }
+
+    var tiiny = $("#ss-tiiny");
+    if (tiiny) {
+      var resv = (data && data.reservations) || {};
+      var rows = resv.targets || [];
+      var free = rows.filter(function (r) { return r.state === "free"; }).length;
+      var b3 = tiiny.querySelector("b");
+      if (b3) b3.textContent = rows.length ? free + " / " + rows.length : "—";
+    }
+  }
+
   function renderAll(data) {
     var theme = data.theme || {};
     applyAccent(theme);
@@ -4043,6 +4401,7 @@ input.control[type="password"] {
     renderTargets(targets, computeRoles(policy));
     renderAMC(data.amc);
     renderMiniMaxQuota(data.minimax_quota);
+    renderReservations(data.reservations);
     // A manual refresh wins over the polled reading until the poll is
     // newer than it. Otherwise the refresh appears to do nothing.
     var polled = data.openrouter_credits;
@@ -4054,6 +4413,7 @@ input.control[type="password"] {
     }
     renderCredits(polled);
 
+    renderStatusStrip(data);
     setText($("#snap-time"), fmtTime(data.generated));
     setText($("#snap-age"), state.lastOk ? "snapshot " + fmtTime(data.generated) : "");
 
@@ -4169,6 +4529,7 @@ input.control[type="password"] {
     setText($("#api-endpoint"), API_BASE + "/mesh/ui");
 
     buildThemeControl();
+    buildTabs();
 
     // The appearance section goes last in the main flow, after the targets.
     var main = $("main");
