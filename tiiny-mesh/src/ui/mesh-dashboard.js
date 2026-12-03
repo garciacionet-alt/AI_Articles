@@ -2415,21 +2415,36 @@
         if (to <= from) to = from + 0.5;
         var state = r.state || (r.expires * 1000 <= now.getTime() ? "expired" : "active");
 
-        var block = make("div", "wk-block " + deviceSlot(devices[0]) + " " + state);
+        var block = make("div", "wk-block " + deviceSlot(devices[0]) + " " + state +
+          (devices.length > 1 ? " multi" : ""));
         block.style.top = (from * WEEK_HOUR_PX) + "px";
-        block.style.height = Math.max(22, (to - from) * WEEK_HOUR_PX - 2) + "px";
+        var blockH = Math.max(30, (to - from) * WEEK_HOUR_PX - 2);
+        block.style.height = blockH + "px";
         block.title = devices.join(", ") + " - " + (r.owner || "unowned") +
           (r.purpose ? " - " + r.purpose : "") +
           "\n" + fmtClock(startAt) + " to " + fmtClock(endAt) +
           (state === "scheduled" ? " (scheduled)" : "");
-        var devShort = devices[0].replace(/^tiiny-/, "");
+        // One row, one line, truncated with an ellipsis. A day column is
+        // about fifty pixels wide; wrapping the owner name across three
+        // lines is what clipped it into unreadable fragments.
         var head = make("div", "wk-bhead");
-        head.appendChild(make("span", "wk-bdev", devShort));
-        head.appendChild(make("span", "wk-bowner", r.owner || ""));
-        block.appendChild(head);
-        if (r.purpose) {
-          block.appendChild(make("div", "wk-bpur", r.purpose));
+        var row = make("div", "wk-brow");
+        // The block is already coloured for its device and the legend
+        // names the colour, so a chip on every block is a label nobody
+        // reads - except when a booking covers more than one box, where
+        // the colour can only tell you about the first.
+        if (devices.length > 1) {
+          var devShort = devices.map(function (d) { return d.replace(/^tiiny-/, ""); }).join("+");
+          row.appendChild(make("span", "wk-bdev", devShort));
         }
+        row.appendChild(make("span", "wk-bowner", r.owner || "unowned"));
+        head.appendChild(row);
+        // The time range only appears when the block is tall enough to
+        // hold a second line without clipping the first.
+        if (blockH >= 42) {
+          head.appendChild(make("span", "wk-btime", fmtClock(startAt) + " - " + fmtClock(endAt)));
+        }
+        block.appendChild(head);
         col.appendChild(block);
         placed++;
       });

@@ -2005,14 +2005,60 @@ input.control[type="password"] {
   border-style: dashed;
 }
 .wk-block.expired { opacity: 0.4; }
-.wk-bhead { display: flex; flex-direction: column; gap: 0; }
-.wk-bdev { font-weight: 700; font-size: 11px; color: var(--tm-fg, #e9edf7); }
-.wk-bowner { font-size: 10px; color: var(--tm-fg, #e9edf7); opacity: 0.75; }
-.wk-bpur {
-  font-size: 10px;
+/* A day column is narrow - roughly 50px - so a reservation label cannot
+   wrap. Wrapping is what produced the clipped three-line fragments
+   ("ant / cron:true / up-"). Each line is now ONE line that truncates
+   with an ellipsis, and the full text lives in the tooltip. */
+.wk-bhead { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.wk-brow { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.wk-bdev {
+  flex: 0 0 auto;
+  font-weight: 700;
+  font-size: 9px;
+  letter-spacing: 0.02em;
   color: var(--tm-fg, #e9edf7);
-  opacity: 0.6;
-  margin-top: 1px;
+  opacity: 0.7;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  padding: 0 3px;
+  white-space: nowrap;
+}
+.wk-bowner {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--tm-fg, #e9edf7);
+  opacity: 0.88;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wk-btime {
+  min-width: 0;
+  font-size: 9px;
+  color: var(--tm-fg, #e9edf7);
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A booking that covers more than one box is drawn in the first box's
+   colour, which reads as "that box only". A split edge says otherwise.
+   It is a pseudo-element, not border-image: border-image replaces the
+   border rendering wholesale, which would cost the scheduled bookings
+   their dashed outline. */
+.wk-block.multi::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(to bottom, rgba(91, 140, 255, 0.9), rgba(124, 92, 255, 0.9));
+  border-radius: 5px 0 0 5px;
+  pointer-events: none;
 }
 
 .wk-now {
@@ -4703,21 +4749,36 @@ input.control[type="password"] {
         if (to <= from) to = from + 0.5;
         var state = r.state || (r.expires * 1000 <= now.getTime() ? "expired" : "active");
 
-        var block = make("div", "wk-block " + deviceSlot(devices[0]) + " " + state);
+        var block = make("div", "wk-block " + deviceSlot(devices[0]) + " " + state +
+          (devices.length > 1 ? " multi" : ""));
         block.style.top = (from * WEEK_HOUR_PX) + "px";
-        block.style.height = Math.max(22, (to - from) * WEEK_HOUR_PX - 2) + "px";
+        var blockH = Math.max(30, (to - from) * WEEK_HOUR_PX - 2);
+        block.style.height = blockH + "px";
         block.title = devices.join(", ") + " - " + (r.owner || "unowned") +
           (r.purpose ? " - " + r.purpose : "") +
           "\n" + fmtClock(startAt) + " to " + fmtClock(endAt) +
           (state === "scheduled" ? " (scheduled)" : "");
-        var devShort = devices[0].replace(/^tiiny-/, "");
+        // One row, one line, truncated with an ellipsis. A day column is
+        // about fifty pixels wide; wrapping the owner name across three
+        // lines is what clipped it into unreadable fragments.
         var head = make("div", "wk-bhead");
-        head.appendChild(make("span", "wk-bdev", devShort));
-        head.appendChild(make("span", "wk-bowner", r.owner || ""));
-        block.appendChild(head);
-        if (r.purpose) {
-          block.appendChild(make("div", "wk-bpur", r.purpose));
+        var row = make("div", "wk-brow");
+        // The block is already coloured for its device and the legend
+        // names the colour, so a chip on every block is a label nobody
+        // reads - except when a booking covers more than one box, where
+        // the colour can only tell you about the first.
+        if (devices.length > 1) {
+          var devShort = devices.map(function (d) { return d.replace(/^tiiny-/, ""); }).join("+");
+          row.appendChild(make("span", "wk-bdev", devShort));
         }
+        row.appendChild(make("span", "wk-bowner", r.owner || "unowned"));
+        head.appendChild(row);
+        // The time range only appears when the block is tall enough to
+        // hold a second line without clipping the first.
+        if (blockH >= 42) {
+          head.appendChild(make("span", "wk-btime", fmtClock(startAt) + " - " + fmtClock(endAt)));
+        }
+        block.appendChild(head);
         col.appendChild(block);
         placed++;
       });
