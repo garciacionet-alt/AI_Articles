@@ -748,6 +748,21 @@
         label += "  (no " + (CAP_LABEL[cap] || cap) + " model)";
       }
       out.push({ value: id, label: label, kind: kindFamily(t.kind) });
+      // The models this target can actually serve for this capability.
+      // A policy entry may name a model - "tiiny-octo/Qwen/Qwen3.8-27B"
+      // is a live policy value right now - so the picker has to offer
+      // them. Without this, pinning a model means hand-editing the
+      // config file.
+      var avail = (modelsByCap[cap] || {})[id] || [];
+      avail.forEach(function (m) {
+        var value = id + "/" + m;
+        if (cur.entry === value) return;
+        out.push({
+          value: value,
+          label: id + " — " + m,
+          kind: kindFamily(t.kind)
+        });
+      });
       // the model this slot names today, if it names one
       if (cur.entry && cur.target === id && cur.model && cur.entry !== id) {
         out.push({
@@ -1087,6 +1102,10 @@
     var stats = make("div", "target-stats");
     var models = make("span");
     var prio = make("span");
+    var mlink = make("button", "tlink", "browse models");
+    mlink.type = "button";
+    mlink.title = "See every model this target offers";
+    stats.appendChild(mlink);
     stats.appendChild(models);
     stats.appendChild(prio);
 
@@ -1113,7 +1132,7 @@
       el: card, dot: dot, name: h3, badge: badge, lat: lat,
       meter: meter, meterStrong: meterStrong, meterOf: meterOf, fill: fill,
       load: load, loadDot: loadDot, loadText: loadText,
-      models: models, prio: prio, roles: roles, caps: caps,
+      models: models, prio: prio, mlink: mlink, roles: roles, caps: caps,
       resident: resident, note: note,
       lastState: null, lastCaps: null, lastRes: null, lastRoles: null,
       lastLoad: null
@@ -1233,13 +1252,25 @@
     if (served === undefined && totalModels === undefined) {
       setText(card.models, "");
     } else {
+      // The ROUTING view and the PROVIDER view are different numbers
+      // and the card has to say which is which. OpenRouter serves 439
+      // models and the allow-list names one, so "1 of 1" would be a
+      // lie by omission.
+      var offered = t.provider_count;
       setText(
         card.models,
         (served === undefined || served === null ? "?" : fmtInt(served)) +
-          " resident · " +
-          (totalModels === undefined || totalModels === null ? "?" : fmtInt(totalModels)) +
-          " in store"
+          " routable" +
+          (offered === undefined || offered === null
+            ? ""
+            : " · " + fmtInt(offered) + " offered")
       );
+    }
+    if (card.mlink) {
+      card.mlink.onclick = function () {
+        loadModels(t.id);
+        selectTab("models");
+      };
     }
     setText(card.prio, t.priority === undefined || t.priority === null ? "" : "priority " + t.priority);
 
@@ -2155,10 +2186,173 @@
   //
   // The tab is in the address bar, so a view can be linked to and
   // survives a reload, and it is remembered for the next visit.
+  /* ----------------------------------------------------------- models -- */
+
+  // The PROVIDER view: what a target actually offers, with the routing
+  // allow-list taken out of the way. The routing view answers "what
+  // will the mesh use"; this one answers "what could I use" - the
+  // question you have when you are standing in front of a box wondering
+  // what to load on it. For a cloud target the two are very different:
+  // OpenRouter serves 439 models and the allow-list names one.
+  var modelBrowser = { target: null, data: null, q: "", type: "" };
+
+  function loadModels(targetId) {
+    modelBrowser.target = targetId;
+    modelBrowser.data = null;
+    modelBrowser.type = "";
+    renderModelBrowser();
+    fetch(API_BASE + "/mesh/models?target=" + encodeURIComponent(targetId), {
+      cache: "no-store",
+      headers: authHeaders()
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("the gateway answered HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        modelBrowser.data = data;
+        renderModelBrowser();
+      })
+      .catch(function (err) {
+        modelBrowser.data = { error: err.message };
+        renderModelBrowser();
+      });
+  }
+
+  function wireModelBrowser() {
+    var q = $("#mb-q");
+    if (!q || q.getAttribute("data-wired")) return;
+    q.setAttribute("data-wired", "1");
+    q.addEventListener("input", function () {
+      modelBrowser.q = q.value || "";
+      renderModelBrowser();
+    });
+  }
+
+  function renderModelBrowser() {
+    wireModelBrowser();
+    var side = $("#mb-targets");
+    var head = $("#mb-head");
+    var list = $("#mb-list");
+    var typesBox = $("#mb-types");
+    if (!side || !head || !list) return;
+
+    // the target list
+    side.textContent = "";
+    var targets = (state.data && state.data.targets) || [];
+    targets.forEach(function (t) {
+      if (!t || !t.id) return;
+      var b = make("button", "mb-target" + (modelBrowser.target === t.id ? " on" : ""));
+      b.type = "button";
+      b.setAttribute("role", "listitem");
+      b.appendChild(make("span", "mb-tname", t.id));
+      var bits = [];
+      if (t.provider_count !== undefined && t.provider_count !== null) {
+        bits.push(fmtInt(t.provider_count) + " offered");
+      }
+      if (t.models_served !== undefined && t.models_served !== null) {
+        bits.push(fmtInt(t.models_served) + " routable");
+      }
+      b.appendChild(make("span", "mb-tcount", bits.join(" · ")));
+      b.addEventListener("click", function () { loadModels(t.id); });
+      side.appendChild(b);
+    });
+
+    var data = modelBrowser.data;
+    if (!data) {
+      setText(head, modelBrowser.target
+        ? "loading " + modelBrowser.target + "\u2026"
+        : "Pick a target to see the models it offers.");
+      list.textContent = "";
+      typesBox.textContent = "";
+      return;
+    }
+    if (data.error) {
+      setText(head, modelBrowser.target + ": " + data.error);
+      list.textContent = "";
+      typesBox.textContent = "";
+      return;
+    }
+
+    var models = Array.isArray(data.models) ? data.models : [];
+    var routing = {};
+    (data.routing || []).forEach(function (m) { routing[m] = true; });
+    setText(head, data.target + " \u2014 " + fmtInt(models.length) + " models" +
+      (data.source === "provider" ? " \u00b7 the provider's own list" : ""));
+
+    // the type filter
+    typesBox.textContent = "";
+    var seen = {};
+    models.forEach(function (m) { seen[m.type || "unspecified"] = true; });
+    var types = Object.keys(seen).sort();
+    var all = make("button", "mb-type" + (modelBrowser.type ? "" : " on"), "all");
+    all.type = "button";
+    all.addEventListener("click", function () { modelBrowser.type = ""; renderModelBrowser(); });
+    typesBox.appendChild(all);
+    types.forEach(function (ty) {
+      var b = make("button", "mb-type" + (modelBrowser.type === ty ? " on" : ""), ty);
+      b.type = "button";
+      b.addEventListener("click", function () {
+        modelBrowser.type = modelBrowser.type === ty ? "" : ty;
+        renderModelBrowser();
+      });
+      typesBox.appendChild(b);
+    });
+
+    // the rows
+    list.textContent = "";
+    var q = (modelBrowser.q || "").toLowerCase();
+    var shown = 0;
+    models.forEach(function (m) {
+      var id = m.model_id || "";
+      if (modelBrowser.type && (m.type || "unspecified") !== modelBrowser.type) return;
+      if (q && id.toLowerCase().indexOf(q) === -1) return;
+      shown++;
+      var row = make("div", "mb-row");
+      var top = make("div", "mb-row-top");
+      top.appendChild(make("span", "mb-id", id));
+      // "in routing" means the operator allowed this model for this
+      // target, which only means something when there IS an allow-list.
+      // On a local box every model is in it, so the badge would be
+      // noise - there the useful signal is whether the mesh can serve
+      // chat with it.
+      if (data.source === "provider" && routing[id]) {
+        top.appendChild(make("span", "mb-badge in", "in routing"));
+      } else if (m.routable) {
+        top.appendChild(make("span", "mb-badge in", "chat"));
+      }
+      var ty = m.type || "";
+      if (ty) top.appendChild(make("span", "mb-badge ty", ty));
+      if (m.status) top.appendChild(make("span", "mb-badge st " + m.status, m.status));
+      row.appendChild(top);
+      var meta = [];
+      if (m.params) meta.push(m.params);
+      if (m.context_window) meta.push(fmtInt(m.context_window) + " ctx");
+      if (m.npu_usage) meta.push(m.npu_usage + "% NPU");
+      if (m.load_time) meta.push(m.load_time + "s load");
+      if (m.price) meta.push(m.price);
+      var caps = m.capabilities || [];
+      if (caps.length) meta.push(caps.join(", "));
+      if (meta.length) row.appendChild(make("div", "mb-meta", meta.join(" \u00b7 ")));
+      if (m.description) {
+        var d = make("div", "mb-desc", m.description);
+        d.title = m.description;
+        row.appendChild(d);
+      }
+      list.appendChild(row);
+    });
+    if (!shown) {
+      list.appendChild(make("div", "empty", models.length
+        ? "No model matches that filter."
+        : "This target reports no models."));
+    }
+  }
+
   var TAB_KEY = "tiiny-mesh.tab";
   var TABS = [
     { id: "overview", label: "Overview" },
     { id: "routing", label: "Routing" },
+    { id: "models", label: "Models" },
     { id: "credits", label: "Credits" },
     { id: "tiiny", label: "Tiiny" },
     { id: "week", label: "Week" }
@@ -2194,6 +2388,7 @@
       var btn = $("#tab-" + id);
       if (btn) btn.focus();
     }
+    if (id === "models") renderModelBrowser();
     return id;
   }
 

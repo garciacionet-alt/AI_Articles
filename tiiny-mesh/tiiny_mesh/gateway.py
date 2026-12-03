@@ -159,6 +159,11 @@ def _ui_payload(m) -> dict:
             "priority": t.priority,
             "models_served": len([r for r in trows if r.get("routable")]),
             "models_total": len(trows),
+            # What the target ITSELF offers. For a cloud target with a
+            # routing allow-list this is the provider's real list, not
+            # the handful the operator allowed - otherwise the card
+            # reads "1 of 1 models" while OpenRouter serves hundreds.
+            "provider_count": len((m.provider_catalogue(t.id) or {}).get("models") or []),
             "npu_used_percent": npu_pct,
             "npu_total_mb": npu_total,
             # live load, from the activity sampler
@@ -223,7 +228,7 @@ def _ui_payload(m) -> dict:
 #: credential: the dashboard page, its data, and the background image.
 _PUBLIC_READS = {"/", "/ui", "/mesh/ui", "/ui/data", "/ui/background",
                  "/mesh/background", "/mesh/health", "/mesh/targets",
-                 "/targets", "/mesh/catalogue", "/catalogue", "/mesh/policy",
+                 "/targets", "/mesh/catalogue", "/catalogue", "/mesh/models", "/models", "/mesh/policy",
                  "/mesh/config", "/mesh/openrouter/credits", "/mesh/credits",
                  "/mesh/amc", "/mesh/readme", "/readme", "/mesh/fallback",
                  "/mesh/minimax/quota", "/mesh/minimax", "/mesh/pools", "/pools",
@@ -815,6 +820,20 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/mesh/health", "/health"):
             self._send(200, {"ok": True, "targets": len(m.targets),
                               "models": len(m.available())})
+            return
+
+        if path in ("/mesh/models", "/models"):
+            # The PROVIDER view: every model a target offers, with the
+            # routing allow-list taken out of the way. The panel asks
+            # for one target at a time, because OpenRouter's list is
+            # hundreds of models long.
+            q = self._query()
+            tid = (q.get("target") or "").strip()
+            if not tid:
+                self._send(400, {"error": "target is required: /mesh/models?target=<id>"})
+                return
+            state = m.provider_catalogue(tid)
+            self._send(200 if state.get("ok") else 404, state)
             return
 
         if path in ("/mesh/catalogue", "/catalogue"):

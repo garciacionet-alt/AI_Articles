@@ -275,6 +275,126 @@ def _norm_openai_models(payload) -> list[dict]:
     return rows
 
 
+def _type_from_modality(mod: str) -> str:
+    """A provider's own words for a model's shape, translated.
+
+    OpenRouter describes a model as "text+image+video->text". The panel
+    groups models by type and the Tiiny store already uses these names,
+    so a provider's vocabulary is translated into the same set rather
+    than shown raw.
+    """
+    mod = (mod or "").strip().lower()
+    if not mod:
+        return ""
+    src, _, dst = mod.partition("->")
+    src_set = set(src.split("+"))
+    dst_set = set(dst.split("+"))
+    if "embeddings" in dst_set or "embeddings" in src_set:
+        return "Text Embedding"
+    if "image" in dst_set:
+        return "Text-to-Image"
+    if "audio" in dst_set:
+        return "Text-to-Speech"
+    if "video" in dst_set:
+        return "Text-to-Video"
+    if "image" in src_set:
+        return "Image-Text-to-Text"
+    if "text" in dst_set:
+        return "Text Generation"
+    return ""
+
+
+def _type_from_caps(caps) -> str:
+    """A type name for a model whose target does not say what it is.
+
+    LMStudio and Ollama serve a bare OpenAI-shaped list - id, object,
+    owned_by - with no type at all. The mesh knows what they can do,
+    because it classified them, so the browser gets a type from that
+    instead of a blank.
+    """
+    caps = set(caps or [])
+    if "embedding" in caps:
+        return "Text Embedding"
+    if "rerank" in caps:
+        return "Text Reranking"
+    if "vision" in caps:
+        return "Image-Text-to-Text"
+    if "image_gen" in caps:
+        return "Text-to-Image"
+    if "video_gen" in caps:
+        return "Text-to-Video"
+    if "tts" in caps:
+        return "Text-to-Speech"
+    if "asr" in caps:
+        return "ASR"
+    if "music_gen" in caps:
+        return "Music Generation"
+    if "chat" in caps:
+        return "Text Generation"
+    return ""
+
+
+def provider_catalogue(target: Target) -> dict:
+    """What the target ITSELF offers, with the allow-list out of the way.
+
+    ``catalogue()`` is the ROUTING view. When a cloud target carries an
+    explicit ``models`` list, that list is authoritative and the live
+    response is thrown away - right for routing, because the mesh must
+    not pick a model the operator did not allow, and wrong for the
+    panel, which is where you go to find out what the provider has.
+    MiniMax serves ten models and the allow-list names two. OpenRouter
+    serves 468 and the allow-list names one.
+
+    The rows come back in the mesh's own shape, so the browser does not
+    have to know which kind of target it is looking at.
+    """
+    if not target.models:
+        # nothing is being filtered out, so the routing view IS the
+        # provider view
+        state = catalogue(target, full=True)
+        state["routing"] = [m.get("model_id") for m in (state.get("models") or [])]
+        return state
+
+    status, payload, _ = _request(target.models_url(), target.key())
+    if status != 200:
+        return {"target": target.id, "ok": False, "source": "provider",
+                "models": [], "error": f"HTTP {status}",
+                "routing": list(target.models)}
+    items = (payload.get("data") if isinstance(payload, dict) else payload) or []
+    allowed = set(target.models)
+    rows = []
+    for m in items:
+        if isinstance(m, str):
+            mid, arch, desc, ctx, price = m, {}, "", None, None
+        elif isinstance(m, dict):
+            mid = m.get("id") or m.get("model_id")
+            arch = m.get("architecture") or {}
+            desc = m.get("description") or ""
+            ctx = m.get("context_length") or m.get("context_window")
+            price = (m.get("pricing") or {}).get("prompt")
+        else:
+            continue
+        if not mid:
+            continue
+        row = {
+            "model_id": mid,
+            "status": "available",
+            "type": _type_from_modality(arch.get("modality") or "") if isinstance(arch, dict) else "",
+            "context_window": ctx,
+            "routable": mid in allowed,
+        }
+        if desc:
+            row["description"] = str(desc)[:300]
+        if price is not None:
+            try:
+                row["price"] = "$%.2f/Mtok" % (float(price) * 1e6)
+            except Exception:
+                pass
+        rows.append(row)
+    return {"target": target.id, "ok": True, "source": "provider",
+            "models": rows, "routing": list(target.models)}
+
+
 def _norm_tiiny_store(payload, full: bool = False) -> list[dict]:
     """A Tiiny /api/v1/models/online_models payload, normalized.
 
@@ -507,6 +627,9 @@ class Mesh:
         # and one snapshot pays for one fetch instead of one per
         # question asked of it.
         self._catalogue_cache: tuple | None = None
+        # The provider view has its own cache: OpenRouter's list is 468
+        # models and the panel polls.
+        self._provider_cache: dict = {}
         # The identity of the caller on whose behalf this mesh is routing.
         # Set by the gateway from the request's agent header. It decides
         # whether a reserved Tiiny may be used: the holder may, and nobody
@@ -803,6 +926,46 @@ class Mesh:
         return {"ok": True, "capability": capability, "policy": policy}
 
     # -- catalogue -------------------------------------------------------
+    def provider_catalogue(self, target_id: str, ttl: float = 300.0) -> dict:
+        """The provider view for one target: every model it offers.
+
+        Cached, because the count goes into the dashboard snapshot and
+        OpenRouter's list is 468 models long. The rows themselves are
+        only fetched when the Models tab asks for them.
+        """
+        target = next((t for t in self.targets if t.id == target_id), None)
+        if target is None:
+            return {"ok": False, "error": "no target %s" % target_id,
+                    "target": target_id, "models": []}
+        now = time.time()
+        cached = self._provider_cache.get(target_id)
+        if cached is not None and now - cached[0] < ttl:
+            return cached[1]
+        if not target.models:
+            # No allow-list, so nothing is being filtered out and the
+            # routing view IS the provider view. The mesh's own
+            # catalogue already holds the rows, and it is cached - the
+            # store catalogue is a big read and must not happen on
+            # every snapshot.
+            rows = [r for r in self.catalogue() if r.get("target") == target.id]
+            for row in rows:
+                if not row.get("capabilities"):
+                    row["capabilities"] = _classify(row, target)
+                if not row.get("type"):
+                    row["type"] = _type_from_caps(row.get("capabilities"))
+            state = {"target": target.id, "ok": True, "source": "catalogue",
+                     "models": rows,
+                     "routing": [r.get("model_id") for r in rows]}
+        else:
+            state = provider_catalogue(target)
+            for row in state.get("models") or []:
+                if not row.get("capabilities"):
+                    row["capabilities"] = _classify(row, target)
+                if not row.get("type"):
+                    row["type"] = _type_from_caps(row.get("capabilities"))
+        self._provider_cache[target_id] = (now, state)
+        return state
+
     def catalogue(self, full: bool = False, ttl: float = 20.0) -> list[dict]:
         """Every model every target can serve, one row each, target tagged.
 
