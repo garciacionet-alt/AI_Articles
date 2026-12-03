@@ -2884,6 +2884,296 @@
 
   /* -------------------------------------------------------------- boot -- */
 
+
+  /* ------------------------------------------------------- section help -- */
+
+  // Every section in every tab carries an info button. The copy here is the
+  // panel explaining itself: what the section is for, how it works, what a
+  // user can change in it, and what changing that costs. It has to stay
+  // true - when the behaviour changes, change this too, or the help becomes
+  // the most confident wrong thing on the page.
+  var SECTION_HELP = {
+    "h-totals": {
+      title: "Mesh at a glance",
+      purpose: "One glance that answers whether the mesh is working, before you read anything else.",
+      how: "The gateway polls every target's health and model endpoint, and a separate sampler polls the appliances' live NPU state every 5 seconds. These counts are merged from those two polls and the whole panel refreshes every 15 seconds.",
+      choices: [
+        "None here - this section is read-only.",
+        "Use the tabs to the right for anything you can change."
+      ],
+      impact: [
+        "None. It only reports.",
+        "If the target count is below the total, the Targets tab names the one that is down and why."
+      ]
+    },
+    "h-amc": {
+      title: "AMC Health",
+      purpose: "Watch the host-side services that back agent memory, without taking an appliance's NPU.",
+      how: "Three probes. Engraphis reads the memory database directly. Obsidian checks the vault path. The replicated-filesystem probe checks that the files are present and materialised locally - a sync client that is asleep still has the files, so this measures what a reader would actually see rather than whether a daemon is running.",
+      choices: [
+        "Point the mesh at your vault and replicated paths in the config file.",
+        "Open the AMC README from the docs link."
+      ],
+      impact: [
+        "None on routing. This is observability only.",
+        "It never consumes NPU and never changes where a request goes."
+      ]
+    },
+    "h-policy": {
+      title: "Routing policy",
+      purpose: "Say which target serves each capability, and which one takes over when it cannot.",
+      how: "One card per capability. The primary is tried first. The secondary is used when the primary is unreachable, is held by another reservation, or the provider rate-limits it. An entry may name a bare target - the mesh then resolves a capable model itself - or target/model to pin one. The dropdowns only offer models that can actually serve that capability.",
+      choices: [
+        "Set a primary and a secondary for each capability.",
+        "Optionally pin a specific model instead of leaving the mesh to choose.",
+        "Leave a slot on Not set to declare that a capability has no fallback."
+      ],
+      impact: [
+        "This is the routing behaviour itself. A change takes effect on the next request.",
+        "It is written back to the config file, so it survives a restart of the gateway and of the appliance.",
+        "A pinned model keeps being used even when a newer model becomes available."
+      ]
+    },
+    "h-targets": {
+      title: "Targets",
+      purpose: "Every inference target in one place - health, memory, and what each one is allowed to serve.",
+      how: "One card per target. The dot is health. The memory meter is how much of an appliance's NPU pool the resident models have allocated. The load line is the live sampler - whether a box is computing right now. Two counts are shown because they answer different questions: routable is how many models the mesh will actually send chat to, offered is how many the target itself has. For a cloud target, offered is the provider's own catalogue, which is usually far larger than the allow-list you configured.",
+      choices: [
+        "Browse the models a target offers.",
+        "Open the README for the API and config reference."
+      ],
+      impact: [
+        "None here. Priority and the allow-list live in the config file.",
+        "This card only reports; changing a target's settings happens in the config, not here."
+      ]
+    },
+    "h-models": {
+      title: "Models",
+      purpose: "Answer what could I actually run here - the provider's own catalogue, not the routing allow-list.",
+      how: "Pick a target to see everything it offers. For an appliance that is the store catalogue, with the NPU footprint and the load time each model would cost you. For a cloud target it is the provider's own list, with context window and price. The type filter groups models by what they do - chat, embedding, rerank, vision, OCR, image, music, video, speech.",
+      choices: [
+        "Filter the list by model name or by type.",
+        "Note the model id you want for the Routing tab."
+      ],
+      impact: [
+        "None. This is the provider's catalogue, not a claim that the mesh will use it.",
+        "The allow-list still decides what the mesh will send work to."
+      ]
+    },
+    "h-cloud": {
+      title: "Cloud Subscriptions and Quotas",
+      purpose: "See how much paid inference is left, before a run hits the wall.",
+      how: "Two independent readings. The MiniMax card reads your plan quota from the provider. The OpenRouter card reads your account balance, and separately the daily budget on the API key you configured - those are different numbers, and a single key can be capped well below the account balance.",
+      choices: [
+        "Refresh the readings.",
+        "Change the key or the plan in the config file."
+      ],
+      impact: [
+        "None on routing.",
+        "The account balance is what you have; the key's daily budget is what that one key may spend before the provider rate-limits it.",
+        "The panel shows a cached reading rather than blocking the whole dashboard on the provider's latency."
+      ]
+    },
+    "h-activity": {
+      title: "Device activity",
+      purpose: "Whether a box is actually working right now, as opposed to merely being reachable.",
+      how: "The sampler polls each appliance's live NPU state every 5 seconds. Memory tells you how much is resident; this tells you how much is computing and how many requests are in flight.",
+      choices: [
+        "None - read-only."
+      ],
+      impact: [
+        "None directly, but it explains why the router skipped a box.",
+        "A busy box is skipped even when it is healthy, because its NPU is already occupied."
+      ]
+    },
+    "h-resv": {
+      title: "Reservations",
+      purpose: "Who holds which Tiiny, and for how much longer.",
+      how: "A reservation is a time window on a named box, held by an owner for a stated purpose. While it holds, the mesh refuses to route other work there. A booking can cover both boxes, and then both are held - the mesh will not quietly keep only one.",
+      choices: [
+        "Reserve and release from the API or the tiiny-reserve command.",
+        "Schedule future windows so they show up in the Week tab."
+      ],
+      impact: [
+        "This is the section that changes behaviour. A held box is skipped by the router.",
+        "A request aimed at a held box fails over to the secondary instead of fighting for the NPU.",
+        "Reservations expire on their own; a stale hold does not need clearing by hand."
+      ]
+    },
+    "h-week": {
+      title: "Week",
+      purpose: "See the week as a schedule, so a cron pipeline and a person do not collide.",
+      how: "Each booking is drawn in the day it starts, at the hour it starts, coloured by the box it holds. The red line is now. A booking that spans both boxes is marked with both colours.",
+      choices: [
+        "Move between weeks.",
+        "Create bookings through the API."
+      ],
+      impact: [
+        "Shows the same reservations the router enforces, so what you see here is what will actually happen.",
+        "A future booking does not block work until its window opens - but it will, when it does."
+      ]
+    },
+    "h-appearance": {
+      title: "Appearance",
+      purpose: "Make the panel look like yours, and give it the key it needs to accept your changes.",
+      how: "Two controls. The background image is uploaded to the gateway, which stores it and serves it back on every visit; it sits behind the page under a veil so the text stays readable. The gateway key is what the panel sends when it wants to change something. The theme is in the header - the panel follows your operating system's light or dark setting unless you pick one here.",
+      choices: [
+        "Upload a background image, or remove the one that is there.",
+        "Paste the gateway key so the panel can make changes."
+      ],
+      impact: [
+        "The background image is stored on the gateway and survives a restart.",
+        "The gateway key is kept in this browser's local storage, never in the mesh config, and is not written anywhere else.",
+        "Without a key you can read the whole panel, but the routing policy and the background cannot be changed."
+      ]
+    }
+  };
+
+  function helpEsc(s) {
+    return String(s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function ensureHelpDialog() {
+    var dlg = document.getElementById("help-dialog");
+    if (dlg) return dlg;
+    dlg = document.createElement("dialog");
+    dlg.id = "help-dialog";
+    dlg.className = "help-dialog";
+    dlg.setAttribute("aria-labelledby", "help-dialog-title");
+    dlg.innerHTML =
+      '<div class="help-panel">' +
+        '<div class="help-head">' +
+          '<h2 id="help-dialog-title"></h2>' +
+          '<button type="button" class="help-close" aria-label="Close this information">&times;</button>' +
+        "</div>" +
+        '<div class="help-body"></div>' +
+      "</div>";
+    document.body.appendChild(dlg);
+    dlg.addEventListener("click", function (ev) {
+      // The dialog element itself is the backdrop: a click that lands on it
+      // rather than on the panel is a click outside.
+      if (ev.target === dlg) closeHelp();
+    });
+    dlg.querySelector(".help-close").addEventListener("click", function () { closeHelp(); });
+    // Every close path - the close button, Escape, a backdrop click, a
+    // programmatic close - has to hand focus back to the button that opened
+    // the dialog, or keyboard users land at the top of the page.
+    dlg.addEventListener("close", function () {
+      restoreFocus();
+    });
+    return dlg;
+  }
+
+  var helpOpener = null;
+
+  function openHelp(id, opener) {
+    var help = SECTION_HELP[id];
+    if (!help) return;
+    var dlg = ensureHelpDialog();
+    dlg.querySelector("#help-dialog-title").textContent = help.title;
+    dlg.querySelector(".help-body").innerHTML =
+      '<section class="help-sec"><h3>Purpose</h3><p>' + helpEsc(help.purpose) + "</p></section>" +
+      '<section class="help-sec"><h3>How it works</h3><p>' + helpEsc(help.how) + "</p></section>" +
+      '<section class="help-sec"><h3>Choices you can make</h3><ul>' +
+        help.choices.map(function (c) { return "<li>" + helpEsc(c) + "</li>"; }).join("") +
+      "</ul></section>" +
+      '<section class="help-sec"><h3>What your choices do</h3><ul>' +
+        help.impact.map(function (c) { return "<li>" + helpEsc(c) + "</li>"; }).join("") +
+      "</ul></section>";
+    helpOpener = opener || null;
+    // showModal() throws if the dialog is already open. The content above has
+    // already been swapped in, so just leave it up.
+    if (dlg.open) return;
+    if (typeof dlg.showModal === "function") {
+      dlg.showModal();
+    } else {
+      dlg.setAttribute("open", "");
+      dlg.classList.add("help-fallback");
+    }
+    var close = dlg.querySelector(".help-close");
+    if (close) close.focus();
+  }
+
+  // A button inside a hidden tab panel cannot take focus, so the opener is
+  // often not focusable by the time the dialog closes - the user may have
+  // switched tabs while it was open. Fall back to the active tab button,
+  // which is always visible.
+  function restoreFocus() {
+    var opener = helpOpener;
+    // Idempotent: the close event and closeHelp can both reach here, and
+    // only the first one should move the focus.
+    if (!opener) return;
+    helpOpener = null;
+    var go = function () {
+      if (opener.focus && opener.offsetParent !== null) {
+        opener.focus();
+        return;
+      }
+      var tab = document.querySelector('[role="tab"][aria-selected="true"]');
+      if (tab && tab.focus) tab.focus();
+    };
+    // A modal dialog still holds focus while it is closing, so a focus()
+    // call made now is thrown away and the user lands on the body. Wait
+    // until the dialog has actually left the top layer.
+    //
+    // requestAnimationFrame is the right clock in a visible tab, but a tab
+    // that is not painting never runs it - so race it against a timer and
+    // take whichever fires first.
+    var done = false;
+    var once = function () {
+      if (done) return;
+      done = true;
+      go();
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(function () { requestAnimationFrame(once); });
+    }
+    setTimeout(once, 80);
+  }
+
+  function closeHelp() {
+    var dlg = document.getElementById("help-dialog");
+    if (!dlg) return;
+    if (typeof dlg.close === "function" && dlg.open) dlg.close();
+    else dlg.removeAttribute("open");
+    // Restore here rather than relying on the dialog's close event: not
+    // every browser fires it for a programmatic close, and a keyboard user
+    // who loses their place is worse off than a stray event.
+    restoreFocus();
+  }
+
+  function injectHelpButtons() {
+    var sections = document.querySelectorAll("section.section[aria-labelledby]");
+    Array.prototype.forEach.call(sections, function (sec) {
+      var id = sec.getAttribute("aria-labelledby");
+      var help = SECTION_HELP[id];
+      if (!help) return;
+      if (sec.querySelector(".help-btn")) return;
+      var head = sec.querySelector(".section-head");
+      var title = sec.querySelector("h2");
+      if (!head || !title) return;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "help-btn";
+      btn.setAttribute("aria-label", "About " + help.title);
+      btn.title = "About " + help.title;
+      btn.innerHTML = '<span aria-hidden="true">i</span>';
+      btn.addEventListener("click", function () { openHelp(id, btn); });
+      // Directly after the heading: the button belongs to the section title,
+      // not to whatever happens to sit at the right-hand end of the row.
+      head.insertBefore(btn, title.nextSibling);
+    });
+  }
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape") return;
+    var dlg = document.getElementById("help-dialog");
+    if (dlg && dlg.hasAttribute("open")) closeHelp();
+  });
+
+
   function boot() {
     var html = document.documentElement;
 
@@ -2913,6 +3203,10 @@
       var main = $("main");
       if (main) main.appendChild(buildAppearance());
     }
+
+    // The Appearance section is built here, so the help buttons go in
+    // after it exists - otherwise it is the one section without one.
+    injectHelpButtons();
 
     var retry = $("#retry");
     if (retry) {
