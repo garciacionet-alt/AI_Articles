@@ -379,7 +379,7 @@ def _reservations_view(m, act_by_target) -> dict:
         # is a plan, and it belongs on the calendar, not on this card.
         if not _reservation_holds_now(entry):
             continue
-        for device in entry.get("devices") or [entry.get("device")]:
+        for device in RESV.entry_devices(entry):
             if device:
                 by_device[device] = entry
 
@@ -497,7 +497,7 @@ def _availability(m) -> dict:
         # box yet. It claims the window; it does not take the box now.
         if not _reservation_holds_now(entry):
             continue
-        for device in entry.get("devices") or [entry.get("device")]:
+        for device in RESV.entry_devices(entry):
             if device:
                 by_device[device] = entry
 

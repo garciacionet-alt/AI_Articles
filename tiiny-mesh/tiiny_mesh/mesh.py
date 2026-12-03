@@ -1135,7 +1135,7 @@ class Mesh:
             fn = getattr(RESV, "holds_now", None)
             if fn is not None and not fn(entry):
                 continue
-            for device in entry.get("devices") or [entry.get("device")]:
+            for device in RESV.entry_devices(entry):
                 if not device:
                     continue
                 owner = str(entry.get("owner") or "")

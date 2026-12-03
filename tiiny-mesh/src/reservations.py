@@ -164,6 +164,27 @@ def holds_now(entry: dict) -> bool:
     return start <= now < expires
 
 
+def entry_devices(entry: dict) -> list[str]:
+    """The device names a reservation covers.
+
+    A reservation for more than one box stores ``device`` as a LIST, so
+    code that assumes a single string gets a list where it expected a
+    name - and a list is unhashable, which is how the control panel
+    started returning HTTP 500 the moment a multi-box reservation
+    existed. One normalizer, used everywhere.
+    """
+    raw = entry.get("devices")
+    if raw is None:
+        raw = entry.get("device")
+    if isinstance(raw, str):
+        raw = [raw]
+    out = []
+    for d in raw or []:
+        if isinstance(d, str) and d and d not in out:
+            out.append(d)
+    return out
+
+
 def _public(entry: dict, now: float | None = None) -> dict:
     """A reservation as an agent sees it."""
     now = now if now is not None else _now()
@@ -178,6 +199,7 @@ def _public(entry: dict, now: float | None = None) -> dict:
     return {
         "id": entry.get("id"),
         "device": entry.get("device"),
+        "devices": entry_devices(entry),
         "owner": entry.get("owner"),
         "purpose": entry.get("purpose"),
         "models": list(entry.get("models") or []),
@@ -200,9 +222,13 @@ def active() -> list[dict]:
 
 
 def for_device(device: str) -> dict | None:
-    """The live reservation on one device, or None."""
+    """The live reservation on one device, or None.
+
+    A reservation for two boxes holds BOTH of them, so this has to match
+    on the device list, not on the single-device field.
+    """
     for entry in active():
-        if entry.get("device") == device:
+        if device in entry_devices(entry):
             return entry
     return None
 

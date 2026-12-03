@@ -364,3 +364,31 @@ def test_touching_windows_no_conflict():
         f"touching windows should not conflict, got: {err}")
     assert err == ""
     assert len(R.active()) == 2
+
+
+def test_a_multi_box_reservation_holds_every_box():
+    """A reservation for two boxes must hold BOTH of them.
+
+    The record stores `device` as a LIST for a multi-box booking, so any
+    code that assumes a single string gets a list where it expected a
+    name - and a list is unhashable, which is how the control panel
+    started returning HTTP 500 the moment a multi-box reservation
+    existed.
+    """
+    r, err = R.reserve(["tiiny-ant", "tiiny-octo"], "multi-agent", ttl=300)
+    assert r is not None, err
+    assert R.for_device("tiiny-ant") is not None, "the ant must be held"
+    assert R.for_device("tiiny-octo") is not None, "the octo must be held"
+    assert R.for_device("tiiny-other") is None, "an unrelated box must be free"
+    pub = [e for e in R.active() if e["id"] == r["id"]][0]
+    assert pub["devices"] == ["tiiny-ant", "tiiny-octo"], pub
+    assert R.entry_devices(pub) == ["tiiny-ant", "tiiny-octo"], pub
+
+
+def test_entry_devices_handles_both_shapes():
+    """One normalizer, so every caller sees the same list."""
+    assert R.entry_devices({"device": "tiiny-ant"}) == ["tiiny-ant"]
+    assert R.entry_devices({"device": ["tiiny-ant", "tiiny-octo"]}) == ["tiiny-ant", "tiiny-octo"]
+    assert R.entry_devices({"devices": ["tiiny-oct"], "device": "tiiny-oct"}) == ["tiiny-oct"]
+    assert R.entry_devices({}) == []
+    assert R.entry_devices({"device": None}) == []
