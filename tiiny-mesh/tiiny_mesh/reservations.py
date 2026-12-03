@@ -50,6 +50,13 @@ RESERVATIONS_DIR = Path(
 )
 RESERVATIONS_FILE = RESERVATIONS_DIR / "reservations.json"
 
+#: Where the controller lock files live — the base Hermes home.
+#: Overridable via env var so the test suite can point at a tmpdir.
+#: The default mirrors how the module resolves its own store path.
+TIINY_LOCKS_DIR = Path(
+    os.environ.get("TIINY_LOCKS_DIR", Path.home() / ".hermes")
+)
+
 #: The longest a reservation may last. A day. Long enough for a real job,
 #: short enough that a forgotten reservation does not strand a box for ever.
 MAX_TTL = 24 * 60 * 60
@@ -185,6 +192,77 @@ def entry_devices(entry: dict) -> list[str]:
     return out
 
 
+def controller_locks() -> list[dict]:
+    """Scan the controller lock files and return current holds.
+
+    Controller locks live in ``TIINY_LOCKS_DIR`` (default ~/.hermes/), one
+    file per device: ``tiiny-lock-<device>.json``.  A file name like
+    ``tiiny-lock-tiiny-ant.json`` resolves to device ``tiiny-ant``.
+
+    Only locks whose ``state`` is ``"held"`` AND whose ``expires`` is in
+    the future are returned.  Expired and released locks are treated as
+    free — a crashed agent does not hold a device forever.
+
+    The device-less fallback file ``tiiny-lock.json`` (no device name in
+    the file name) is **skipped** entirely; it cannot be attributed to
+    any device for blocking purposes.  Corrupt / unparseable lock files
+    are silently ignored so the mesh is not brought down by a broken
+    neighbor.
+
+    Returns a list of normalised dicts in the same shape the mesh's own
+    reservations use:
+
+        {"device": "<device>", "owner": "<owner>", "purpose": "<task>",
+         "models": [...], "created": <epoch>, "expires": <epoch>}
+    """
+    now = _now()
+    holds: list[dict] = []
+    try:
+        entries = TIINY_LOCKS_DIR.glob("tiiny-lock*.json")
+    except OSError:
+        return holds
+
+    for lock_path in entries:
+        name = lock_path.name  # e.g. "tiiny-lock-tiiny-ant.json"
+        # Skip the device-less fallback
+        if name == "tiiny-lock.json":
+            continue
+        # Strip prefix and suffix to get the device name
+        if not name.startswith("tiiny-lock-") or not name.endswith(".json"):
+            continue
+        device = name[len("tiiny-lock-"):-len(".json")]
+        if not device:
+            continue  # empty device name is useless
+
+        # Read defensively — a partially-written or corrupt file must not
+        # crash the mesh.
+        try:
+            raw = json.loads(lock_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+
+        if not isinstance(raw, dict):
+            continue
+
+        # Only "held" locks with a future expiry count.
+        if raw.get("state") != "held":
+            continue
+        expires = float(raw.get("expires") or 0)
+        if now >= expires:
+            continue  # expired — the agent died and no longer holds
+
+        holds.append({
+            "device": device,
+            "owner": str(raw.get("owner") or ""),
+            "purpose": str(raw.get("task") or ""),
+            "models": list(raw.get("models") or []),
+            "created": raw.get("created"),
+            "expires": expires,
+        })
+
+    return holds
+
+
 def _public(entry: dict, now: float | None = None) -> dict:
     """A reservation as an agent sees it."""
     now = now if now is not None else _now()
@@ -213,12 +291,33 @@ def _public(entry: dict, now: float | None = None) -> dict:
 
 
 def active() -> list[dict]:
-    """Every live reservation, soonest expiry first."""
+    """Every live reservation, soonest expiry first.
+
+    Includes both the mesh's own live entries and any active controller
+    locks, deduped so a device held in both places is not duplicated.
+    Mesh entries win when both exist.
+    """
     now = _now()
     doc = _read()
-    live = [e for e in doc.get("reservations", []) if isinstance(e, dict) and not _expired(e)]
+    live = [e for e in doc.get("reservations", [])
+            if isinstance(e, dict) and not _expired(e)]
     live.sort(key=lambda e: float(e.get("expires") or 0))
-    return [_public(e, now) for e in live]
+    result = [_public(e, now) for e in live]
+
+    # Add controller holds that don't already appear in the mesh store
+    mesh_held = set()
+    for r in result:
+        for d in entry_devices(r):
+            mesh_held.add(d)
+
+    for hold in controller_locks():
+        dev = hold["device"]
+        if dev not in mesh_held:
+            result.append(hold)
+
+    # Sort by expiry (soonest first)
+    result.sort(key=lambda e: float(e.get("expires") or 0))
+    return result
 
 
 def for_device(device: str) -> dict | None:
@@ -226,10 +325,18 @@ def for_device(device: str) -> dict | None:
 
     A reservation for two boxes holds BOTH of them, so this has to match
     on the device list, not on the single-device field.
+
+    Controller locks are checked after the mesh's own store so the mesh's
+    entries always win when both exist for the same device.
     """
+    # 1) Mesh reservations (authoritative)
     for entry in active():
         if device in entry_devices(entry):
             return entry
+    # 2) Controller locks (fallback — mesh didn't already hold)
+    for hold in controller_locks():
+        if hold["device"] == device:
+            return hold
     return None
 
 

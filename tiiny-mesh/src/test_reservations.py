@@ -26,6 +26,8 @@ def clean_state(tmp_path, monkeypatch):
     """Every test starts with an empty reservation file."""
     monkeypatch.setattr(R, "RESERVATIONS_DIR", tmp_path)
     monkeypatch.setattr(R, "RESERVATIONS_FILE", tmp_path / "reservations.json")
+    monkeypatch.setattr(R, "TIINY_LOCKS_DIR", tmp_path / "locks")
+    (tmp_path / "locks").mkdir()
     yield
 
 
