@@ -572,6 +572,102 @@ def device_key() -> str:
     return ""
 
 
+def _mesh_base_url() -> str:
+    """The mesh gateway root URL.
+
+    Read ``TIINY_MESH_URL`` from hermes_cli config's
+    ``get_env_value_prefer_dotenv`` if that import works, else from
+    ``os.environ``, else default to ``http://127.0.0.1:8767``.
+    Strip a trailing ``/chat/completions`` and a trailing ``/v1`` (the
+    mesh's own routes hang off the root), then strip trailing slashes.
+
+    The dotenv is read first because that is where Hermes keeps it — the
+    process environment usually does NOT have it, so reading only
+    ``os.environ`` silently falls back to the default host and talks to
+    the wrong mesh.
+    """
+    val = ""
+    try:
+        from hermes_cli.config import get_env_value_prefer_dotenv
+        val = get_env_value_prefer_dotenv("TIINY_MESH_URL") or ""
+    except Exception:
+        val = ""
+    url = (val or os.environ.get("TIINY_MESH_URL") or "http://127.0.0.1:8767").strip()
+    url = url.rstrip("/")
+    for suffix in ("/chat/completions", "/v1"):
+        if url.endswith(suffix):
+            url = url[: -len(suffix)]
+    return url.rstrip("/")
+
+
+def _mesh_api_key() -> str:
+    """The mesh bearer key.
+
+    Read ``TIINY_MESH_KEY`` from the dotenv first, then the process
+    environment, then the first line of ``~/.hermes/mesh/gateway_key``.
+    Return ``""`` if none of them has one.
+    """
+    value = ""
+    try:
+        from hermes_cli.config import get_env_value_prefer_dotenv
+        value = get_env_value_prefer_dotenv("TIINY_MESH_KEY") or ""
+    except Exception:
+        value = ""
+    key = (value or os.environ.get("TIINY_MESH_KEY") or "").strip()
+    if key:
+        return key
+    gk = Path(os.path.expanduser("~/.hermes/mesh/gateway_key"))
+    try:
+        first = gk.read_text().splitlines()[0].strip()
+        if first:
+            return first
+    except Exception:
+        pass
+    return ""
+
+
+def _mesh_request(method, path, payload=None, timeout=5.0, agent: str = ""):
+    """Send a JSON request to the mesh gateway and return (status, data).
+
+    status is the HTTP status code, or None when the mesh could not be
+    reached at all (connection refused, DNS failure, timeout, malformed
+    JSON). data is the parsed JSON body or None. THIS FUNCTION MUST NEVER
+    RAISE. Catch all errors and return (None, None) or the error's status.
+
+    ``agent`` is the identity the mesh records as the holder. It has to
+    be the SAME string the controller used for its own lock, because the
+    mesh only lets the holder release its own reservation — an identity
+    that differs from the owner is a release that is refused.
+    """
+    try:
+        url = _mesh_base_url() + path
+        headers = {"Content-Type": "application/json"}
+        key = _mesh_api_key()
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        if agent:
+            headers["X-Tiiny-Agent"] = agent
+        body = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = resp.status
+            data = json.loads(resp.read().decode("utf-8"))
+            return status, data
+    except urllib.error.HTTPError as exc:
+        try:
+            status = exc.code
+            data = json.loads(exc.read().decode("utf-8"))
+            return status, data
+        except Exception:
+            return exc.code, None
+    except urllib.error.URLError:
+        return None, None
+    except OSError:
+        return None, None
+    except Exception:
+        return None, None
+
+
 def _request(url: str, key: str, timeout: int = 20) -> dict:
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"})
     try:
@@ -899,6 +995,10 @@ def lock_acquire(owner: str, task: str, ttl: int, models: list[str] | None = Non
     The critical section is an ``flock`` on the lock file, so two agents
     racing for it are serialised by the kernel rather than by hope. The lock
     itself outlives the process: it is the file's contents, and it expires.
+
+    After writing the local lock, a POST is sent to the mesh gateway so the
+    reservation propagates to the shared store.  On a mesh 409 the local
+    lock is rolled back.  Mesh failures are non-fatal.
     """
     fd = _lock_fd()
     try:
@@ -909,6 +1009,8 @@ def lock_acquire(owner: str, task: str, ttl: int, models: list[str] | None = Non
 
         now = time.time()
         current = lock_read()
+        renewing = False
+        payload: dict = {}
         if current and current.get("state") == "held":
             expires = float(current.get("expires") or 0)
             if expires > now:
@@ -917,32 +1019,68 @@ def lock_acquire(owner: str, task: str, ttl: int, models: list[str] | None = Non
                     # long build has to either release the device mid-build
                     # or lose the device to an agent that takes over when the
                     # TTL runs out.
+                    renewing = True
                     payload = dict(current)
                     payload["expires"] = now + ttl
                     payload["models"] = models or current.get("models") or []
                     payload["task"] = task or current.get("task", "")
                     payload["pid"] = os.getpid()
-                    _lock_write(fd, payload)
-                    return payload, ""
-                return None, (
-                    f"the device is held by {current.get('owner')} "
-                    f"({current.get('task') or 'no task recorded'}) "
-                    f"until {time.strftime('%H:%M:%S', time.localtime(expires))}"
+                else:
+                    return None, (
+                        f"the device is held by {current.get('owner')} "
+                        f"({current.get('task') or 'no task recorded'}) "
+                        f"until {time.strftime('%H:%M:%S', time.localtime(expires))}"
+                    )
+            else:
+                print(
+                    f"tiiny_ctl: taking over an expired lock from {current.get('owner')} "
+                    f"(expired {time.strftime('%H:%M:%S', time.localtime(expires))})."
                 )
+
+        if not renewing:
+            payload = {
+                "state": "held",
+                "owner": owner,
+                "task": task,
+                "models": models or [],
+                "created": now,
+                "expires": now + ttl,
+                "pid": os.getpid(),
+            }
+
+        # -- Ask the mesh BEFORE writing the local lock --------------------
+        #
+        # The mesh is the shared book. If it says another owner holds this
+        # box, the hold is refused and the local lock is never written, so
+        # there is no window where the local file claims a hold the mesh
+        # has already refused. The mesh's own reserve() extends a
+        # reservation the same owner already holds, so the renew path
+        # needs no special handling.
+        status, data = _try_mesh_reservation(payload)
+        # The gateway answers a successful reserve with 201, not 200.
+        # Accept any 2xx: what matters is that a reservation came back.
+        if (status is not None and 200 <= status < 300
+                and data and isinstance(data, dict) and data.get("reservation")):
+            rid = (data.get("reservation") or {}).get("id", "")
+            if rid:
+                payload["mesh_reservation_id"] = rid
+        elif status == 409:
+            msg = ""
+            if isinstance(data, dict):
+                msg = str(data.get("message") or data.get("error") or "")
+            return None, f"the mesh refused the hold: {msg or 'the device is reserved'}"
+        elif status == 400:
             print(
-                f"tiiny_ctl: taking over an expired lock from {current.get('owner')} "
-                f"(expired {time.strftime('%H:%M:%S', time.localtime(expires))})."
+                "tiiny_ctl: the mesh does not know this device as a reservable "
+                "Tiiny; the hold is local only.",
+                file=sys.stderr,
+            )
+        elif status is None:
+            print(
+                "tiiny_ctl: mesh unreachable; this hold is local only.",
+                file=sys.stderr,
             )
 
-        payload = {
-            "state": "held",
-            "owner": owner,
-            "task": task,
-            "models": models or [],
-            "created": now,
-            "expires": now + ttl,
-            "pid": os.getpid(),
-        }
         _lock_write(fd, payload)
         return payload, ""
     finally:
@@ -952,8 +1090,47 @@ def lock_acquire(owner: str, task: str, ttl: int, models: list[str] | None = Non
             os.close(fd)
 
 
+def _try_mesh_reservation(payload: dict) -> tuple[int | None, dict | None]:
+    """POST the lock payload to the mesh and return (status, data).
+
+    This is a best-effort call. Any failure (network error, JSON error, etc.)
+    returns (None, None) so the caller can fall back to local-only.
+
+    The agent identity travels in BOTH the body and the header, and both
+    are the lock's own owner. The body is what the mesh records as the
+    holder; the header is what it checks when the reservation is released.
+    """
+    try:
+        dev = active_device()
+        if not dev or not dev.name:
+            return None, None
+        owner = str(payload.get("owner") or "")
+        status, data = _mesh_request(
+            "POST",
+            "/mesh/reservations",
+            {
+                "devices": [dev.name],
+                "agent": owner,
+                "ttl": int(payload.get("expires", 0) - payload.get("created", 0)),
+                "purpose": payload.get("task", ""),
+                "models": list(payload.get("models") or []),
+            },
+            timeout=5.0,
+            agent=owner,
+        )
+        return status, data
+    except Exception:
+        return None, None
+
+
 def lock_release(owner: str, force: bool = False) -> tuple[bool, str]:
-    """Release the lock. The file stays; its contents record the release."""
+    """Release the lock. The file stays; its contents record the release.
+
+    After writing the released state locally, if the old payload carried a
+    ``mesh_reservation_id`` a DELETE is sent to the mesh gateway to remove
+    the shared reservation.  Best effort — if the mesh is unreachable or
+    the delete fails, we ignore it and say so on stderr.
+    """
     fd = _lock_fd()
     try:
         try:
@@ -977,12 +1154,49 @@ def lock_release(owner: str, force: bool = False) -> tuple[bool, str]:
             "released": time.time(),
             "pid": os.getpid(),
         })
+
+        # -- DELETE the mesh reservation (best effort) -----------------------
+        if "mesh_reservation_id" in current:
+            try:
+                _try_mesh_release(
+                    str(current["mesh_reservation_id"]),
+                    owner=str(current.get("owner") or owner),
+                )
+            except Exception:
+                pass  # best effort — mesh also expires on its own TTL
+
         return True, ""
     finally:
         try:
             _lock_release(fd)
         finally:
             os.close(fd)
+
+
+def _try_mesh_release(reservation_id: str, owner: str = "") -> None:
+    """DELETE the mesh reservation. Best effort — never raise.
+
+    The identity has to be the reservation's own owner. The mesh only
+    lets the holder release its own reservation, so sending a different
+    name (or none) earns a refusal and the box stays held until the TTL
+    runs out.
+    """
+    try:
+        status, data = _mesh_request(
+            "DELETE", f"/mesh/reservations/{reservation_id}", timeout=5.0,
+            agent=owner,
+        )
+        if status not in (200, 404):
+            message = ""
+            if isinstance(data, dict):
+                message = str(data.get("message") or "")
+            print(
+                f"tiiny_ctl: mesh DELETE {reservation_id} returned {status}"
+                + (f" ({message})" if message else ""),
+                file=sys.stderr,
+            )
+    except Exception:
+        pass  # mesh also expires on its own TTL
 
 
 # --- the announcement -------------------------------------------------------
