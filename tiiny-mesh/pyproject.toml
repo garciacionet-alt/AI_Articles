@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "tiiny-mesh"
-version = "0.2.0"
+version = "0.3.0"
 description = "An OpenAI-compatible gateway across a local Tiiny appliance fleet, with a control panel and cross-agent reservations."
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "Gary Garcia", email = "garciacionet-alt@users.noreply.github.com" }]
 keywords = ["tiiny", "llm", "gateway", "openai", "local-inference", "edge", "mesh"]
 classifiers = [
