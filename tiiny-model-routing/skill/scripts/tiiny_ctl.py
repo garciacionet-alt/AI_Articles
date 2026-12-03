@@ -194,6 +194,96 @@ def _held_by_other(owner: str, holder: dict | None) -> bool:
     return held_by != owner
 
 
+def _held_by_another(owner: str, force: bool = False) -> tuple[bool, str]:
+    """Who holds this device, mesh and local, and whether to refuse.
+
+    The controller must not load onto a device that another agent holds.
+    Today it only checks the local lock file. It does not ask the mesh.
+    So a hold taken through the mesh — or by another agent on another
+    machine, or by an older controller — is invisible to this guard,
+    and two agents can end up loading onto the same appliance and
+    evicting each other's models.
+
+    This helper checks BOTH the local lock AND the mesh reservation. It
+    returns ``(True, human_reason)`` when the work must be refused,
+    ``(False, "")`` when it may proceed. ``--force`` always lets it pass.
+
+    A mesh that is unreachable is NOT a reason to refuse work — proceed
+    as though the mesh said nothing.
+    """
+    # --- force is a universal override ---
+    if force:
+        return False, ""
+
+    # --- 1. Check the local lock first (the existing guard) ---
+    holder = _lock_holder()
+    if holder and _held_by_other(owner, holder):
+        expires = float(holder.get("expires") or 0)
+        detail = holder.get("task") or "no task recorded"
+        return True, (
+            f"refusing to proceed: the device is held by "
+            f"{holder.get('owner')} ({detail}) until "
+            f"{time.strftime('%H:%M:%S', time.localtime(expires))}. "
+            "Use --force if that is wrong."
+        )
+
+    # --- 2. Local lock is clear — ask the mesh ---
+    avail = _mesh_availability_for_device()
+    if avail:
+        reserved_by = avail.get("reserved_by")
+        if reserved_by and reserved_by != owner:
+            # ``reserved_for`` is the mesh's ``expires_in``: how many SECONDS
+            # are left, not a clock. Reading it as an epoch renders a date
+            # in 1970, which is how a hold looks "expired" to the person
+            # reading the refusal. Add it to the current time instead.
+            left = avail.get("reserved_for", 0)
+            try:
+                remaining = max(0, int(float(left)))
+                exp_str = time.strftime(
+                    "%H:%M:%S", time.localtime(time.time() + remaining)
+                )
+                left_str = f" ({remaining}s left)"
+            except (TypeError, ValueError, OSError):
+                exp_str = str(left)
+                left_str = ""
+            reason = (
+                f"refusing to proceed: the mesh says the device is reserved "
+                f"by {reserved_by} until {exp_str}{left_str}. "
+                "Use --force if that is wrong."
+            )
+            return True, reason
+        # reserved_by == owner: our own reservation, proceed
+    # mesh unreachable / no data: proceed as today
+
+    return False, ""
+
+
+def _mesh_availability_for_device() -> dict | None:
+    """What the mesh says about our active device.
+
+    Queries ``GET /mesh/availability``, looks up the row for the active
+    device name, and returns it — or ``None`` on any failure, so callers
+    can proceed without the mesh.
+    """
+    dev = active_device()
+    if not dev or not dev.name:
+        return None
+    try:
+        status, data = _mesh_request(
+            "GET", "/mesh/availability", timeout=5.0
+        )
+        if status not in (200, 201) or not isinstance(data, dict):
+            return None
+        targets = data.get("targets")
+        if not isinstance(targets, list):
+            return None
+        for row in targets:
+            if isinstance(row, dict) and row.get("device") == dev.name:
+                return row
+        return None
+    except Exception:
+        return None
+
 
 def _find_vault() -> Path | None:
     """Find the vault root — the directory that holds ``hot.md``.
@@ -1497,14 +1587,9 @@ def cmd_load(args) -> int:
     # loading while another agent holds the device silently evicts whatever
     # that agent deliberately loaded. Check before touching anything.
     owner = args.owner or _caller_owner()
-    holder = _lock_holder()
-    if holder and _held_by_other(owner, holder) and not args.force:
-        expires = float(holder.get("expires") or 0)
-        print(f"tiiny_ctl: the device is held by {holder.get('owner')} "
-              f"({holder.get('task') or 'no task recorded'}) until "
-              f"{time.strftime('%H:%M:%S', time.localtime(expires))} — "
-              f"refusing to load. Use --force if that is wrong.",
-              file=sys.stderr)
+    locked, reason = _held_by_another(owner, force=args.force)
+    if locked:
+        print(f"tiiny_ctl: {reason}", file=sys.stderr)
         return 1
 
     models = list(args.model or [])
@@ -1605,11 +1690,9 @@ def ensure_model(model: str, owner: str | None = None,
     ``(False, "NOT RESIDENT: <model>")`` when the model failed to load.
     """
     owner = owner or _caller_owner()
-    holder = _lock_holder()
-    if holder and _held_by_other(owner, holder) and not force:
-        expires = float(holder.get("expires") or 0)
-        detail = (f"locked: device held by {holder.get('owner')} "
-                  f"until {time.strftime('%H:%M:%S', time.localtime(expires))}")
+    locked, reason = _held_by_another(owner, force=force)
+    if locked:
+        detail = f"locked: {reason}"
         return False, detail
 
     resident = set(resident_ids())
@@ -1672,14 +1755,9 @@ def cmd_ensure(args) -> int:
       then falls back to the paid provider — silently.
     """
     owner = args.owner or _caller_owner()
-    holder = _lock_holder()
-    if holder and _held_by_other(owner, holder) and not args.force:
-        expires = float(holder.get("expires") or 0)
-        print(f"tiiny_ctl: the device is held by {holder.get('owner')} "
-              f"({holder.get('task') or 'no task recorded'}) until "
-              f"{time.strftime('%H:%M:%S', time.localtime(expires))} — "
-              f"refusing to ensure. Use --force if that is wrong.",
-              file=sys.stderr)
+    locked, reason = _held_by_another(owner, force=args.force)
+    if locked:
+        print(f"tiiny_ctl: {reason}", file=sys.stderr)
         return 1
 
     wanted = [m for m in (args.model or []) if m]
@@ -1745,14 +1823,9 @@ def cmd_release(args) -> int:
     # Ownership is now checked before ANY mutation, and the owner is never
     # inherited from the lock.
     owner = args.owner or _caller_owner()
-    holder = _lock_holder()
-    if holder and _held_by_other(owner, holder) and not args.force:
-        expires = float(holder.get("expires") or 0)
-        print(f"tiiny_ctl: the device is held by {holder.get('owner')} "
-              f"({holder.get('task') or 'no task recorded'}) until "
-              f"{time.strftime('%H:%M:%S', time.localtime(expires))} — "
-              f"refusing to release. Use --force if that is wrong.",
-              file=sys.stderr)
+    locked, reason = _held_by_another(owner, force=args.force)
+    if locked:
+        print(f"tiiny_ctl: {reason}", file=sys.stderr)
         return 1
 
     # Clear the hold before restoring, so `status` reports the restore's own

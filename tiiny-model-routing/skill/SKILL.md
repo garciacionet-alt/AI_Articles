@@ -495,8 +495,17 @@ work and the ones that do not.
 ## Reserving a box in the mesh
 
 The lock below is a local mutex: it stops two processes on this machine
-racing for the device. It is not visible to an agent on another machine,
-and it is not visible to a tool that does not know about it.
+racing for the device. The lock FILE is local — it is not visible to an
+agent on another machine, and not to a tool that does not know about it.
+
+But the controller does not leave it there. When it takes a hold it also
+registers it with the mesh, and when it decides whether to go ahead it
+asks the mesh as well as reading the file. So a hold taken on another
+machine, or through the mesh directly, or by an older controller that
+only wrote the file, still stops this controller: the refusal names the
+holder and how long the hold has left. A mesh that cannot be reached is
+not a reason to refuse work — the controller proceeds on what the local
+file says.
 
 The mesh reservation is the shared layer. It lives in TiinyMesh, it names
 the agent that holds a box, and the mesh **enforces** it: a reserved box
@@ -515,6 +524,21 @@ skips the ones another agent has reserved, so a child never lands on a box
 somebody else is working on. It also names itself on every mesh request,
 so the mesh can tell this router's children apart from another agent's.
 
+**So does the wheel.** A reader who installs `tiiny-mesh-router` has no
+Hermes plugin to ask, so `tiiny-route` asks the mesh itself and reports
+the fleet's reservation state under the routing decision:
+
+```bash
+tiiny-route "index every file under the vault"    # adds the reservation lines
+tiiny-route --no-mesh "index every file under the vault"   # skip the mesh
+```
+
+Each box gets a `reservation:` line — who holds it and how long the hold
+has left — and a box that would serve this tier but is held by somebody
+else gets a `WARNING:` as well. The mesh being unreachable prints one
+line saying the state is unknown and changes nothing else: a missing
+answer is not a reason to fail a routing check.
+
 The identity comes from `TIINY_AGENT`, falling back to `HERMES_PROFILE`
 and then to `hermes`. **Set it.** Two agents that both call themselves
 `hermes` will not be able to tell each other's reservations apart, and
@@ -529,6 +553,12 @@ Two different mechanisms, two different jobs:
 | **Enforced by** | `flock` — the other holder waits | the mesh — the other agent is refused |
 | **Expires** | yes | yes |
 
+The two are no longer independent. The controller writes the lock file
+*and* registers the hold with the mesh, and it refuses on whichever one
+says another agent holds the box. The file is what makes the refusal
+possible when the mesh is down; the mesh is what makes it possible when
+the file is not there.
+
 Use the lock when you are coordinating processes on one machine. Use the
 mesh reservation when another agent might want the same box.
 
@@ -542,6 +572,7 @@ silicon. The lock makes that visible instead of silent.
 | | |
 |---|---|
 | **The mutex** | `~/.hermes/tiiny-lock.json`. Taken under `flock`, so two agents cannot both believe they hold it. It **expires**, so a crashed agent does not lock the device overnight. |
+| **The mesh hold** | The same hold, registered with the mesh gateway, so it is visible to agents on other machines and to the dashboard. The controller refuses on whichever one says somebody else holds the box. |
 | **The announcement** | A marked block in the vault's `hot.md` — the AMC's own board of what is in flight — so agents that are not Hermes profiles can see the device is spoken for. |
 
 `status` shows both. `release` clears both.

@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "tiiny-mesh-router"
-version = "2.1.0"
+version = "2.2.0"
 description = "The routing table and command line tools that route work to a local Tiiny appliance fleet."
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "Gary Garcia", email = "garciacionet-alt@users.noreply.github.com" }]
 keywords = ["tiiny", "llm", "routing", "model-router", "local-inference", "edge"]
 classifiers = [
