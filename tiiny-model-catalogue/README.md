@@ -1,10 +1,11 @@
 ---
 title: Tiiny Model Store — Complete Catalogue with Measured Capabilities
 type: reference
-status: draft — for review before GitHub publication
+status: draft
 updated: 2026-11-10
 source: GET /api/v1/models/online_models on live Tiiny (92 models) + app/data/overlay.yaml measurements 2026-11-07
 audience: Gary Garcia (reviewer), then public via AI_Articles/tiiny-image-agency
+category: publish
 ---
 
 # Tiiny Model Store — Complete Catalogue with Measured Capabilities
@@ -33,7 +34,7 @@ This is the only `supported:true` model whose `desc` omits the word. Every other
 
 ### 2 — The toggle flag is a hint, not ground truth
 
-> From `tiiny-model-routing/SKILL.md#Thinking mode` and `projects/MrPeabody/memory.md#The reasoning-model trap`: *"One model is flagged by the device as having no switch and honours it perfectly well. The flag is a hint, not ground truth."*
+> From `tiiny-model-routing/SKILL.md#Thinking mode` and `projects/agent/memory.md#The reasoning-model trap`: *"One model is flagged by the device as having no switch and honours it perfectly well. The flag is a hint, not ground truth."*
 
 The router therefore **always sends `enable_thinking: false` when it can**, and lets the label report what actually took effect (`[think:off]` vs `[think:off→low]`). Do not maintain a hand table of this — read `thinking` at route time.
 
