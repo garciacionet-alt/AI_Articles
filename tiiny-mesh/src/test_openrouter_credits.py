@@ -285,14 +285,15 @@ def test_stale_cache_is_served_without_fetching():
         if os.path.exists(cache_path):
             os.unlink(cache_path)
 
-fails += t("account response balance calculation", test_account_response)
-fails += t("key fallback response", test_key_fallback_response)
-fails += t("both fail error handling", test_both_fail)
-fails += t("cache TTL second call cached", test_cache_ttl)
-fails += t("no keys in cache file", test_no_keys_in_cache)
-fails += t("account balance without a management key", test_account_balance_without_management_key)
-fails += t("key budget never stands in for the balance", test_key_budget_never_stands_in_for_the_balance)
-fails += t("stale cache served without a fetch", test_stale_cache_is_served_without_fetching)
+if __name__ == "__main__":
+    fails += t("account response balance calculation", test_account_response)
+    fails += t("key fallback response", test_key_fallback_response)
+    fails += t("both fail error handling", test_both_fail)
+    fails += t("cache TTL second call cached", test_cache_ttl)
+    fails += t("no keys in cache file", test_no_keys_in_cache)
+    fails += t("account balance without a management key", test_account_balance_without_management_key)
+    fails += t("key budget never stands in for the balance", test_key_budget_never_stands_in_for_the_balance)
+    fails += t("stale cache served without a fetch", test_stale_cache_is_served_without_fetching)
 
-print("FAILURES:", fails)
-sys.exit(1 if fails else 0)
+    print("FAILURES:", fails)
+    sys.exit(1 if fails else 0)

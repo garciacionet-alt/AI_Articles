@@ -59,8 +59,9 @@ def test_xss_prevention():
     assert "<script>" not in html, "Raw script tag found in HTML!"
     assert "&lt;script&gt;" in html, "Escaped script tag missing!"
 
-fails += t("all markdown constructs render correctly", test_constructs)
-fails += t("xss injection prevented via HTML escaping", test_xss_prevention)
+if __name__ == "__main__":
+    fails += t("all markdown constructs render correctly", test_constructs)
+    fails += t("xss injection prevented via HTML escaping", test_xss_prevention)
 
-print("FAILURES:", fails)
-sys.exit(1 if fails else 0)
+    print("FAILURES:", fails)
+    sys.exit(1 if fails else 0)

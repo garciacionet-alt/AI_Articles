@@ -1467,6 +1467,11 @@
     var headers = { Accept: "application/json" };
     var key = readKey();
     if (key) headers["Authorization"] = "Bearer " + key;
+    // The agent name says who this page is acting as. It travels with
+    // every request, so a reservation made here can also be released
+    // here. It is an identity, not a credential - the key is that.
+    var agent = resvAgent();
+    if (agent) headers["X-Tiiny-Agent"] = agent;
     return headers;
   }
 
@@ -2443,36 +2448,184 @@
 
   /* ---------------------------------------------------------- reservations -- */
 
+  // Who the operator is acting as. The mesh records this name against a
+  // reservation, so it decides two things: whether the mesh will accept
+  // a release, and whether the Release button is offered at all. It is
+  // an identity, not a credential - the mesh key is the credential.
+  var RESV_AGENT_KEY = "tm-resv-agent";
+
+  function resvAgent() {
+    try { return (localStorage.getItem(RESV_AGENT_KEY) || "").trim(); }
+    catch (e) { return ""; }
+  }
+
+  function setResvAgent(name) {
+    try { localStorage.setItem(RESV_AGENT_KEY, (name || "").trim()); }
+    catch (e) { /* private mode - the name simply will not persist */ }
+  }
+
+  // The cards are built once and then updated in place. The dashboard
+  // polls every 15 seconds, and rebuilding the DOM each time would wipe
+  // whatever the operator was halfway through typing.
+  var resvCards = new Map();
+
+  var RESV_DURATIONS = [
+    ["10", "10 minutes"],
+    ["30", "30 minutes"],
+    ["60", "1 hour"],
+    ["240", "4 hours"],
+    ["1440", "24 hours"]
+  ];
+
+  function buildResvCard(device) {
+    var card = make("div", "resv-card");
+
+    var head = make("div", "card-head");
+    var dot = make("span", "dot up");
+    head.appendChild(dot);
+    head.appendChild(make("h3", null, device));
+    card.appendChild(head);
+
+    var state = make("div", "resv-state free", "free");
+    card.appendChild(state);
+
+    var table = make("div", "resv-rows");
+    card.appendChild(table);
+
+    // How long, and for what. The duration is the part that matters -
+    // a hold with no end is not a hold, it is a lock.
+    var form = make("div", "resv-form");
+    var sel = make("select", "resv-sel");
+    RESV_DURATIONS.forEach(function (pair) {
+      var opt = make("option", null, pair[1]);
+      opt.value = pair[0];
+      sel.appendChild(opt);
+    });
+    sel.value = "30";
+    sel.setAttribute("aria-label", "How long to hold the box");
+    form.appendChild(sel);
+
+    var input = make("input", "resv-input");
+    input.type = "text";
+    input.placeholder = "what is it for";
+    input.setAttribute("aria-label", "What this reservation is for");
+    form.appendChild(input);
+
+    var btn = make("button", "btn btn-primary", "Reserve");
+    btn.type = "button";
+    form.appendChild(btn);
+    card.appendChild(form);
+
+    // The command line is still how this gets scripted, so it stays
+    // visible underneath the button - and it says what the button is
+    // about to do, not a fixed example.
+    var note = make("div", "resv-note");
+    var noteCode = make("code", null, "");
+    note.appendChild(noteCode);
+    card.appendChild(note);
+
+    var relRow = make("div", "resv-form");
+    var relBtn = make("button", "btn", "Release");
+    relBtn.type = "button";
+    relRow.appendChild(relBtn);
+    card.appendChild(relRow);
+
+    var status = make("div", "resv-status");
+    card.appendChild(status);
+
+    var c = {
+      root: card, dot: dot, state: state, rows: table, form: form,
+      note: note, noteCode: noteCode, relRow: relRow, relBtn: relBtn,
+      btn: btn, sel: sel, input: input, status: status, device: device,
+      statusExpect: ""
+    };
+
+    // The dropdown must always have a real selection: a blank one would
+    // silently fall back to half an hour while showing nothing.
+    sel.addEventListener("change", function () { syncResvChoice(c); });
+    syncResvChoice(c);
+
+    btn.addEventListener("click", function () { reserveFromCard(c); });
+    relBtn.addEventListener("click", function () { releaseFromCard(c); });
+    return c;
+  }
+
+  // The duration and the command line are the same choice, said two
+  // ways. Keeping them in step means the hint under the button is
+  // always the command that button would run.
+  function syncResvChoice(card) {
+    if (!card) return;
+    var minutes = parseInt(card.sel.value, 10);
+    if (!minutes || !RESV_DURATIONS.some(function (p) { return p[0] === String(minutes); })) {
+      minutes = 30;
+      card.sel.value = "30";
+    }
+    setText(card.noteCode, "tiiny-reserve --device " + card.device + " --minutes " + minutes);
+    return minutes;
+  }
+
+  // A message can be about the world ("somebody else holds this box"),
+  // and then it goes stale the moment the world changes. The kind of
+  // thing it was about is remembered so the card can drop the message
+  // when the cause is gone, instead of leaving a complaint on screen
+  // about a hold that no longer exists.
+  function setResvStatus(card, text, kind, expect) {
+    if (!card) return;
+    setText(card.status, text || "");
+    card.status.className = "resv-status" + (kind ? " " + kind : "");
+    card.statusExpect = expect || "";
+  }
+
+  // Clear a message whose cause is no longer there.
+  function expireResvStatus(card, row) {
+    if (!card || !card.statusExpect) return;
+    var held = !!(row && row.reserved_by);
+    if (card.statusExpect === "held" && !held) {
+      setText(card.status, "");
+      card.status.className = "resv-status";
+      card.statusExpect = "";
+    }
+  }
+
   // Who holds which Tiiny. A reservation is a claim on a box and live
   // occupancy says whether it is actually working; the card shows both,
-  // because "reserved" and "busy" are different questions.
+  // because "reserved" and "busy" are different questions. The card is
+  // also where a reservation is made: the mesh is the authority on who
+  // holds what, and the operator is already looking at it.
   function renderReservations(resvData) {
     var grid = $("#resv-grid");
     if (!grid) return;
-    grid.innerHTML = "";
     var rows = (resvData && resvData.targets) || [];
     var empty = $("#resv-empty");
     if (empty) empty.hidden = rows.length > 0;
 
+    var me = resvAgent();
+    var seen = new Set();
+
     rows.forEach(function (r) {
-      var card = make("div", "resv-card");
-      var head = make("div", "card-head");
-      var dot = make("span", "dot " + (r.state === "free" ? "up" : (r.state === "busy" ? "busy" : "reserved")));
-      head.appendChild(dot);
-      head.appendChild(make("h3", "", r.device));
-      card.appendChild(head);
+      var device = r.device;
+      seen.add(device);
+      var card = resvCards.get(device);
+      if (!card) {
+        card = buildResvCard(device);
+        resvCards.set(device, card);
+        grid.appendChild(card.root);
+      }
 
-      var state = make("div", "resv-state " + (r.state || "free"));
-      state.textContent = r.state === "free" ? "free"
-        : (r.state === "busy" ? "busy" : "reserved");
-      card.appendChild(state);
+      var state = r.state || "free";
+      card.dot.className = "dot " + (state === "free" ? "up" : (state === "busy" ? "busy" : "reserved"));
+      card.state.className = "resv-state " + state;
+      setText(card.state, state === "free" ? "free" : (state === "busy" ? "busy" : "reserved"));
 
-      var table = make("div", "resv-rows");
+      // Who, for what, and until when. These change every poll, so they
+      // are rebuilt each time - unlike the form below, which the
+      // operator may be typing into.
+      card.rows.innerHTML = "";
       function row(k, v) {
         var line = make("div", "resv-row");
         line.appendChild(make("div", "resv-k", k));
         line.appendChild(make("div", "resv-v", v));
-        table.appendChild(line);
+        card.rows.appendChild(line);
       }
       // This card answers one question - who has this box - so it does
       // not repeat the load and request counts that the activity card
@@ -2483,11 +2636,110 @@
         if (r.reserved_for) row("expires in", formatDuration(r.reserved_for));
       } else if (r.busy) {
         row("claim it", "not reserved - the box is in use");
-      } else {
-        row("claim it", "tiiny-reserve --device " + r.device + " --minutes 10");
       }
-      card.appendChild(table);
-      grid.appendChild(card);
+      card.rows.hidden = !card.rows.childNodes.length;
+
+      var held = r.reserved_by || "";
+      var mine = !!(me && held === me);
+      expireResvStatus(card, r);
+
+      // The form is offered whenever nobody holds the box. A busy box can
+      // still be reserved - the mesh refuses only what somebody else has
+      // already claimed, not what happens to be running.
+      card.form.hidden = !!held;
+      card.note.hidden = !!held;
+      card.relRow.hidden = !mine;
+      if (mine) card.relBtn.dataset.rid = r.reservation_id || "";
+    });
+
+    // A box that has gone away takes its card with it.
+    resvCards.forEach(function (card, device) {
+      if (!seen.has(device)) {
+        card.root.remove();
+        resvCards.delete(device);
+      }
+    });
+  }
+
+  // Take a box. The mesh decides: it refuses if somebody else already
+  // holds it, and it refuses if the box is not a Tiiny at all.
+  function reserveFromCard(card) {
+    var agent = resvAgent();
+    if (!agent) {
+      setResvStatus(card, "Say who you are acting as, then reserve.", "err");
+      var who = $("#resv-agent");
+      if (who) who.focus();
+      return;
+    }
+    var minutes = parseInt(card.sel.value, 10) || 30;
+    var purpose = (card.input.value || "").trim();
+    card.btn.disabled = true;
+    setResvStatus(card, "Reserving\u2026", "");
+    apiWrite("/mesh/reservations", {
+      devices: [card.device],
+      agent: agent,
+      ttl: minutes * 60,
+      purpose: purpose
+    }).then(function (res) {
+      card.btn.disabled = false;
+      if (!res.ok) {
+        // A 409 means somebody else holds the box. Saying so lets the
+        // card drop the complaint once that hold is gone.
+        setResvStatus(card, res.error || "the mesh refused the reservation", "err",
+                      res.status === 409 ? "held" : "");
+        return;
+      }
+      setResvStatus(card, "Reserved " + card.device + " for " + minutes + " minutes.", "ok");
+      refreshReservations();
+    });
+  }
+
+  // Give a box back. Only the holder may release it - the mesh says so,
+  // and the button is only offered to the holder in the first place.
+  function releaseFromCard(card) {
+    var rid = card.relBtn.dataset.rid;
+    if (!rid) {
+      setResvStatus(card, "This hold has no reservation id, so it cannot be released here.", "err");
+      return;
+    }
+    card.relBtn.disabled = true;
+    setResvStatus(card, "Releasing\u2026", "");
+    apiDelete("/mesh/reservations/" + encodeURIComponent(rid)).then(function (res) {
+      card.relBtn.disabled = false;
+      if (!res.ok) {
+        setResvStatus(card, res.error || "the mesh refused the release", "err", "");
+        return;
+      }
+      setResvStatus(card, "Released.", "ok");
+      refreshReservations();
+    });
+  }
+
+  // After a write the card should show the new truth at once, not on the
+  // next poll. This asks the mesh for the current availability and
+  // redraws only the reservations, which is a small and fast call.
+  function refreshReservations() {
+    var opts = { cache: "no-store", headers: authHeaders() };
+    return fetch(API_BASE + "/mesh/availability", opts)
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        renderReservations(data);
+        renderWeek(data);
+      })
+      .catch(function () { /* the next poll will catch up */ });
+  }
+
+  // The name the operator acts under. It is set once and kept, because
+  // changing it should not silently change who owns an existing hold.
+  function initResvAgentField() {
+    var field = $("#resv-agent");
+    if (!field) return;
+    field.value = resvAgent();
+    field.addEventListener("change", function () {
+      setResvAgent(field.value);
+      // Whether a Release button is offered depends on who owns the
+      // hold, so the cards have to be redrawn when the name changes.
+      if (state.data) renderReservations(state.data.reservations);
     });
   }
 
@@ -2991,13 +3243,15 @@
       purpose: "Who holds which Tiiny, and for how much longer.",
       how: "A reservation is a time window on a named box, held by an owner for a stated purpose. While it holds, the mesh refuses to route other work there. A booking can cover both boxes, and then both are held - the mesh will not quietly keep only one.",
       choices: [
-        "Reserve and release from the API or the tiiny-reserve command.",
+        "Reserve and release from this panel, or from the API or the tiiny-reserve command.",
+        "Set who you are acting as, so a hold has an owner and only that owner can release it.",
         "Schedule future windows so they show up in the Week tab."
       ],
       impact: [
         "This is the section that changes behaviour. A held box is skipped by the router.",
         "A request aimed at a held box fails over to the secondary instead of fighting for the NPU.",
-        "Reservations expire on their own; a stale hold does not need clearing by hand."
+        "Reservations expire on their own; a stale hold does not need clearing by hand.",
+        "A hold made here is held by the name in \"acting as\", so that name is what the router is told to respect."
       ]
     },
     "h-week": {
@@ -3194,6 +3448,7 @@
     buildThemeControl();
     buildTabs();
   buildWeekNav();
+    initResvAgentField();
 
     // The appearance section lives only in the Overview tab, at the bottom.
     var overviewPanel = $("#panel-overview");

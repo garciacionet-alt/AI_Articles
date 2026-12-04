@@ -64,7 +64,19 @@ def test_ensure_registry_creates_isolated_configs_without_leaking_keys():
         )
         reg_dir = tdir / "devices"
 
-        devices = D.ensure_registry(registry_dir=reg_dir, env_file=env_file)
+        # An ambient TIINY_API_KEY must not replace the key from the file
+        # the caller named. That is how the live key ends up written into
+        # an isolated config, so the environment is given a decoy value
+        # rather than being left to chance.
+        ambient = os.environ.get("TIINY_API_KEY")
+        os.environ["TIINY_API_KEY"] = "ambient-key-must-not-win"
+        try:
+            devices = D.ensure_registry(registry_dir=reg_dir, env_file=env_file)
+        finally:
+            if ambient is None:
+                os.environ.pop("TIINY_API_KEY", None)
+            else:
+                os.environ["TIINY_API_KEY"] = ambient
         assert len(devices) == 2
 
         # 1. Descriptor files must NOT contain the secret value

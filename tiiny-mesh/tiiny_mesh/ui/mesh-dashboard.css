@@ -1821,6 +1821,77 @@ input.control[type="password"] {
 .resv-state.busy { color: var(--tm-warn, #f7b955); }
 .resv-state.reserved { color: var(--tm-accent, #5b8cff); }
 .resv-rows { margin-top: 10px; }
+
+/* The card is where a reservation is made, not just where one is
+   reported, so it needs a form. The controls sit under the facts, at
+   the same weight as the rest of the panel rather than shouting. */
+.resv-form {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tm-border, #212a3c);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+.resv-sel,
+.resv-input {
+  flex: 1 1 108px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--tm-border-strong, #333c52);
+  background: var(--tm-surface-2, #0c111c);
+  color: var(--tm-fg, #e9edf7);
+  font-size: var(--tm-step--1, 11px);
+  font-family: inherit;
+}
+.resv-input::placeholder { color: var(--tm-muted, #98a3b8); }
+.resv-note {
+  margin-top: 8px;
+  font-size: var(--tm-step--2, 10px);
+  color: var(--tm-muted, #98a3b8);
+  overflow-wrap: anywhere;
+}
+.resv-note code {
+  font-family: var(--tm-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+.resv-status {
+  margin-top: 8px;
+  font-size: var(--tm-step--1, 11px);
+  color: var(--tm-muted, #98a3b8);
+}
+.resv-status.ok { color: var(--tm-ok, #3ddc97); }
+.resv-status.err { color: var(--tm-down, #ff6f7d); }
+.resv-card .card-head h3 {
+  margin: 0;
+  font-size: var(--tm-step-0);
+  font-weight: 620;
+}
+.btn-primary {
+  background: var(--tm-accent, #5b8cff);
+  border-color: var(--tm-accent, #5b8cff);
+  color: #0b0f18;
+}
+.btn-primary:hover { filter: brightness(1.08); background: var(--tm-accent, #5b8cff); }
+.btn-primary:disabled,
+.btn:disabled { opacity: 0.5; cursor: default; }
+/* The name the operator acts under, in the section head. */
+.resv-who {
+  margin-left: auto;
+  font-size: var(--tm-step--1, 11px);
+  color: var(--tm-muted, #98a3b8);
+}
+.resv-agent {
+  width: 13ch;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--tm-border-strong, #333c52);
+  background: var(--tm-surface-2, #0c111c);
+  color: var(--tm-fg, #e9edf7);
+  font-size: var(--tm-step--1, 11px);
+  font-family: inherit;
+}
 .resv-row {
   display: flex;
   justify-content: space-between;

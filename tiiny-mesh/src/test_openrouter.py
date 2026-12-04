@@ -77,9 +77,10 @@ def openrouter_resolution():
     chat_mesh_ids = [r["mesh_id"] for r in chat_cat]
     assert "openrouter/openai/gpt-4o" in chat_mesh_ids, chat_mesh_ids
 
-fails += t("config accepts openrouter kind", config_accepts_kind)
-fails += t("openrouter classified as chat", openrouter_classified)
-fails += t("openrouter chat capable", openrouter_chat_capable)
-fails += t("openrouter resolution & catalogue", openrouter_resolution)
-print("FAILURES:", fails)
-sys.exit(1 if fails else 0)
+if __name__ == "__main__":
+    fails += t("config accepts openrouter kind", config_accepts_kind)
+    fails += t("openrouter classified as chat", openrouter_classified)
+    fails += t("openrouter chat capable", openrouter_chat_capable)
+    fails += t("openrouter resolution & catalogue", openrouter_resolution)
+    print("FAILURES:", fails)
+    sys.exit(1 if fails else 0)

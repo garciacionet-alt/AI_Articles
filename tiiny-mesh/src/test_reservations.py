@@ -28,7 +28,14 @@ def clean_state(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "RESERVATIONS_FILE", tmp_path / "reservations.json")
     monkeypatch.setattr(R, "TIINY_LOCKS_DIR", tmp_path / "locks")
     (tmp_path / "locks").mkdir()
+    # Several tests below need a clock they control, and they install one
+    # by assigning R._now directly. That assignment outlives the test:
+    # in a single pytest process the next suite inherits the frozen
+    # clock, and a frozen clock makes an expired reservation look live.
+    # Put the real clock back when the test ends.
+    real_now = R._now
     yield
+    R._now = real_now
 
 
 def test_starts_empty():

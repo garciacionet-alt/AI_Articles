@@ -193,16 +193,17 @@ def test_local_probe():
         assert "local" in res["detail"]["providers"], res["detail"]["providers"]
 
 
-fails += t("engraphis probe states", test_engraphis_probe)
-fails += t("obsidian probe states", test_obsidian_probe)
-fails += t("idrive probe states", test_idrive_probe)
-fails += t("idrive present path is not a missing mount", test_idrive_present_path_is_not_a_missing_mount)
-fails += t("idrive missing among present is degraded", test_idrive_missing_among_present_is_degraded)
-fails += t("collect aggregation", test_collect)
-fails += t("detect provider returns correct type", test_detect_provider)
-fails += t("OneDrive path identification and summary", test_onedrive_probe)
-fails += t("Google Drive path identification and summary", test_googledrive_probe)
-fails += t("local path identification and summary", test_local_probe)
+if __name__ == "__main__":
+    fails += t("engraphis probe states", test_engraphis_probe)
+    fails += t("obsidian probe states", test_obsidian_probe)
+    fails += t("idrive probe states", test_idrive_probe)
+    fails += t("idrive present path is not a missing mount", test_idrive_present_path_is_not_a_missing_mount)
+    fails += t("idrive missing among present is degraded", test_idrive_missing_among_present_is_degraded)
+    fails += t("collect aggregation", test_collect)
+    fails += t("detect provider returns correct type", test_detect_provider)
+    fails += t("OneDrive path identification and summary", test_onedrive_probe)
+    fails += t("Google Drive path identification and summary", test_googledrive_probe)
+    fails += t("local path identification and summary", test_local_probe)
 
-print("FAILURES:", fails)
-sys.exit(1 if fails else 0)
+    print("FAILURES:", fails)
+    sys.exit(1 if fails else 0)

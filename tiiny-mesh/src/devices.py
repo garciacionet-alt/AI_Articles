@@ -43,25 +43,48 @@ DEFAULT_DEVICES = {
 }
 
 
+def _value_from_file(name: str, path: Path) -> str:
+    """The value of `name` in an env file, or "" if the file does not set it."""
+    if not path.exists():
+        return ""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == name:
+                return v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
 def _read_env_var(name: str, env_file: Path | None = None) -> str:
-    """Read an env var value from os.environ first, then from ~/.hermes/.env."""
+    """Read an env var value.
+
+    An env file the caller names explicitly is the source of truth for
+    the variables it defines. Without that rule an ambient TIINY_API_KEY
+    quietly replaces the key that was meant to go into an isolated
+    config, and the live key is written to disk where the caller
+    expected a test value.
+
+    Variables the file does not define still fall back to the process
+    environment, so naming a file never leaves a caller short. With no
+    file named, the environment is consulted first - an exported
+    variable is the operator's live setting - and ~/.hermes/.env second.
+    """
     if not name:
         return ""
+    if env_file is not None:
+        value = _value_from_file(name, env_file)
+        if value:
+            return value
     val = os.environ.get(name, "").strip()
     if val:
         return val.strip('"').strip("'")
-    target_env = env_file or ENV_FILE
-    if target_env.exists():
-        try:
-            for line in target_env.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line.startswith("#") or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                if k.strip() == name:
-                    return v.strip().strip('"').strip("'")
-        except OSError:
-            pass
+    if env_file is None:
+        return _value_from_file(name, ENV_FILE)
     return ""
 
 
