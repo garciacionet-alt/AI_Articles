@@ -4,38 +4,21 @@
 
 Autonomous agent frameworks (such as Hermes Agent, Claude Code, and OpenCode) are designed around client-side model providers: an agent config defines an API base URL, a bearer token, and a default model.
 
-When deploying an estate of local AI appliances (such as multiple Tiiny devices) alongside desktop inference servers (OffGrid AI Desktop, Ollama, LM Studio) and cloud backends (OpenRouter, MiniMax), this single-URL abstraction breaks down:
+When deploying one or more local AI appliances (such as Tiiny devices) alongside desktop inference servers (OffGrid AI Desktop, Ollama, LM Studio) and cloud backends (OpenRouter, MiniMax), this single-URL abstraction breaks down:
 
 1. **Device Fragmentation:** Each appliance has its own LAN IP, its own authenticated session, and its own resident model set.
 2. **NPU Memory Constraints:** A 48 GiB NPU appliance serves only what is currently loaded. Loading an image or audio model evicts the resident chat model.
 3. **Context Ceiling Limits:** Specialized coding models often ship with smaller context windows (e.g. 64K). In deep multi-turn agent loops, prompt growth causes NPU PCIe transfer stalls unless requests can route to high-context generalists (256K).
 4. **Fallback Fragility:** If local hardware experiences a hardware timeout or power cycle, agent delegation halts unless a resilient cloud fallback catches the request.
 
-TiinyMesh provides the architectural solution: **a local multiplexing gateway that presents the entire estate as a single, resilient OpenAI-compatible endpoint.**
+TiinyMesh provides the architectural solution: **a local multiplexing gateway that presents every target as a single, resilient OpenAI-compatible endpoint.**
 
 ```
-                                  +------------------------------------+
-                                  |            Hermes Agent            |
-                                  | (Single URL: 127.0.0.1:8767/v1)   |
-                                  +-----------------+------------------+
-                                                    |
-                                                    v
-                                  +------------------------------------+
-                                  |         TiinyMesh Gateway          |
-                                  | - Unified Routing & Capability Map |
-                                  | - Automated Model Borrow/Restore   |
-                                  | - In-Flight Cloud Fallback Toggle  |
-                                  | - AMC Memory & Health Witness      |
-                                  +-----------------+------------------+
-                                                    |
-         +-------------------+----------------------+--------------------+-------------------+
-         |                   |                      |                    |                   |
-         v                   v                      v                    v                   v
 +-----------------+ +-----------------+   +-------------------+  +---------------+   +---------------+
-| Tiiny (Ant)     | | Tiiny (Octo)    |   | Mac Local Servers |  |  OpenRouter   |   |    MiniMax    |
-| - Pinned Vault  | | - Flex Specialty|   | - Ollama (bge-m3) |  | - Gemini 3.8  |   | - M3.1 Flash  |
-| - Qwen3.6-35B   | | - Coder/Images  |   | - OGAD (TTS/ASR)  |  | - Paid Cloud  |   | - Fallback B  |
-|   (256K Ctx)    | |   (Dynamic)     |   | - LM Studio       |  |   Fallback A  |   |               |
+| Tiiny A         | | Tiiny B         |   | Local Servers     |  |  OpenRouter   |   |    MiniMax    |
+| - Chat (256K)   | | - Specialty     |   | - Ollama (bge-m3) |  | - Gemini 3.8  |   | - M3.1 Flash  |
+| - Embeddings    | | - Coder/Images  |   | - OGAD (TTS/ASR)  |  | - Paid Cloud  |   | - Fallback B  |
+|   (Pinned)      | |   (Dynamic)     |   | - LM Studio       |  |   Fallback A  |   |               |
 +-----------------+ +-----------------+   +-------------------+  +---------------+   +---------------+
 ```
 

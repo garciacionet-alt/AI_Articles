@@ -8,7 +8,7 @@ If you run more than one AI agent, you've probably noticed they don't share cont
 
 ## The pattern
 
-An **Agent Memory Commons** is a shared file space — typically inside a synced Obsidian vault and vector indexed using Engraphis — where multiple agents agree to write into prefixed subspaces and read from anywhere. Each agent owns its own folder (`_agent-hermes/`, `_agent-claude-code/`, `_agent-offgrid/`); everyone reads freely. The folder prefix is the only mandatory metadata; everything else is free-form prose.
+An **Agent Memory Commons** is a shared file space — typically inside a synced Obsidian vault and vector indexed using Engraphis — where multiple agents agree to write into prefixed subspaces and read from anywhere. Each agent owns its own folder (`_agent-<name>/`); everyone reads freely. The folder prefix is the only mandatory metadata; everything else is free-form prose.
 
 The payoff compounds: every agent that joins later inherits what the others learned.
 
@@ -27,7 +27,7 @@ One **optional add-on** sits on top of that: a Git repository over the vault tre
 | [Bases/](./Bases/) | The live views, as Obsidian Bases files: everything, agents, the newsletter strand, and hand-offs. Copy, rename, and edit the filters. |
 | [Templates/](./Templates/) | Seven document templates — design, operations, project, reference, measurement, note and hand-off — each already carrying the frontmatter the linter expects. |
 | [types.json](./types.json) | The property-to-type map Obsidian reads, so `categories` is a list, `updated` is a date, and the rest are text. Drop it into `.obsidian/`. |
-| [examples/](./examples/) | A worked example: the `_agent-hermes/` README filled in. Use this as a template for your own agent subspaces. |
+| [examples/](./examples/) | A worked example: the `_agent-A/` README filled in. Use this as a template for your own agent subspaces. |
 
 ### The property layer, and how to adopt it
 
@@ -63,7 +63,7 @@ If you only run one agent on one computer, this pattern is overkill. If you run 
 1. Read [PATTERN.md](./PATTERN.md) for the design rationale.
 2. Read the "Basic setup" section in [IMPLEMENTATION.md](./IMPLEMENTATION.md#basic-setup) for the seven steps, then [The operating layer](./IMPLEMENTATION.md#the-operating-layer) for what keeps the result usable.
 3. Run through the end-to-end [setup checklist](./IMPLEMENTATION.md#end-to-end-setup-checklist).
-4. Copy [examples/_agent-hermes/](./examples/_agent-hermes/) as a template for your first agent subspace.
+4. Copy [examples/_agent-A/](./examples/_agent-A/) as a template for your first agent subspace.
 
 ## Companion resources
 

@@ -27,7 +27,7 @@ DEFAULT_ENGRAPHIS_DB = Path.home() / ".engraphis" / "engraphis.db"
 # reports the memory layer as absent rather than failing to start.
 DEFAULT_VAULT_PATH = Path(os.environ.get(
     "TIINY_VAULT_PATH",
-    str(Path.home() / "Library" / "Mobile Documents" / "CloudDocs" / "OpenHuman" / "projects"),
+    str(Path.home() / "Library" / "Mobile Documents" / "clouddocs" / "OpenHuman" / "projects"),
 ))
 
 _CACHE: dict = {}
@@ -229,7 +229,7 @@ def _detect_provider(p: Path) -> str:
     The heuristics look at path components because CloudStorage
     FileProvider paths differ by provider:
 
-    * iCloud:      ~/Library/Documents/CloudDocs
+    * iCloud:      ~/Library/Documents/clouddocs
     * OneDrive:    ~/Library/CloudStorage/OneDrive-*
     * Google Drive: ~/Library/CloudStorage/GoogleDrive-*
     * Local:       anything else
@@ -244,7 +244,7 @@ def _detect_provider(p: Path) -> str:
     p_str = str(p.expanduser()).lower()
 
     # iCloud: always check first — it has the most distinctive path segment
-    if "com~apple~clouddocs" in p_str or "mobile documents/com~apple~clouddocs" in p_str:
+    if "clouddocs" in p_str or "mobile documents/clouddocs" in p_str:
         return "iCloud"
 
     # OneDrive: matches ~/OneDrive or ~/Library/CloudStorage/OneDrive-*

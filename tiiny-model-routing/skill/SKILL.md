@@ -807,10 +807,10 @@ hand the human a script for it (see the pitfall below).
   /api/v1/models/online_models` and use each entry's `npu_usage` and
   `context_window`. When two boxes are in play, compare their catalogues
   against each other rather than assuming one table fits both: measured
-  2026-11-12, the Pocket and the Octo reported identical model sets and
-  identical NPU and context figures for every tier model, while stocking
-  them differently (16 models on one, 42 on the other). That is what makes
-  one box the pinned vault and the other the flex box.
+  2026-11-12, two boxes reported identical model sets and identical NPU and
+  context figures for every tier model, while stocking them differently
+  (16 models on one, 42 on the other). That is what makes one box the
+  generalist and the other the specialist.
 
 - **Two boxes need two locks, two holds and two plans — and one endpoint
   each.** The shared state (lock, hold, plan, catalogue snapshot) is
@@ -912,7 +912,7 @@ hand the human a script for it (see the pitfall below).
   never a pinned string.
 
 - **A device's display name is not its identity.** A Tiiny was "Tiiny
-  Pocket" until it was renamed "TinyAnt" in the desktop app, and the CLI
+  Pocket" until it was renamed "Box A" in the desktop app, and the CLI
   scan, the device's own `device_name` and the account view each showed a
   different string. Key every record, lock, plan and provider on the
   **device ID** (`TNYM…`) and treat the name as a label.
@@ -1176,7 +1176,7 @@ The discipline for making the appliance do the writing and the manager
 agent do the judging. The full method is in
 [references/coding-delegation.md](references/coding-delegation.md).
 
-### Two rules from the author that decide whether you delegate at all
+### Two rules that decide whether you delegate at all
 
 **A multi-part job delegates; it does not get done inline.** When a task has
 several parts — a sweep, a rewrite, a build, a set of independent edits — hand
@@ -1186,14 +1186,14 @@ large job is free there and expensive here. **The manager keeps the diagnosis,
 the review and the final write** — and "the final write" means the edits the
 sub-agent's own verification could not make trustworthy.
 
-**When you are curious about something, ask the author — do not investigate it.**
+**When you are curious about something, ask the user — do not investigate it.**
 Curiosity is a reason to ask a question, not a reason to spend a search. The
 failure mode is specific: a manager that cannot verify a claim from the
 outside spends many tool calls proving a thing it was already told, and the
-user watches the token bill grow for a result they could have stated. If the author
-says he posted it, that **is** the evidence — record it and move on. If you
-need to know *why* he did something, ask; the answer costs one message and
-teaches the rule you did not have.
+user watches the token bill grow for a result they could have stated. If the
+user says they posted it, that **is** the evidence — record it and move on. If
+you need to know *why* they did something, ask; the answer costs one message
+and teaches the rule you did not have.
 
 The test for whether a lookup is worth its cost: **will the answer change what
 I write?** If not, it is curiosity — ask instead of digging.

@@ -39,10 +39,46 @@ HERE = Path(__file__).resolve().parent
 CTL = HERE / "tiiny_ctl.py"
 
 
+def load_devices():
+    """Load devices.py by path and register it under its own name.
+
+    The controller imports it as `import devices`, which is a bare name, so
+    without this it can pick up any same-named module earlier on the path -
+    and the published tree has one: the mesh ships its own devices.py.
+    """
+    sys.modules.pop("devices", None)
+    spec = importlib.util.spec_from_file_location("devices", HERE / "devices.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["devices"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def load_ctl(monkeypatch, home: Path):
     """Load tiiny_ctl with HERMES_HOME pointed at `home`."""
     monkeypatch.setenv("HERMES_HOME", str(home))
+    # The registry directory has to point into the estate too. Left alone it
+    # resolves from Path.home(), so the suite reads the OPERATOR's real
+    # device registry - which on the operator's machine holds the real LAN
+    # addresses, and on anyone else's holds nothing. The same test then
+    # passes in one place and fails in the other, and the published copy
+    # fails twice over because its expectations are redacted.
+    monkeypatch.setenv(
+        "TIINY_DEVICES_DIR",
+        os.environ.get("TIINY_DEVICES_DIR", str(home / "tiiny-devices")),
+    )
+    monkeypatch.setenv(
+        "TIINY_MESH_ENV",
+        os.environ.get("TIINY_MESH_ENV", str(home / ".env")),
+    )
     sys.modules.pop("tiiny_ctl", None)
+    # devices.py reads the registry directory into a module-level constant
+    # when it is imported. Left cached, whichever test imports it first
+    # fixes that path for the whole session - so the estate's registry is
+    # ignored and the operator's own one is read instead. Loading it by
+    # path also settles WHICH devices.py is used.
+    load_devices()
     spec = importlib.util.spec_from_file_location("tiiny_ctl", CTL)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -60,15 +96,85 @@ PROFILE_KEY = "test-profile-key-0002"
 
 
 @pytest.fixture
-def estate(tmp_path, monkeypatch):
+def ambient_credentials(monkeypatch):
+    """Credentials exported in the operator's shell.
+
+    The estate takes these names away again, so the suite always runs
+    under the hostile condition: an environment that already holds
+    somebody's keys. A suite that only passes on a machine with a clean
+    environment is a suite that will fail on somebody else's - and the
+    mesh library puts one there by itself, because reading a mesh config
+    loads the operator's whole .env into the environment.
+    """
+    monkeypatch.setenv("TIINY_API_KEY", "key-exported-in-the-operator-shell")
+    monkeypatch.setenv("TIINY_API_KEY_2", "other-key-exported-in-the-shell")
+    monkeypatch.setenv("TIINY_VAULT", "/somewhere/the-operator/keeps/a/vault")
+
+
+@pytest.fixture
+def estate(tmp_path, monkeypatch, ambient_credentials):
     """A base home with a .env, and a profile directory with its own.
 
     base/.env          -> TIINY_API_KEY = BASE_KEY     (the shared one)
     base/profiles/x/.env -> TIINY_API_KEY = PROFILE_KEY (the stale one)
     """
     base = tmp_path / "hermes"
-    profile = base / "profiles" / "mrpeabody"
+    profile = base / "profiles" / "testprofile"
     profile.mkdir(parents=True)
+    # The registry the controller reads. Two descriptors, so the suite
+    # exercises the real registry path rather than the built-in inventory,
+    # and so it cannot be swayed by whatever the operator has on their own
+    # machine.
+    registry = base / "tiiny-devices"
+    registry.mkdir(parents=True, exist_ok=True)
+    # Point the registry and the credential file at the estate. Left alone
+    # they resolve from Path.home(), so the suite reads the OPERATOR's real
+    # device registry and the operator's real .env - on the operator's machine
+    # that holds the real LAN addresses, and on anyone else's it holds
+    # nothing. The same test then passes in one place and fails in the
+    # other.
+    monkeypatch.setenv("TIINY_DEVICES_DIR", str(registry))
+    monkeypatch.setenv("TIINY_MESH_ENV", str(base / ".env"))
+    # The machine's own credentials must not answer for the estate. The
+    # controller reads the ENVIRONMENT before the env file, so an exported
+    # TIINY_API_KEY silently replaces the key this suite is about - and on
+    # a Tiiny owner's machine that export is the normal case. Two other
+    # files leak the same way: the vault override points the controller at
+    # the operator's real vault, and the mesh library loads the whole
+    # ~/.hermes/.env into os.environ when it reads a config.
+    for name in (
+        "TIINY_API_KEY", "TIINY_API_KEY_2", "TIINY_API_KEY_3",
+        "TIINY_DEVICE_ADDRESS", "TIINY_DEVICE_NAME", "TIINY_HOST",
+        "TIINY_MESH_URL", "TIINY_MESH_BASE_URL",
+        "TIINY_LOCK_FILE", "TIINY_HOLD_FILE", "TIINY_PLAN_FILE",
+        "OPENROUTER_API_KEY", "OPENROUTER_MANAGEMENT_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TIINY_VAULT", str(base))
+    # The control CLI's own config is the last fallback for the device
+    # address, and it is read from HOME. The estate gets its own HOME and
+    # its own config, so the fallback is a known value instead of whatever
+    # the operator's machine happens to hold.
+    monkeypatch.setenv("HOME", str(base))
+    cli_dir = base / ".local" / "tiiny"
+    cli_dir.mkdir(parents=True, exist_ok=True)
+    (cli_dir / "config.json").write_text(
+        json.dumps({"deviceAddress": "198.51.100.198"}), encoding="utf-8"
+    )
+    for name, address, key_env, cli in (
+        ("tiiny-ant", "198.51.100.198", "TIINY_API_KEY", "cli-ant.json"),
+        ("tiiny-octo", "198.51.100.192", "TIINY_API_KEY_2", "cli-octo.json"),
+    ):
+        (registry / f"{name}.json").write_text(
+            json.dumps({
+                "name": name,
+                "address": address,
+                "key_env": key_env,
+                "cli_config": cli,
+                "device_id": f"TEST-{name.upper()}-001",
+            }),
+            encoding="utf-8",
+        )
     (base / ".env").write_text(
         f"TIINY_API_KEY={BASE_KEY}\n"
         f"TIINY_API_KEY_2=test-alt-key-0003\n"
@@ -78,7 +184,36 @@ def estate(tmp_path, monkeypatch):
     profile.joinpath(".env").write_text(
         f"TIINY_API_KEY={PROFILE_KEY}\n", encoding="utf-8"
     )
+    # The per-device CLI configs are generated by the registry itself, so
+    # the suite proves the real code path instead of finding a config left
+    # behind on the operator's machine. cli_config_path() only answers when
+    # the file is there, which is why this has to happen here.
+    load_devices().ensure_registry(registry_dir=registry, env_file=base / ".env")
     return base, profile
+
+
+def test_an_ambient_credential_does_not_answer_for_the_estate(estate, monkeypatch):
+    """An exported key must not become the device key.
+
+    device_key() reads the environment before it reads the env file, so
+    an ambient TIINY_API_KEY wins - and the mesh library, which loads the
+    operator's whole .env when it reads a config, puts one there without
+    anybody exporting anything. The estate deletes the names the
+    controller reads, so the file wins.
+
+    This is the test that keeps the order of a suite run from deciding
+    whether it passes.
+    """
+    base, _profile = estate
+    module = load_ctl(monkeypatch, base)
+
+    assert module.device_key() == BASE_KEY, (
+        "device_key() answered with a credential from the environment. "
+        "The estate has to take the name away before the controller "
+        "looks, or whatever happened to export it decides what the "
+        "suite uses - and the suite then passes on one machine and "
+        "fails on another."
+    )
 
 
 def test_device_key_reads_the_BASE_home_not_the_profile(estate, monkeypatch):
@@ -208,6 +343,12 @@ def _load_ctl_with_mesh(monkeypatch, home, mesh_url="http://127.0.0.1:19999"):
     monkeypatch.setenv("HERMES_HOME", str(home))
     monkeypatch.setenv("TIINY_MESH_URL", mesh_url)
     sys.modules.pop("tiiny_ctl", None)
+    # devices.py reads the registry directory into a module-level constant
+    # when it is imported. Left cached, whichever test imports it first
+    # fixes that path for the whole session - so the estate's registry is
+    # ignored and the operator's own one is read instead. Loading it by
+    # path also settles WHICH devices.py is used.
+    load_devices()
     sys.modules.pop("tiiny_router_tiers", None)
     spec = importlib.util.spec_from_file_location("tiiny_ctl", CTL)
     assert spec is not None and spec.loader is not None
@@ -221,7 +362,7 @@ def _load_ctl_with_mesh(monkeypatch, home, mesh_url="http://127.0.0.1:19999"):
 def _mesh_tmp(monkeypatch, tmp_path):
     """A tmpdir for lock files that is NOT the real ~/.hermes."""
     base = tmp_path / "hermes"
-    profile = base / "profiles" / "mrpeabody"
+    profile = base / "profiles" / "testprofile"
     profile.mkdir(parents=True)
     base.joinpath(".env").write_text(
         f"TIINY_API_KEY={BASE_KEY}\n"

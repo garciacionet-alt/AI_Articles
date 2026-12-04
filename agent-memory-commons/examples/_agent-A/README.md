@@ -1,6 +1,6 @@
 # Agent Hermes Commons Subspace
 
-**What this folder is:** Work products, session summaries, and status notes produced by Hermes (the _agent-friendly/Neko-chan persona in this setup), the conversational AI agent on this machine.
+**What this folder is:** Work products, session summaries, and status notes produced by Hermes (the assistant persona in this setup), the conversational AI agent on this machine.
 
 **Who writes here:** Hermes only. Other agents in this commons read from this folder but do not write to it.
 
@@ -15,7 +15,7 @@
 ## Folder layout
 
 ```
-_agent-hermes/
+_agent-A/
 ├── README.md                    ← this file
 ├── <topic>-YYYY-MM-DD.md        ← session summaries (one per session worth preserving)
 ├── projects/

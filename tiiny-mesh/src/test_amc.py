@@ -115,7 +115,7 @@ def test_detect_provider():
     home = str(pathlib.Path.home())
 
     # iCloud
-    p = pathlib.Path(home) / "Library" / "Mobile Documents" / "CloudDocs" / "Foo"
+    p = pathlib.Path(home) / "Library" / "Mobile Documents" / "clouddocs" / "Foo"
     assert mesh_amc._detect_provider(p) == "iCloud"
 
     # OneDrive (direct ~/OneDrive)

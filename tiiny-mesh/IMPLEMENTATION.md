@@ -2,7 +2,7 @@
 
 This guide details the implementation of TiinyMesh: module structure, configuration schema, testing commands, and deployment steps.
 
-Standard library only. Python 3.8+.
+Standard library only. Python 3.9+.
 
 ---
 

@@ -1,10 +1,10 @@
 # TiinyMesh: Multi-Target Inference Gateway & Control Panel
 
-**One OpenAI-compatible endpoint across local appliances, Mac-side servers, and cloud providers.**
+**One OpenAI-compatible endpoint across your appliances, your local servers, and cloud providers.**
 
-TiinyMesh aggregates multiple Tiiny hardware appliances (e.g. TinyAnt and TiinyOcto), local inference servers (OffGrid AI Desktop, Ollama, LM Studio), and cloud platforms (OpenRouter, MiniMax) behind a single local URL (`http://127.0.0.1:8767/v1`). It provides dynamic model discovery, capability-based routing, automated model borrowing, host-side Agent Memory Commons (AMC) health monitoring, and an in-flight cloud fallback toggle.
+TiinyMesh aggregates your Tiiny hardware appliances (one, or several), local inference servers (OffGrid AI Desktop, Ollama, LM Studio), and cloud platforms (OpenRouter, MiniMax) behind a single local URL (`http://127.0.0.1:8767/v1`). It provides dynamic model discovery, capability-based routing, automated model borrowing, host-side Agent Memory Commons (AMC) health monitoring, and an in-flight cloud fallback toggle.
 
-Standard library only. Python 3.8+.
+Standard library only. Python 3.9+.
 
 ---
 
@@ -74,7 +74,7 @@ serials become `TNYM…redacted`, and the personal name becomes *the author*.
 environment variable and reads the credential from there, so publishing the
 source publishes no secret.
 
-**The suites run without the estate.** Every `test_*.py` here passes with no
+**The suites run without any hardware.** Every `test_*.py` here passes with no
 appliance, no live gateway, and no key file:
 
 ```bash
@@ -268,7 +268,7 @@ and the refusal says who has it and how long is left, so the caller can
 wait rather than give up:
 
 ```
-the only Tiiny that can serve 'tiiny-ant/Qwen3.6-35B-A3B' is reserved by pax for 891s
+the only Tiiny that can serve 'tiiny-ant/Qwen3.6-35B-A3B' is reserved by another-agent for 891s
 ```
 
 A request for a model that another box can serve is simply routed there.
@@ -278,13 +278,15 @@ Only a request the reserved box alone can serve is refused.
 
 ## Starting from one Tiiny
 
-One Tiiny is a complete mesh. The shipped `config.example.json` has
-`tiiny-ant` enabled and every default pointing at it — chat, embedding,
-ASR and image generation all resolve to that one box.
+One Tiiny is a complete mesh. The shipped `config.example.json` has one
+appliance target enabled and every default pointing at it — chat,
+embedding, ASR and image generation all resolve to that one box. The
+target id is yours to choose: `tiiny-ant` is what the example calls it,
+and `tiiny-mesh --setup` will ask you for the name you want.
 
-**Scaling to several.** Set `"enabled": true` on `tiiny-octo`, point it at
-your second box's address, and give it its own `key_env`. Nothing else
-changes. The boxes are then ranked by `priority`, and a bare model id
+**Scaling to several.** Add a second target, set `"enabled": true` on it,
+point it at your second box's address, and give it its own `key_env`.
+Nothing else changes. The boxes are then ranked by `priority`, and a bare model id
 resolves to whichever one holds it.
 
 **Adding local AI.** `ogad`, `ollama` and `lmstudio` are local servers on

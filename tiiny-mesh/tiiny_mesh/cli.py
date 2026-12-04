@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import sys
+import urllib.request
 from pathlib import Path
 
 
@@ -61,13 +62,102 @@ def _check(config: str | None) -> int:
 
 
 
+#: The local inference servers a mesh can use, and where each one listens.
+#: All three speak the OpenAI API on the loopback address, so each one is
+#: just a base URL - and a machine with none of them is a normal machine.
+LOCAL_SERVERS = (
+    ("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
+    ("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
+    ("ogad", "Off Grid AI Desktop", "http://127.0.0.1:7878/v1"),
+)
+
+#: The cloud providers, the env var each key is read from, and a model
+#: id that is offered as the default. The cloud is the PAID tier: it is
+#: the fallback when a local target cannot serve, and the only tier that
+#: costs money per token.
+CLOUD_PROVIDERS = (
+    ("openrouter", "OpenRouter - many models behind one key",
+     "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY",
+     "google/gemini-3.8-flash"),
+    ("minimax", "MiniMax", "https://api.minimax.io/v1", "MINIMAX_API_KEY",
+     "MiniMax-M3.1-Flash"),
+    ("openai", "OpenAI", "https://api.openai.com/v1", "OPENAI_API_KEY",
+     "gpt-4o-mini"),
+    ("anthropic", "Anthropic", "https://api.anthropic.com",
+     "ANTHROPIC_API_KEY", "claude-3-5-haiku-latest"),
+)
+
+#: What an appliance can do. Every Tiiny carries the same catalogue, so
+#: the list is the same for every box a reader adds.
+APPLIANCE_CAPABILITIES = [
+    "chat", "vision", "embedding", "rerank", "asr", "tts", "image_gen",
+    "ocr", "audio_understand", "music_gen", "classification", "video_gen",
+    "three_d",
+]
+
+
+def _ask(prompt: str, default: str = "") -> str:
+    """One question, and an answer that is never a traceback.
+
+    A reader who pipes the wizard in, or presses Ctrl-D, gets the default
+    rather than an EOFError in the middle of a setup.
+    """
+    try:
+        answer = input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return default
+    return answer or default
+
+
+def _probe_local(base_url: str, timeout: float = 1.5) -> int:
+    """How many models a local server is offering, or 0 if it is not there.
+
+    A local server speaks plain HTTP on the loopback address, so this
+    needs no SSL context and no credential.
+    """
+    url = base_url.rstrip("/")
+    if not url.endswith("/models"):
+        url += "/models"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:
+        return 0
+    data = payload.get("data")
+    return len(data) if isinstance(data, list) else 0
+
+
+def _provider_name(label: str) -> str:
+    """The provider's short name, without the menu description.
+
+    The menu line reads "OpenRouter - many models behind one key", but
+    a prompt that says "Model for OpenRouter - many models behind one
+    key" reads like a sentence that lost its subject.
+    """
+    return label.split(" - ", 1)[0].strip()
+
+
 def _setup_wizard(config_arg: str | None) -> int:
     """Interactive setup wizard for new installations.
 
-    Guides the operator through:
-      1. Hardware appliance addresses (TiinyAnt, TiinyOcto)
-      2. Cloud fallback provider (OpenRouter, MiniMax, OpenAI, Anthropic, or Custom)
-      3. Cloud model selection (including custom router model selection)
+    It asks four things, and every one of them has a "none" answer,
+    because the possible setups are:
+
+      * appliances   - zero, one, or several Tiiny boxes
+      * local servers - Ollama, LM Studio, Off Grid AI Desktop, or none
+      * cloud        - one or more of OpenRouter, MiniMax, OpenAI,
+                       Anthropic, a custom router, or none at all
+      * credentials  - the NAME of the env var that holds each key
+
+    A mesh with no appliance and no cloud target is still a valid mesh: a
+    local server can serve every capability on its own. Nothing here
+    assumes a particular number of boxes, and nothing here assumes the
+    reader has a cloud account.
+
+    The wizard writes a config that matches the answers and prints what
+    it wrote, so the operator can see what they have and what they are
+    missing rather than finding out from a failed request.
     """
     path = Path(config_arg).expanduser() if config_arg else _config_path()
     example = _example_path()
@@ -78,95 +168,281 @@ def _setup_wizard(config_arg: str | None) -> int:
                 cfg = json.load(fh)
         except Exception:
             cfg = {}
+    targets = cfg.setdefault("targets", {})
 
-    print("============================================================")
-    print(" TiinyMesh Configuration Setup")
-    print("============================================================")
-    print(f"Target config file: {path}")
+    print("=" * 62)
+    print(" TiinyMesh setup")
+    print("=" * 62)
+    print(f"Config file: {path}")
+    print("Every question has a 'none' answer. A mesh can be one appliance,")
+    print("none, local servers only, cloud only, or any mix of them.")
+    print()
 
-    # 1. Local appliances
-    ant_ip = input("TiinyAnt IP or URL [http://192.0.2.10]: ").strip() or "http://192.0.2.10"
-    if not ant_ip.startswith("http"):
-        ant_ip = f"http://{ant_ip}"
+    # -- 1. appliances ----------------------------------------------------
+    raw = _ask("How many Tiiny appliances do you have? [0]: ", "0")
+    try:
+        wanted_appliances = max(0, min(8, int(raw)))
+    except ValueError:
+        wanted_appliances = 0
 
-    octo_ip = input("TiinyOcto IP or URL [http://192.0.2.11]: ").strip() or "http://192.0.2.11"
-    if not octo_ip.startswith("http"):
-        octo_ip = f"http://{octo_ip}"
+    appliances = []
+    for index in range(wanted_appliances):
+        default_name = (("tiiny-ant", "tiiny-octo")[index]
+                        if index < 2 else f"tiiny-{index + 1}")
+        default_url = f"http://192.0.2.{10 + index}"
+        name = _ask(f"Appliance {index + 1} name [{default_name}]: ", default_name)
+        url = _ask(f"Appliance {index + 1} address [{default_url}]: ", default_url)
+        if not url.startswith("http"):
+            url = "http://" + url
+        appliances.append((name, url))
+        print(f"    -> {name} at {url}")
+    if not appliances:
+        print("    -> no appliances. The mesh will use local servers, cloud, or both.")
 
-    # 2. Cloud Fallback Provider Selection
-    print("\nSelect Cloud Fallback Provider:")
-    print("  1) OpenRouter (Recommended - multi-model aggregator)")
-    print("  2) MiniMax (Direct MiniMax API)")
-    print("  3) OpenAI (Direct api.openai.com)")
-    print("  4) Anthropic (Direct api.anthropic.com)")
-    print("  5) Custom / Self-hosted Router")
-    choice = input("Enter choice [1-5, default: 1]: ").strip() or "1"
+    # -- 2. local servers ------------------------------------------------
+    print("\nLooking for local inference servers on this machine...")
+    running = []
+    for tid, label, url in LOCAL_SERVERS:
+        models = _probe_local(url)
+        state = f"answering ({models} models)" if models else "not answering"
+        print(f"    {label:22} {url:30} {state}")
+        if models:
+            running.append(tid)
 
-    prov_map = {
-        "1": "openrouter",
-        "2": "minimax",
-        "3": "openai",
-        "4": "anthropic",
-        "5": "custom",
-    }
-    prov = prov_map.get(choice, "openrouter")
+    known = [tid for tid, _, _ in LOCAL_SERVERS]
+    names = ", ".join(running)
+    hint = "Enter for none" if not names else "Enter for the default"
+    chosen = _ask(f"Use which of these? (comma-separated, {hint}) [{names}]: ",
+                  names)
+    enabled_local = [t.strip() for t in chosen.split(",") if t.strip() in known]
+    if not running:
+        print("    -> none of them answered. That is fine: a mesh can run on")
+        print("       appliances, on cloud targets, or on both.")
 
-    # 3. Model selection
-    default_models = {
-        "openrouter": "google/gemini-2.0-flash",
-        "minimax": "MiniMax-M3.1-Flash",
-        "openai": "gpt-4o-mini",
-        "anthropic": "claude-3-5-haiku-latest",
-        "custom": "default-model",
-    }
-    def_model = default_models.get(prov, "google/gemini-2.0-flash")
+    # -- 3. cloud --------------------------------------------------------
+    print("\nCloud provider - the paid tier, and the fallback when a local")
+    print("target cannot serve the request. Choose as many as you like:")
+    for index, (tid, label, url, key_env, model) in enumerate(CLOUD_PROVIDERS, 1):
+        print(f"    {index}) {label}")
+    custom_choice = len(CLOUD_PROVIDERS) + 1
+    none_choice = custom_choice + 1
+    print(f"    {custom_choice}) Custom router - any OpenAI-compatible endpoint")
+    print(f"    {none_choice}) None - local only")
+    print("    Comma-separated, e.g. 1,2 - the first one becomes the fallback.")
+    default_choice = str(none_choice)
+    raw = _ask(f"Choice(s) [{default_choice}]: ", default_choice)
 
-    print(f"\nEnter Cloud Fallback Model for {prov}:")
-    if prov == "openrouter":
-        print("  Popular examples:")
-        print("    - google/gemini-2.0-flash")
-        print("    - meta-llama/llama-3.3-70b-instruct")
-        print("    - anthropic/claude-3.5-haiku")
-    model_choice = input(f"Model [{def_model}]: ").strip() or def_model
+    chosen_tids = []
+    want_custom = False
+    want_none = False
+    for token in [t.strip().lower() for t in raw.split(",")]:
+        if not token:
+            continue
+        if token in ("none", str(none_choice)):
+            want_none = True
+        elif token in ("custom", str(custom_choice)):
+            want_custom = True
+        else:
+            try:
+                number = int(token)
+            except ValueError:
+                print(f"    -> ignoring '{token}': that is not one of the choices")
+                continue
+            if 1 <= number <= len(CLOUD_PROVIDERS):
+                tid = CLOUD_PROVIDERS[number - 1][0]
+                if tid not in chosen_tids:
+                    chosen_tids.append(tid)
+            else:
+                print(f"    -> ignoring '{token}': that is not one of the choices")
 
-    # Construct secondary identifier
-    secondary_slug = f"{prov}/{model_choice}"
+    if want_none and (chosen_tids or want_custom):
+        print("    -> 'none' cannot be combined with another choice, so no")
+        print("       cloud target will be written.")
+        chosen_tids, want_custom = [], False
 
-    # Update config structure
-    if "targets" not in cfg:
-        cfg["targets"] = {}
-    if "tiiny-ant" in cfg["targets"]:
-        cfg["targets"]["tiiny-ant"]["base_url"] = ant_ip
-    if "tiiny-octo" in cfg["targets"]:
-        cfg["targets"]["tiiny-octo"]["base_url"] = octo_ip
+    clouds = []
+    for tid in chosen_tids:
+        for provider_tid, label, url, key_env, def_model in CLOUD_PROVIDERS:
+            if provider_tid != tid:
+                continue
+            model = _ask(f"Model for {_provider_name(label)} [{def_model}]: ", def_model)
+            key = _ask(f"Env var holding the {_provider_name(label)} key "
+                       f"[{key_env}]: ", key_env)
+            clouds.append({"tid": tid, "label": label, "url": url,
+                           "key_env": key, "model": model})
+            print(f"    -> {tid} at {url}")
+    if want_custom:
+        # A custom router: anything OpenAI-compatible the reader runs.
+        url = _ask("Base URL of your router: ")
+        if url:
+            model = _ask("Model id for your router: ")
+            key = _ask("Env var holding the key (Enter if none): ")
+            clouds.append({"tid": "custom", "label": "Custom router",
+                           "url": url, "key_env": key, "model": model})
+            print(f"    -> custom at {url}")
+    if not clouds:
+        print("    -> no cloud target. Nothing will be paid for by accident.")
+    elif len(clouds) > 1:
+        print(f"    -> {len(clouds)} cloud providers. {clouds[0]['tid']} is the")
+        print("       automatic fallback when a local target cannot serve a")
+        print("       request; the others serve a request that names their")
+        print("       model, and any of them can be made the fallback.")
 
-    if "policy" not in cfg:
-        cfg["policy"] = {}
-    if "chat" not in cfg["policy"]:
-        cfg["policy"]["chat"] = {}
-    cfg["policy"]["chat"]["secondary"] = secondary_slug
+    # -- 4. write it ------------------------------------------------------
+    template = targets.get("tiiny-ant")
+    template = dict(template) if isinstance(template, dict) else {}
 
-    path.parent.mkdir(parents=True, exist_ok=True)
+    for tid, spec in targets.items():
+        if isinstance(spec, dict) and spec.get("kind") == "tiiny":
+            spec["enabled"] = False
+
+    for index, (name, url) in enumerate(appliances):
+        spec = targets.get(name)
+        if not isinstance(spec, dict):
+            spec = dict(template)
+            targets[name] = spec
+        spec["kind"] = "tiiny"
+        spec["enabled"] = True
+        spec["admin_url"] = url
+        spec["base_url"] = url.rstrip("/") + "/v1"
+        spec["key_env"] = ("TIINY_API_KEY" if index == 0
+                           else f"TIINY_API_KEY_{index + 1}")
+        spec["priority"] = 10 + index
+        spec["capabilities"] = list(APPLIANCE_CAPABILITIES)
+        spec["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+        # No keep_resident: that names a model the box may not have
+        # downloaded, and the gateway re-loads it on every reboot.
+        spec.pop("keep_resident", None)
+        spec["note"] = f"appliance {index + 1}"
+
+    for tid, label, url in LOCAL_SERVERS:
+        spec = targets.get(tid)
+        if isinstance(spec, dict):
+            spec["enabled"] = tid in enabled_local
+
+    for tid, label, url, key_env, def_model in CLOUD_PROVIDERS:
+        spec = targets.get(tid)
+        if isinstance(spec, dict):
+            spec["enabled"] = False
+    for index, cloud in enumerate(clouds):
+        tid = cloud["tid"]
+        spec = targets.get(tid)
+        if not isinstance(spec, dict):
+            spec = {"kind": "openai" if tid != "openrouter" else "openrouter",
+                    "priority": 60 + index, "capabilities": ["chat"], "models": []}
+            targets[tid] = spec
+        spec["kind"] = "openrouter" if tid == "openrouter" else "openai"
+        spec["base_url"] = cloud["url"]
+        spec["enabled"] = True
+        spec["priority"] = 60 + index
+        spec["capabilities"] = ["chat"]
+        if cloud["model"]:
+            spec["models"] = [cloud["model"]]
+        if cloud["key_env"]:
+            spec["key_env"] = cloud["key_env"]
+        else:
+            spec.pop("key_env", None)
+
+    # Policy: what serves chat, and what takes over when it cannot.
+    enabled_ids = [tid for tid, spec in targets.items()
+                   if isinstance(spec, dict) and spec.get("enabled", True)]
+    appliance_ids = [name for name, _ in appliances]
+    local_ids = [t for t in enabled_local if t in targets]
+    primary = appliance_ids[0] if appliance_ids else (local_ids[0] if local_ids else "")
+    policy = cfg.setdefault("policy", {})
+    chat = policy.setdefault("chat", {})
+    chat["primary"] = primary
+    chat["secondary"] = (f"{clouds[0]['tid']}/{clouds[0]['model']}"
+                         if clouds and clouds[0]["model"] else "")
+
+    # Defaults name a TARGET, not a model: the mesh resolves whatever
+    # that target can actually serve, and a pinned model id may not be
+    # downloaded on this box.
+    defaults = cfg.setdefault("defaults", {})
+    for capability in ("chat", "embedding", "asr", "image_gen"):
+        old = str(defaults.get(capability) or "")
+        old_target = old.split("/")[0] if "/" in old else old
+        for candidate in appliance_ids + local_ids:
+            spec = targets.get(candidate) or {}
+            caps = spec.get("capabilities") or []
+            if candidate == old_target or capability in caps:
+                defaults[capability] = candidate
+                break
+        else:
+            defaults.pop(capability, None)
+
+    cfg["_comment"] = [
+        "TiinyMesh configuration, written by `tiiny-mesh --setup`.",
+        "",
+        "A TARGET is an id, a base URL, an optional credential, and a kind:",
+        "",
+        "  kind: tiiny     an appliance. Its catalogue comes from the STORE",
+        "                   (GET /api/v1/models/online_models), not /v1/models,",
+        "                   because /v1/models lists only what is resident.",
+        "                   Has a lifecycle: download / start / stop.",
+        "  kind: openai    anything speaking OpenAI /v1. No lifecycle.",
+        "  kind: anthropic an Anthropic-style API.",
+        "",
+        "key_env is the NAME of an env var holding the credential. The value",
+        "is never written into this file - it is read from the environment",
+        "at call time, from your .env file or your shell.",
+        "",
+        "Scaling up: add a target, give it its own key_env, and switch it on",
+        "with \"enabled\": true. Scaling down: switch one off. The mesh",
+        "routes around a target that is switched off.",
+        "",
+        "Cloud targets are the paid tier, and you can enable more than one.",
+        "The first is the automatic fallback when a local target cannot",
+        "serve the request; the others serve a request that names their",
+        "model. Swap the fallback with POST /mesh/policy, or from the",
+        "Routing tab of the panel.",
+        "",
+        "Check what this resolves to with:",
+        "",
+        "    tiiny-mesh --check",
+    ]
+
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(cfg, fh, indent=2)
 
-    print(f"\nConfiguration saved to {path}")
-    print(f"  Primary: tiiny-octo / tiiny-ant")
-    print(f"  Cloud Secondary: {secondary_slug}")
-    print("Run `tiiny-mesh --check` to verify.")
+    # -- 5. say what was written -----------------------------------------
+    print(f"\nConfiguration saved to {path}\n")
+    print("  Targets enabled:")
+    for tid in enabled_ids:
+        spec = targets.get(tid) or {}
+        url = spec.get("base_url") or spec.get("admin_url") or ""
+        print(f"    {tid:16} {url}")
+    if not enabled_ids:
+        print("    (none - the mesh has nowhere to send a request yet)")
+    print("\n  Chat routing:")
+    print(f"    primary:   {chat.get('primary') or '(not set)'}")
+    print(f"    secondary: {chat.get('secondary') or '(not set - no fallback)'}")
+    if not chat.get("primary"):
+        print("    Nothing serves chat yet. Add a target and set")
+        print("    policy.chat.primary in this file.")
+    keys = [targets[t].get("key_env") for t in enabled_ids
+            if isinstance(targets.get(t), dict) and targets[t].get("key_env")]
+    if keys:
+        print("\n  Credentials: put the VALUES in your env file, never in here.")
+        for name in dict.fromkeys(keys):
+            print(f"    {name}=...")
+        print("    The file the mesh reads is ~/.hermes/.env by default")
+        print("    (TIINY_MESH_ENV points somewhere else).")
+    print("\nRun `tiiny-mesh --check` to see what the config resolves to.")
     return 0
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="tiiny-mesh",
-        description="OpenAI-compatible gateway across a local Tiiny appliance fleet.",
+        description="OpenAI-compatible gateway across your Tiiny appliances, "
+                    "local inference servers and cloud models.",
     )
     parser.add_argument("--config", default=None, help="path to the mesh config JSON")
     parser.add_argument("--check", action="store_true",
                         help="validate the config and print the resolved targets, then exit")
     parser.add_argument("--setup", action="store_true",
-                        help="interactive configuration wizard to choose appliances, cloud provider & model")
+                        help="interactive setup wizard: appliances, local servers and cloud providers (each optional)")
     parser.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8767, help="bind port (default: 8767)")
     args = parser.parse_args(argv)

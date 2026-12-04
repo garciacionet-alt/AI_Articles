@@ -137,3 +137,47 @@ def run_all():
 
 if __name__ == "__main__":
     run_all()
+
+
+def test_reading_a_config_does_not_load_the_whole_env_file(tmp_path, monkeypatch):
+    """Reading a mesh config must not pull the machine's secrets in.
+
+    The env file is where Hermes keeps every credential it has: a chat
+    bot token, a calendar client secret, a model-lab token, the
+    appliance keys. Loading the whole file into the process put all of
+    them into the mesh's environment, and from there into every process
+    that imported the mesh - including a test suite, where one leaked
+    key was enough to break an unrelated test.
+
+    The mesh loads the names it uses and the names the config names, and
+    nothing else.
+    """
+    import mesh as M
+
+    env = tmp_path / ".env"
+    env.write_text(
+        "TIINY_API_KEY=appliance-key\n"
+        "OPENROUTER_API_KEY=openrouter-key\n"
+        "TELEGRAM_BOT_TOKEN=not-the-meshes-business\n"
+        "GOOGLE_CALENDAR_CLIENT_SECRET=not-the-meshes-business-either\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TIINY_MESH_ENV", str(env))
+    for name in ("TIINY_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN",
+                 "GOOGLE_CALENDAR_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"targets": {
+        "appliance": {"kind": "tiiny", "base_url": "http://192.0.2.1/v1",
+                      "key_env": "TIINY_API_KEY", "models": ["m"]},
+        "cloud": {"kind": "openrouter", "base_url": "https://example.invalid/api/v1",
+                  "key_env": "OPENROUTER_API_KEY", "models": ["m2"]},
+    }}), encoding="utf-8")
+
+    M.Mesh.load(config)
+
+    assert os.environ.get("TIINY_API_KEY") == "appliance-key"
+    assert os.environ.get("OPENROUTER_API_KEY") == "openrouter-key"
+    assert "TELEGRAM_BOT_TOKEN" not in os.environ
+    assert "GOOGLE_CALENDAR_CLIENT_SECRET" not in os.environ

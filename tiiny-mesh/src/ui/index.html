@@ -2448,6 +2448,182 @@ input.control[type="password"] {
     background: rgba(4, 7, 14, .62);
     z-index: -1;
   }
+
+/* --------------------------------------------------------------- intro --- */
+/* The orientation card at the top of the first screen. A dropdown rather
+   than a permanent essay: the control panel is a daily instrument, and the
+   tour is one click away whenever it is wanted. */
+
+.intro {
+  margin-top: 0;
+}
+
+.intro-card {
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  background:
+    linear-gradient(180deg, var(--tm-accent-soft), transparent 58%),
+    var(--tm-surface);
+  padding-top: 0;
+  font-size: inherit;
+  color: inherit;
+  overflow: hidden;
+}
+
+.intro-card > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+}
+
+.intro-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.intro-card > summary:hover {
+  background: color-mix(in oklab, var(--tm-accent) 7%, transparent);
+}
+
+.intro-mark {
+  display: flex;
+  flex: none;
+  color: var(--tm-accent);
+}
+
+.intro-mark svg {
+  width: 18px;
+  height: 18px;
+}
+
+.intro-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.intro-title {
+  font-size: var(--tm-step-0);
+  font-weight: 640;
+  color: var(--tm-fg);
+}
+
+.intro-sub {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted);
+}
+
+.intro-toggle {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted);
+}
+
+.intro-toggle::before {
+  content: "Show";
+}
+
+.intro-toggle::after {
+  content: "\203A";
+  font-size: 15px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+.intro-card[open] .intro-toggle::before {
+  content: "Hide";
+}
+
+.intro-card[open] .intro-toggle::after {
+  transform: rotate(90deg);
+}
+
+.intro-body {
+  padding: 3px 15px 16px;
+  border-top: 1px solid var(--tm-border);
+}
+
+.intro-body h3 {
+  margin: 14px 0 5px;
+  font-size: var(--tm-step--1);
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--tm-accent);
+}
+
+.intro-body h3:first-child {
+  margin-top: 12px;
+}
+
+.intro-body p {
+  margin: 0;
+  font-size: var(--tm-step--1);
+  line-height: 1.62;
+  color: var(--tm-fg);
+}
+
+.intro-body ul {
+  margin: 0;
+  padding-left: 17px;
+}
+
+.intro-body li {
+  font-size: var(--tm-step--1);
+  line-height: 1.6;
+  color: var(--tm-fg);
+  margin-bottom: 5px;
+}
+
+.intro-body li:last-child {
+  margin-bottom: 0;
+}
+
+.intro-who {
+  font-weight: 640;
+  color: var(--tm-fg);
+}
+
+.intro-body code {
+  font-family: var(--tm-font-mono);
+  font-size: 11px;
+  background: var(--tm-surface-3);
+  border: 1px solid var(--tm-border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+.intro-body pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--tm-surface-3);
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius-sm);
+  overflow-x: auto;
+}
+
+.intro-body pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.intro-body .intro-note {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--tm-muted);
+}
 /* == end MESH_CSS == */
 </style>
 </head>
@@ -2528,6 +2704,60 @@ input.control[type="password"] {
     </div>
 
     <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
+    <section class="intro" aria-labelledby="h-intro">
+      <details class="intro-card">
+        <summary>
+          <span class="intro-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M12 16.5v-5"></path>
+              <path d="M12 7.8h.01"></path>
+            </svg>
+          </span>
+          <span class="intro-label">
+            <span class="intro-title" id="h-intro">What tiinyMesh does, and what TiinyMesh Router adds</span>
+            <span class="intro-sub">Runs on a laptop, one appliance, or a fleet</span>
+          </span>
+          <span class="intro-toggle" aria-hidden="true"></span>
+        </summary>
+        <div class="intro-body">
+          <h3>tiinyMesh &mdash; the control plane</h3>
+          <p>One OpenAI-compatible URL for every inference target you have &mdash; and &ldquo;every&rdquo; is however many that turns out to be. A Tiiny appliance, or a fleet of them; any local server that speaks the OpenAI API (Ollama, LM Studio, Off Grid AI); one or more cloud APIs (OpenRouter, MiniMax, OpenAI, Anthropic, or any OpenAI-compatible router you run yourself); or none of the above yet. The mesh keeps one catalogue of what each target can actually serve, loads a model on demand and hands the device back afterwards, and reserves the appliances &mdash; the one thing that is genuinely scarce &mdash; so two agents cannot claim the same box at once. Local servers and cloud APIs are not finite, so the mesh does not pretend to lock them. Standard library only, Python 3.9 and up. This dashboard is its control panel, and the API behind it is the one the router calls.</p>
+
+          <h3>TiinyMesh Router &mdash; the routing table</h3>
+          <p>A tier table and two command line tools. Each tier names one model, its context length and, for a model that lives on an appliance, the NPU share it needs, with fallbacks behind it. The router decides <em>what</em> to run; the mesh decides <em>where</em> it can run, and the mesh&rsquo;s catalogue spans every backend it knows &mdash; an appliance, a model on your own machine, or a cloud model such as <code>openrouter/openai/gpt-4o</code>. A tier is therefore never limited to Tiiny hardware. <code>tiiny-route</code> says where a goal goes; <code>tiiny-ctl</code> says what each appliance is running, loads what it needs, and takes the lock that keeps other agents off it. Python 3.9 and up, no dependencies.</p>
+
+          <h3>Start with what you have</h3>
+          <ul>
+            <li><span class="intro-who">No Tiiny at all</span> &mdash; install the mesh and point it at Ollama, LM Studio or Off Grid AI, or at nothing but a cloud key. A laptop running a small local model is a working mesh: an embedding model on a CPU is enough to give an agent real semantic recall over its own history.</li>
+            <li><span class="intro-who">One Tiiny</span> &mdash; one box is a complete mesh. It is also the scarce resource, so the mesh reserves it, loads models on demand, and refuses a second agent while one holds it.</li>
+            <li><span class="intro-who">Two or more</span> &mdash; the config grows by one target each time and nothing else changes. The catalogue grows with it, the router spreads work across the boxes, and the mesh arbitrates who gets what.</li>
+            <li><span class="intro-who">A mix</span> &mdash; the mesh treats an appliance and a local server as the same kind of thing: a target with a catalogue. Embed on the laptop, chat on the box, fall back to the cloud only when it must.</li>
+          </ul>
+          <p class="intro-note">The setup wizard takes any number of appliances, any combination of the local servers it finds, and as many cloud providers as you want to pay for. The first cloud provider becomes the automatic fallback; the rest are there for a request that names their model, and you can promote any of them in the Routing tab.</p>
+
+          <h3>On their own</h3>
+          <ul>
+            <li><span class="intro-who">The mesh alone</span> is a gateway and a control panel. Point any OpenAI-compatible client at <code>http://127.0.0.1:8767</code> and every target sits behind one URL. No router involved.</li>
+            <li><span class="intro-who">The router alone</span> is a table and two commands. It maps a goal to a tier and a model, and holds a box with a local lock file. It does not need a mesh running.</li>
+          </ul>
+
+          <h3>Together</h3>
+          <p>The router decides which model and which box; the mesh knows which boxes are free right now, which are held, and what each target can actually serve. So a delegated batch lands on something that can run the model and that nobody else is using &mdash; and if another agent takes the box first, the mesh refuses the hold and the router moves to the next candidate instead of colliding. The choice is made against live state, not a table written on another day.</p>
+
+          <h3>Install the mesh</h3>
+          <pre><code>pip install "tiiny-mesh @ git+https://github.com/garciacionet-alt/AI_Articles.git#subdirectory=tiiny-mesh"
+tiiny-mesh --setup        # choose your appliances, local servers and cloud providers</code></pre>
+          <p class="intro-note">The wizard writes the config for you, and an appliance is not required &mdash; a config holding one local server is already a complete mesh. <code>tiiny-mesh doctor --add ollama --write</code> adds a local server later. Not on PyPI yet, so it installs straight from the repository. Python 3.9 or newer, and it pulls in no dependencies.</p>
+
+          <h3>Install the router</h3>
+          <pre><code>pip install "tiiny-mesh-router @ git+https://github.com/garciacionet-alt/AI_Articles.git#subdirectory=tiiny-model-routing"
+tiiny-route --all</code></pre>
+          <p class="intro-note">Also not on PyPI yet. Python 3.9 or newer, no dependencies, and it works without a mesh running.</p>
+        </div>
+      </details>
+    </section>
+
     <section class="section" aria-labelledby="h-totals">
       <div class="section-head">
         <h2 id="h-totals">Mesh at a glance</h2>
@@ -3044,7 +3274,7 @@ input.control[type="password"] {
   }
 
   // A short, human name for a target, taken from its own note:
-  // "TinyAnt - the pinned vault box. ..." -> "TinyAnt".
+  // "Box A - the pinned vault box. ..." -> "Box A".
   function shortName(t) {
     var note = String((t && t.note) || "");
     var s = note.split(/[.:;]/)[0];
@@ -5834,7 +6064,7 @@ input.control[type="password"] {
     "h-totals": {
       title: "Mesh at a glance",
       purpose: "One glance that answers whether the mesh is working, before you read anything else.",
-      how: "The gateway polls every target's health and model endpoint, and a separate sampler polls the appliances' live NPU state every 5 seconds. These counts are merged from those two polls and the whole panel refreshes every 15 seconds.",
+      how: "The gateway polls every target's health and model endpoint, and a separate sampler polls each appliance's live NPU state every 5 seconds - appliances only, so a mesh with none has nothing to sample. These counts are merged from those two polls and the whole panel refreshes every 15 seconds.",
       choices: [
         "None here - this section is read-only.",
         "Use the tabs to the right for anything you can change."
@@ -5846,10 +6076,10 @@ input.control[type="password"] {
     },
     "h-amc": {
       title: "AMC Health",
-      purpose: "Watch the host-side services that back agent memory, without taking an appliance's NPU.",
-      how: "Three probes. Engraphis reads the memory database directly. Obsidian checks the vault path. The replicated-filesystem probe checks that the files are present and materialised locally - a sync client that is asleep still has the files, so this measures what a reader would actually see rather than whether a daemon is running.",
+      purpose: "Optional: watch the host-side services that back agent memory, without taking an appliance's NPU.",
+      how: "Three probes, and all three are optional. Engraphis reads the memory database directly. Obsidian checks the vault path. The replicated-filesystem probe checks that the files are present and materialised locally - a sync client that is asleep still has the files, so this measures what a reader would actually see rather than whether a daemon is running. A machine that runs none of them reports them as not configured, and the mesh routes either way.",
       choices: [
-        "Point the mesh at your vault and replicated paths in the config file.",
+        "Point the mesh at your vault and replicated paths in the config file - if you have them.",
         "Open the AMC README from the docs link."
       ],
       impact: [
@@ -5875,7 +6105,7 @@ input.control[type="password"] {
     "h-targets": {
       title: "Targets",
       purpose: "Every inference target in one place - health, memory, and what each one is allowed to serve.",
-      how: "One card per target. The dot is health. The memory meter is how much of an appliance's NPU pool the resident models have allocated. The load line is the live sampler - whether a box is computing right now. Two counts are shown because they answer different questions: routable is how many models the mesh will actually send chat to, offered is how many the target itself has. For a cloud target, offered is the provider's own catalogue, which is usually far larger than the allow-list you configured.",
+      how: "One card per target. The dot is health. The memory meter is how much of an appliance's NPU pool the resident models have allocated, and only an appliance has one. The load line is the live sampler - whether an appliance is computing right now - and only an appliance has one either. Two counts are shown because they answer different questions: routable is how many models the mesh will actually send chat to, offered is how many the target itself has. For a cloud target, offered is the provider's own catalogue, which is usually far larger than the allow-list you configured.",
       choices: [
         "Browse the models a target offers.",
         "Open the README for the API and config reference."
@@ -5900,8 +6130,8 @@ input.control[type="password"] {
     },
     "h-cloud": {
       title: "Cloud Subscriptions and Quotas",
-      purpose: "See how much paid inference is left, before a run hits the wall.",
-      how: "Two independent readings. The MiniMax card reads your plan quota from the provider. The OpenRouter card reads your account balance, and separately the daily budget on the API key you configured - those are different numbers, and a single key can be capped well below the account balance.",
+      purpose: "See how much paid inference is left, before a run hits the wall. A mesh with no cloud provider has nothing to read here.",
+      how: "Two independent readings, one card per provider. The MiniMax card reads your plan quota from MiniMax. The OpenRouter card reads your account balance, and separately the daily budget on the API key you configured - those are different numbers, and a single key can be capped well below the account balance. A provider you did not configure has no card, and no card is not an error.",
       choices: [
         "Refresh the readings.",
         "Change the key or the plan in the config file."
@@ -5927,7 +6157,7 @@ input.control[type="password"] {
     "h-resv": {
       title: "Reservations",
       purpose: "Who holds which Tiiny, and for how much longer.",
-      how: "A reservation is a time window on a named box, held by an owner for a stated purpose. While it holds, the mesh refuses to route other work there. A booking can cover both boxes, and then both are held - the mesh will not quietly keep only one.",
+      how: "A reservation is a time window on a named box, held by an owner for a stated purpose. While it holds, the mesh refuses to route other work there. A booking can cover more than one box, and then all of them are held - the mesh will not quietly keep only one.",
       choices: [
         "Reserve and release from this panel, or from the API or the tiiny-reserve command.",
         "Set who you are acting as, so a hold has an owner and only that owner can release it.",
@@ -5943,7 +6173,7 @@ input.control[type="password"] {
     "h-week": {
       title: "Week",
       purpose: "See the week as a schedule, so a cron pipeline and a person do not collide.",
-      how: "Each booking is drawn in the day it starts, at the hour it starts, coloured by the box it holds. The red line is now. A booking that spans both boxes is marked with both colours.",
+      how: "Each booking is drawn in the day it starts, at the hour it starts, coloured by the box it holds. The red line is now. A booking that spans more than one box is marked with each of their colours.",
       choices: [
         "Move between weeks.",
         "Create bookings through the API."

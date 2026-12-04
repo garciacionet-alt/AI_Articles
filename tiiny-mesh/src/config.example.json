@@ -106,7 +106,7 @@
           "enable_thinking": false
         }
       },
-      "note": "the vault box. This is the minimum: one Tiiny is a working mesh."
+      "note": "the first appliance. One Tiiny is a working mesh."
     },
     "tiiny-octo": {
       "kind": "tiiny",
@@ -155,7 +155,7 @@
           "enable_thinking": false
         }
       },
-      "note": "Off Grid AI Desktop on this Mac. Switched off by default - nothing is listening on 7878 unless you start it. Set \"enabled\": true to use it.",
+      "note": "Off Grid AI Desktop, on the machine running the mesh. Switched off by default - nothing is listening on 7878 unless you start it. Set \"enabled\": true to use it.",
       "enabled": false
     },
     "ollama": {

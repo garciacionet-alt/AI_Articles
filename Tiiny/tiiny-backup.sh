@@ -21,9 +21,9 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-RESTIC=/home/tiiny/bin/restic
+RESTIC="$HOME/bin/restic"
 REPO=/media/Cdrive/restic-repo
-PWFILE=/home/tiiny/.restic-password
+PWFILE="$HOME/.restic-password"
 # If restic cannot create its cache under /root, keep the cache on the
 # USB drive instead.
 CACHE_DIR=/media/Cdrive/restic-cache
@@ -33,7 +33,7 @@ CACHE_DIR=/media/Cdrive/restic-cache
 mountpoint -q /media/Cdrive || { echo "/media/Cdrive is not mounted"; exit 1; }
 
 # --- Model manifest (what to re-pull after a recovery) ---
-MANIFEST_DIR=/home/tiiny/backup-manifest
+MANIFEST_DIR="$HOME/backup-manifest"
 mkdir -p "$MANIFEST_DIR"
 STAMP=$(date +%Y-%m-%dT%H%M%S%z)
 {
@@ -62,11 +62,11 @@ fi
   --exclude /data/backend/tiiny_model_data \
   --exclude /data/raw_data/upgrade/os_blobs \
   --exclude /data/raw_data/upgrade/image-cache \
-  --exclude /home/tiiny/.cache \
+  --exclude "$HOME/.cache" \
   /data/backend \
   /data/docker/volumes \
   /data/raw_data/upgrade \
-  /home/tiiny
+  $HOME
 
 # --- Verify ---
 "$RESTIC" --repo "$REPO" --password-file "$PWFILE" --cache-dir "$CACHE_DIR" snapshots --latest 1

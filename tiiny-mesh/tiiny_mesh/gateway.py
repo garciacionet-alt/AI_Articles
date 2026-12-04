@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """TiinyMesh gateway: one OpenAI-compatible endpoint for every target.
 
-This is the piece that makes the estate usable. The panel's own gateway
-serves one device; this serves all of them:
+This is the piece that makes the whole fleet usable. The panel's own
+gateway serves one device; this serves all of them:
 
     POST /v1/chat/completions   -> routed by model id
     GET  /v1/models              -> the merged catalogue, one row per model

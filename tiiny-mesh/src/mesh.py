@@ -2,8 +2,8 @@
 
 The panel we forked is built around a single Tiiny: `device.resolve()` returns
 one address and one key, and everything downstream assumes one NPU pool, one
-model store and one device's worth of admin routes. the author's estate is not that:
-two appliances, a Mac-side gateway (OGAD or LM Studio) and cloud providers.
+model store and one device's worth of admin routes. A fleet is not that:
+several appliances, a Mac-side gateway (OGAD or LM Studio) and cloud providers.
 
 This module is the seam. Every target becomes the same three things:
 
@@ -39,15 +39,58 @@ ENV_FILE = Path(os.environ.get("TIINY_MESH_ENV",
 TIMEOUT = 20
 
 
-def load_env(path: os.PathLike | str = ENV_FILE) -> None:
-    """Read the Hermes env file into the process environment.
+#: The names the mesh may read for itself out of the env file. The env
+#: file is a general-purpose secret store - a chat bot token, a calendar
+#: client secret, a browser proxy, a model-lab token - and loading all of
+#: it put every one of those into the mesh's environment, and from there
+#: into every process that imported the mesh. The mesh loads the names it
+#: uses, plus whatever the config names, and nothing else.
+MESH_ENV_NAMES = (
+    "TIINY_MESH_KEY",
+    "TIINY_MESH_KEY_FILE",
+    "TIINY_MESH_URL",
+    "TIINY_MESH_HOST",
+    "TIINY_API_KEY",
+    "TIINY_BASE_URL",
+    "MINIMAX_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OPENROUTER_KEY",
+    "OPENROUTER_MANAGEMENT_KEY",
+)
+
+
+def default_config_path() -> Path:
+    """The mesh config path, read now rather than at import.
+
+    TIINY_MESH_CONFIG is a setting, not a constant: a reader who exports
+    it after the module is loaded expects it to be honoured.
+    """
+    return Path(os.environ.get("TIINY_MESH_CONFIG",
+                                str(Path.home() / ".hermes" / "mesh" / "config.json")))
+
+
+def default_env_path() -> Path:
+    """The env file the credentials are read from, read now."""
+    return Path(os.environ.get("TIINY_MESH_ENV",
+                                str(Path.home() / ".hermes" / ".env")))
+
+
+def load_env(path: os.PathLike | str | None = None,
+             names: Iterable[str] | None = None) -> None:
+    """Read the named credentials from the Hermes env file into the process
+    environment.
 
     Credentials live in ~/.hermes/.env and nowhere else. A service that
     wants a target's key has to load them the way Hermes does - by name,
     never by value. Existing environment variables win, so an explicit
     export always overrides the file.
+
+    Only the names asked for are loaded: the mesh's own by default, plus
+    whatever the caller adds. Loading the whole file is how a gateway ends
+    up holding somebody's calendar secret.
     """
-    p = Path(path).expanduser()
+    wanted = set(MESH_ENV_NAMES if names is None else names)
+    p = Path(path if path is not None else default_env_path()).expanduser()
     if not p.exists():
         return
     try:
@@ -57,7 +100,7 @@ def load_env(path: os.PathLike | str = ENV_FILE) -> None:
                 continue
             name, value = line.split("=", 1)
             name = name.strip()
-            if name and name not in os.environ:
+            if name and name in wanted and name not in os.environ:
                 os.environ[name] = value.strip().strip('"').strip("'")
     except OSError:
         pass
@@ -177,7 +220,7 @@ def _ssl_context():
 _SSL = _ssl_context()
 
 # A thinking model that exhausts its budget returns empty content and a
-# populated reasoning channel. Measured on TiinyOcto: gpt-oss-20b always
+# populated reasoning channel. Measured on one appliance: gpt-oss-20b always
 # reasons (chat_template_kwargs does not apply to it) and returns nothing
 # at max_tokens=64, but answers normally at 512. The Qwen family accepts
 # enable_thinking=false and never needs the extra room.
@@ -643,16 +686,22 @@ class Mesh:
 
     # -- construction ----------------------------------------------------
     @classmethod
-    def load(cls, path: os.PathLike | str = DEFAULT_CONFIG) -> "Mesh":
-        p = Path(path).expanduser()
+    def load(cls, path: os.PathLike | str | None = None) -> "Mesh":
+        p = Path(path if path is not None else default_config_path()).expanduser()
         if not p.exists():
             raise FileNotFoundError(f"no mesh config at {p}")
-        load_env()
         try:
             raw = json.loads(p.read_text())
         except json.JSONDecodeError as e:
             raise ValueError(
                 f"the mesh config at {p} is not valid JSON: {e}") from None
+        # Load the credentials this config names, plus the mesh's own. Not
+        # the whole env file - see load_env.
+        wanted = set(MESH_ENV_NAMES)
+        for spec in (raw.get("targets") or {}).values():
+            if isinstance(spec, dict) and spec.get("key_env"):
+                wanted.add(str(spec["key_env"]))
+        load_env(names=wanted)
         targets = []
         disabled: list[str] = []
         for tid, spec in (raw.get("targets") or {}).items():
@@ -1441,7 +1490,7 @@ class Mesh:
 
         # A reservation can be the reason there is no target. Saying so is
         # the difference between an agent that waits and one that gives up:
-        # "tiiny-ant is reserved by pax for 240s" is actionable, and
+        # "tiiny-ant is reserved by another-agent for 240s" is actionable, and
         # "no target serves model" is not.
         blocked = self._blocked_by_reservation(want)
         if blocked:

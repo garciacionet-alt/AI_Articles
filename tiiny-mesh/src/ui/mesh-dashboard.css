@@ -2420,3 +2420,179 @@ input.control[type="password"] {
     background: rgba(4, 7, 14, .62);
     z-index: -1;
   }
+
+/* --------------------------------------------------------------- intro --- */
+/* The orientation card at the top of the first screen. A dropdown rather
+   than a permanent essay: the control panel is a daily instrument, and the
+   tour is one click away whenever it is wanted. */
+
+.intro {
+  margin-top: 0;
+}
+
+.intro-card {
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  background:
+    linear-gradient(180deg, var(--tm-accent-soft), transparent 58%),
+    var(--tm-surface);
+  padding-top: 0;
+  font-size: inherit;
+  color: inherit;
+  overflow: hidden;
+}
+
+.intro-card > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+}
+
+.intro-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.intro-card > summary:hover {
+  background: color-mix(in oklab, var(--tm-accent) 7%, transparent);
+}
+
+.intro-mark {
+  display: flex;
+  flex: none;
+  color: var(--tm-accent);
+}
+
+.intro-mark svg {
+  width: 18px;
+  height: 18px;
+}
+
+.intro-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.intro-title {
+  font-size: var(--tm-step-0);
+  font-weight: 640;
+  color: var(--tm-fg);
+}
+
+.intro-sub {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted);
+}
+
+.intro-toggle {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted);
+}
+
+.intro-toggle::before {
+  content: "Show";
+}
+
+.intro-toggle::after {
+  content: "\203A";
+  font-size: 15px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+.intro-card[open] .intro-toggle::before {
+  content: "Hide";
+}
+
+.intro-card[open] .intro-toggle::after {
+  transform: rotate(90deg);
+}
+
+.intro-body {
+  padding: 3px 15px 16px;
+  border-top: 1px solid var(--tm-border);
+}
+
+.intro-body h3 {
+  margin: 14px 0 5px;
+  font-size: var(--tm-step--1);
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--tm-accent);
+}
+
+.intro-body h3:first-child {
+  margin-top: 12px;
+}
+
+.intro-body p {
+  margin: 0;
+  font-size: var(--tm-step--1);
+  line-height: 1.62;
+  color: var(--tm-fg);
+}
+
+.intro-body ul {
+  margin: 0;
+  padding-left: 17px;
+}
+
+.intro-body li {
+  font-size: var(--tm-step--1);
+  line-height: 1.6;
+  color: var(--tm-fg);
+  margin-bottom: 5px;
+}
+
+.intro-body li:last-child {
+  margin-bottom: 0;
+}
+
+.intro-who {
+  font-weight: 640;
+  color: var(--tm-fg);
+}
+
+.intro-body code {
+  font-family: var(--tm-font-mono);
+  font-size: 11px;
+  background: var(--tm-surface-3);
+  border: 1px solid var(--tm-border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+.intro-body pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--tm-surface-3);
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius-sm);
+  overflow-x: auto;
+}
+
+.intro-body pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.intro-body .intro-note {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--tm-muted);
+}

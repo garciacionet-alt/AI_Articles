@@ -17,7 +17,17 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-ENV_FILE = Path(os.environ.get("TIINY_MESH_ENV", str(Path.home() / ".hermes" / ".env")))
+def _env_file() -> Path:
+    """The env file, read now rather than at import.
+
+    TIINY_MESH_ENV is a setting. A reader - or a test - that points it
+    somewhere else after the module is loaded expects to be obeyed.
+    """
+    return Path(os.environ.get("TIINY_MESH_ENV",
+                                str(Path.home() / ".hermes" / ".env")))
+
+
+ENV_FILE = _env_file()
 DEFAULT_REGISTRY_DIR = Path(os.environ.get("TIINY_DEVICES_DIR", str(Path.home() / ".hermes" / "tiiny-devices")))
 
 # Built-in inventory for the dual-device estate
@@ -84,7 +94,7 @@ def _read_env_var(name: str, env_file: Path | None = None) -> str:
     if val:
         return val.strip('"').strip("'")
     if env_file is None:
-        return _value_from_file(name, ENV_FILE)
+        return _value_from_file(name, _env_file())
     return ""
 
 

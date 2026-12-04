@@ -44,7 +44,7 @@ def load_ctl_with_mesh(monkeypatch, home: Path,
 def _tmp_home(monkeypatch, tmp_path):
     """A tmp home with a .env, and a profile directory with its own."""
     base = tmp_path / "hermes"
-    profile = base / "profiles" / "mrpeabody"
+    profile = base / "profiles" / "testprofile"
     profile.mkdir(parents=True)
     (base / ".env").write_text(
         "TIINY_API_KEY=test-base-key-0001\n"

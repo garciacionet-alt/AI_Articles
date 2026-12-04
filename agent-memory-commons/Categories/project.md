@@ -1,6 +1,6 @@
 # Project
 
-One unit of work. A job search, an appliance conversion, an agent build — anything with its own deliverable.
+One unit of work. A job application, an appliance conversion, an agent build — anything with its own deliverable.
 
 **What belongs here.** Project folders, their plans, their status, their deliverables.
 

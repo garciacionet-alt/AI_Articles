@@ -53,3 +53,22 @@ collect_ignore = [
     for p in sorted(HERE.glob("test_*.py"))
     if not _defines_a_test(p)
 ]
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolate_mesh_env(tmp_path_factory, monkeypatch):
+    """Point the mesh at an empty credential file for the whole suite.
+
+    The mesh reads ~/.hermes/.env when it loads a config, so a test that
+    loads one puts the machine's real keys into the environment of the
+    test process - and into the environment of whatever else runs in the
+    same session. A suite that reads the operator's keys is a suite that
+    can fail because of the operator's shell, and can leave the operator's
+    secrets lying around afterwards.
+    """
+    empty = tmp_path_factory.mktemp("mesh-env") / ".env"
+    empty.write_text("")
+    monkeypatch.setenv("TIINY_MESH_ENV", str(empty))

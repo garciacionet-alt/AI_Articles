@@ -50,7 +50,7 @@ KNOWN_LOCAL = (
         "priority": 20,
         "capabilities": ["chat", "embedding", "tts", "asr", "image_gen", "vision"],
         "note": "OffGrid AI Desktop on this machine.",
-        "why": "Adds local chat, image and speech models alongside the Tiiny boxes.",
+        "why": "Adds local chat, image and speech models on this machine.",
     },
     {
         "id": "ollama",
@@ -73,7 +73,7 @@ KNOWN_LOCAL = (
         "capabilities": ["chat", "embedding", "vision"],
         "note": "LM Studio - the specialist tier: the models nothing else has.",
         "note_enabled": True,
-        "why": "Adds whatever models you have loaded that the Tiiny boxes do not.",
+        "why": "Adds whatever models you have loaded, when the other targets do not have them.",
     },
 )
 
@@ -297,7 +297,7 @@ def main(argv=None) -> int:
                         help="print the report as JSON")
     args = parser.parse_args(argv)
 
-    config_path = Path(args.config).expanduser() if args.config else Path(M.DEFAULT_CONFIG)
+    config_path = Path(args.config).expanduser() if args.config else M.default_config_path()
     if not config_path.exists():
         print(f"no mesh config at {config_path}")
         print("copy config.example.json to config.json and edit it")

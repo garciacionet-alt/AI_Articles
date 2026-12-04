@@ -24,7 +24,7 @@ On macOS, in Terminal:
 ln -s "<path to your OpenHuman projects folder>" ~/Desktop/OpenHuman-Projects
 ```
 
-> **Where is the projects folder?** It's the agent's workspace root. On this setup it lives under iCloud Drive (e.g. `~/Library/Mobile Documents/com~apple~CloudDocs/OpenHuman/projects/`). Confirm the exact path by asking your agent for its working directory.
+> **Where is the projects folder?** It's the agent's workspace root. On this setup it lives under iCloud Drive (e.g. `~/Library/Documents/clouddocs/<vault>/projects/`). Confirm the exact path by asking your agent for its working directory.
 
 ### 2. Install the docx skill
 

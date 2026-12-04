@@ -358,7 +358,7 @@
   }
 
   // A short, human name for a target, taken from its own note:
-  // "TinyAnt - the pinned vault box. ..." -> "TinyAnt".
+  // "Box A - the pinned vault box. ..." -> "Box A".
   function shortName(t) {
     var note = String((t && t.note) || "");
     var s = note.split(/[.:;]/)[0];
@@ -3148,7 +3148,7 @@
     "h-totals": {
       title: "Mesh at a glance",
       purpose: "One glance that answers whether the mesh is working, before you read anything else.",
-      how: "The gateway polls every target's health and model endpoint, and a separate sampler polls the appliances' live NPU state every 5 seconds. These counts are merged from those two polls and the whole panel refreshes every 15 seconds.",
+      how: "The gateway polls every target's health and model endpoint, and a separate sampler polls each appliance's live NPU state every 5 seconds - appliances only, so a mesh with none has nothing to sample. These counts are merged from those two polls and the whole panel refreshes every 15 seconds.",
       choices: [
         "None here - this section is read-only.",
         "Use the tabs to the right for anything you can change."
@@ -3160,10 +3160,10 @@
     },
     "h-amc": {
       title: "AMC Health",
-      purpose: "Watch the host-side services that back agent memory, without taking an appliance's NPU.",
-      how: "Three probes. Engraphis reads the memory database directly. Obsidian checks the vault path. The replicated-filesystem probe checks that the files are present and materialised locally - a sync client that is asleep still has the files, so this measures what a reader would actually see rather than whether a daemon is running.",
+      purpose: "Optional: watch the host-side services that back agent memory, without taking an appliance's NPU.",
+      how: "Three probes, and all three are optional. Engraphis reads the memory database directly. Obsidian checks the vault path. The replicated-filesystem probe checks that the files are present and materialised locally - a sync client that is asleep still has the files, so this measures what a reader would actually see rather than whether a daemon is running. A machine that runs none of them reports them as not configured, and the mesh routes either way.",
       choices: [
-        "Point the mesh at your vault and replicated paths in the config file.",
+        "Point the mesh at your vault and replicated paths in the config file - if you have them.",
         "Open the AMC README from the docs link."
       ],
       impact: [
@@ -3189,7 +3189,7 @@
     "h-targets": {
       title: "Targets",
       purpose: "Every inference target in one place - health, memory, and what each one is allowed to serve.",
-      how: "One card per target. The dot is health. The memory meter is how much of an appliance's NPU pool the resident models have allocated. The load line is the live sampler - whether a box is computing right now. Two counts are shown because they answer different questions: routable is how many models the mesh will actually send chat to, offered is how many the target itself has. For a cloud target, offered is the provider's own catalogue, which is usually far larger than the allow-list you configured.",
+      how: "One card per target. The dot is health. The memory meter is how much of an appliance's NPU pool the resident models have allocated, and only an appliance has one. The load line is the live sampler - whether an appliance is computing right now - and only an appliance has one either. Two counts are shown because they answer different questions: routable is how many models the mesh will actually send chat to, offered is how many the target itself has. For a cloud target, offered is the provider's own catalogue, which is usually far larger than the allow-list you configured.",
       choices: [
         "Browse the models a target offers.",
         "Open the README for the API and config reference."
@@ -3214,8 +3214,8 @@
     },
     "h-cloud": {
       title: "Cloud Subscriptions and Quotas",
-      purpose: "See how much paid inference is left, before a run hits the wall.",
-      how: "Two independent readings. The MiniMax card reads your plan quota from the provider. The OpenRouter card reads your account balance, and separately the daily budget on the API key you configured - those are different numbers, and a single key can be capped well below the account balance.",
+      purpose: "See how much paid inference is left, before a run hits the wall. A mesh with no cloud provider has nothing to read here.",
+      how: "Two independent readings, one card per provider. The MiniMax card reads your plan quota from MiniMax. The OpenRouter card reads your account balance, and separately the daily budget on the API key you configured - those are different numbers, and a single key can be capped well below the account balance. A provider you did not configure has no card, and no card is not an error.",
       choices: [
         "Refresh the readings.",
         "Change the key or the plan in the config file."
@@ -3241,7 +3241,7 @@
     "h-resv": {
       title: "Reservations",
       purpose: "Who holds which Tiiny, and for how much longer.",
-      how: "A reservation is a time window on a named box, held by an owner for a stated purpose. While it holds, the mesh refuses to route other work there. A booking can cover both boxes, and then both are held - the mesh will not quietly keep only one.",
+      how: "A reservation is a time window on a named box, held by an owner for a stated purpose. While it holds, the mesh refuses to route other work there. A booking can cover more than one box, and then all of them are held - the mesh will not quietly keep only one.",
       choices: [
         "Reserve and release from this panel, or from the API or the tiiny-reserve command.",
         "Set who you are acting as, so a hold has an owner and only that owner can release it.",
@@ -3257,7 +3257,7 @@
     "h-week": {
       title: "Week",
       purpose: "See the week as a schedule, so a cron pipeline and a person do not collide.",
-      how: "Each booking is drawn in the day it starts, at the hour it starts, coloured by the box it holds. The red line is now. A booking that spans both boxes is marked with both colours.",
+      how: "Each booking is drawn in the day it starts, at the hour it starts, coloured by the box it holds. The red line is now. A booking that spans more than one box is marked with each of their colours.",
       choices: [
         "Move between weeks.",
         "Create bookings through the API."
