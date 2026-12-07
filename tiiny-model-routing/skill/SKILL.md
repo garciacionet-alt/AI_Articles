@@ -123,7 +123,7 @@ Hermes config — no mesh change:
    and the device key otherwise. Detect by URL (`127.0.0.1:8767`), not by
    guessing from the key's shape.
 3. **Id normalisation** — `/v1/models` on the mesh returns qualified ids
-   (`tiiny-ant/Qwen/Qwen3.6-35B-A3B`) plus a bare `model_id` field. The
+   (`tiiny-a/Qwen/Qwen3.6-35B-A3B`) plus a bare `model_id` field. The
    tier table holds bare ids. Record **both** in `resident_models()`, or
    every tier reads as "not loaded" and the router silently degrades to
    the generalist.
@@ -515,7 +515,7 @@ alone could serve is refused with the holder's name and the time left.
 ```bash
 tiiny-reserve --list                              # what is free, who has what
 tiiny-reserve --any --for 20m --task "reindex"    # take a free box
-tiiny-reserve --device tiiny-ant --minutes 30     # take a named box
+tiiny-reserve --device tiiny-a --minutes 30     # take a named box
 tiiny-reserve --release <id>                      # give it back early
 ```
 
@@ -623,7 +623,7 @@ in the mesh: the `borrow`/`unborrow` pair (`mesh.py`) snapshots `was_resident`,
 loads an on-demand model on a Tiiny, serves, then restores — during that window
 the resident specialist is gone; and any route whose `policy` entry points at a
 Tiiny will trigger it. Read `policy` before a long run: an `image_gen` primary
-of `tiiny-octo`, an `embedding` secondary of `tiiny-ant/...`, or a `chat`
+of `tiiny-b`, an `embedding` secondary of `tiiny-a/...`, or a `chat`
 secondary on the other box are each an eviction waiting for one request.
 
 - **`ensure` replaces it.** Before delegating, make the model resident:
@@ -912,7 +912,7 @@ hand the human a script for it (see the pitfall below).
   never a pinned string.
 
 - **A device's display name is not its identity.** A Tiiny was "Tiiny
-  Pocket" until it was renamed "Box A" in the desktop app, and the CLI
+  Pocket" until it was renamed "Tiiny A" in the desktop app, and the CLI
   scan, the device's own `device_name` and the account view each showed a
   different string. Key every record, lock, plan and provider on the
   **device ID** (`TNYM…`) and treat the name as a label.
@@ -991,7 +991,7 @@ hand the human a script for it (see the pitfall below).
   backend is the part that must load.
 
 - **Two boxes means one child per box, pinned by name — not by hope.** The
-  `box` task parameter (`"ant"` | `"octo"`) selects the appliance. Without it
+  `box` task parameter (`"a"` | `"b"`) selects the appliance. Without it
   both children can land on the same box and starve each other, and the
   failure is a **hang**, not an error, so it looks like slow progress. Two
   boxes are two free streams; use both, one child each. An unknown `box`
@@ -1001,7 +1001,7 @@ hand the human a script for it (see the pitfall below).
   after deploying one.** The delegate_task schema is built from the active
   backend's declared task parameters at session start. A session started
   before the plugin was deployed sees the OLD parameter set and will route
-  a `box="ant"` task to whichever box it can reach. The symptom is a
+  a `box="a"` task to whichever box it can reach. The symptom is a
   correct-looking run with both children on one box; the evidence is the
   route label and the delegation manifest's `provider` field, not the
   child's report.

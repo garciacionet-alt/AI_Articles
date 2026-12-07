@@ -1,3 +1,12 @@
+---
+type: handoff
+status: draft
+categories:
+  - "[[handoff]]"
+category: handoff
+updated: {{date:YYYY-MM-DD}}
+---
+
 # {title}
 
 A cross-agent hand-off. What was done, what it produced, and what the next agent needs to do.

@@ -1,3 +1,14 @@
+---
+type: reference
+status: maintained
+categories:
+  - "[[categories]]"
+category: categories
+tags:
+  - categories
+description: One unit of work. A job application, an appliance conversion, an agent build — anything with its own deliverable.
+---
+
 # Project
 
 One unit of work. A job application, an appliance conversion, an agent build — anything with its own deliverable.
@@ -37,3 +48,5 @@ views:
 ```
 
 ## Related
+
+- [`categories`](./categories.md) — the full set, and how to add one.

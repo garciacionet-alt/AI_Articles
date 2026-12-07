@@ -57,57 +57,57 @@ class TempDirs:
 
 
 def test_holds_are_per_device_and_do_not_collide() -> None:
-    """Hold on tiiny-ant does not affect tiiny-octo."""
+    """Hold on tiiny-a does not affect tiiny-b."""
     with TempDirs():
         # Place holds on both devices
-        hold_ant = W.hold(
-            "tiiny-ant",
+        hold_a = W.hold(
+            "tiiny-a",
             ["meta-llama/Llama-3.3-70B-Instruct-TIINY-Q8_0"],
             "the author",
             ttl=300,
         )
         hold_octo = W.hold(
-            "tiiny-octo",
+            "tiiny-b",
             ["meta-llama/Llama-3.3-70B-Instruct-TIINY-Q4_K_M"],
             "the author",
             ttl=300,
         )
 
         # Verify devices are different
-        assert hold_ant["device"] == "tiiny-ant"
-        assert hold_octo["device"] == "tiiny-octo"
-        assert hold_ant["models"] != hold_octo["models"]
+        assert hold_a["device"] == "tiiny-a"
+        assert hold_octo["device"] == "tiiny-b"
+        assert hold_a["models"] != hold_octo["models"]
 
         # Verify files are separate
-        assert (W.HOLDS_DIR / "tiiny-ant.json").exists()
-        assert (W.HOLDS_DIR / "tiiny-octo.json").exists()
+        assert (W.HOLDS_DIR / "tiiny-a.json").exists()
+        assert (W.HOLDS_DIR / "tiiny-b.json").exists()
 
         # Verify get_hold returns correct, independent data
-        held_ant = W.get_hold("tiiny-ant")
-        held_octo = W.get_hold("tiiny-octo")
+        held_ant = W.get_hold("tiiny-a")
+        held_b = W.get_hold("tiiny-b")
         assert held_ant is not None
-        assert held_octo is not None
-        assert held_ant["device"] == "tiiny-ant"
-        assert held_octo["device"] == "tiiny-octo"
-        assert held_ant["models"] != held_octo["models"]
+        assert held_b is not None
+        assert held_ant["device"] == "tiiny-a"
+        assert held_b["device"] == "tiiny-b"
+        assert held_ant["models"] != held_b["models"]
 
         # Verify list_holds returns both
         all_holds = W.list_holds()
         assert len(all_holds) == 2
-        assert "tiiny-ant" in all_holds
-        assert "tiiny-octo" in all_holds
+        assert "tiiny-a" in all_holds
+        assert "tiiny-b" in all_holds
 
-        # Release tiiny-ant only
-        assert W.release_hold("tiiny-ant", owner="the author") is True
+        # Release tiiny-a only
+        assert W.release_hold("tiiny-a", owner="the author") is True
 
-        # tiiny-octo still active
-        assert W.get_hold("tiiny-octo") is not None
-        # tiiny-ant gone
-        assert W.get_hold("tiiny-ant") is None
+        # tiiny-b still active
+        assert W.get_hold("tiiny-b") is not None
+        # tiiny-a gone
+        assert W.get_hold("tiiny-a") is None
         all_holds = W.list_holds()
         assert len(all_holds) == 1
-        assert "tiiny-octo" in all_holds
-        assert "tiiny-ant" not in all_holds
+        assert "tiiny-b" in all_holds
+        assert "tiiny-a" not in all_holds
 
         print("  ok    test_holds_are_per_device_and_do_not_collide")
 
@@ -116,9 +116,9 @@ def test_hold_expiration() -> None:
     """Expired holds are transparently removed on read."""
     with TempDirs():
         now = time.time()
-        hold_path = W._hold_path("tiiny-ant")
+        hold_path = W._hold_path("tiiny-a")
         payload = {
-            "device": "tiiny-ant",
+            "device": "tiiny-a",
             "owner": "the author",
             "models": ["model-a"],
             "created": now - 3600,
@@ -127,13 +127,13 @@ def test_hold_expiration() -> None:
         hold_path.write_text(json.dumps(payload), encoding="utf-8")
 
         # get_hold should return None (and unlink)
-        result = W.get_hold("tiiny-ant")
+        result = W.get_hold("tiiny-a")
         assert result is None
         assert not hold_path.exists()
 
         # list_holds should not include it
         all_holds = W.list_holds()
-        assert "tiiny-ant" not in all_holds
+        assert "tiiny-a" not in all_holds
 
         print("  ok    test_hold_expiration")
 
@@ -144,46 +144,46 @@ def test_hold_expiration() -> None:
 
 
 def test_locks_are_per_device_and_isolated() -> None:
-    """Lock on tiiny-ant does not affect tiiny-octo."""
+    """Lock on tiiny-a does not affect tiiny-b."""
     with TempDirs():
         payload_a, err_a = W.lock_acquire(
-            "tiiny-ant", "alice", task="test", ttl=300
+            "tiiny-a", "alice", task="test", ttl=300
         )
         assert err_a == ""
         assert payload_a is not None
-        assert payload_a["device"] == "tiiny-ant"
+        assert payload_a["device"] == "tiiny-a"
         assert payload_a["owner"] == "alice"
         assert payload_a["state"] == "held"
 
         payload_o, err_o = W.lock_acquire(
-            "tiiny-octo", "bob", task="test", ttl=300
+            "tiiny-b", "bob", task="test", ttl=300
         )
         assert err_o == ""
         assert payload_o is not None
-        assert payload_o["device"] == "tiiny-octo"
+        assert payload_o["device"] == "tiiny-b"
         assert payload_o["owner"] == "bob"
 
         # Verify lock files exist independently
-        assert (W.LOCKS_DIR / "tiiny-ant.lock").exists()
-        assert (W.LOCKS_DIR / "tiiny-octo.lock").exists()
+        assert (W.LOCKS_DIR / "tiiny-a.lock").exists()
+        assert (W.LOCKS_DIR / "tiiny-b.lock").exists()
 
         # Status returns correct data
-        status_a = W.lock_status("tiiny-ant")
-        status_o = W.lock_status("tiiny-octo")
+        status_a = W.lock_status("tiiny-a")
+        status_o = W.lock_status("tiiny-b")
         assert status_a is not None
         assert status_o is not None
         assert status_a["owner"] == "alice"
         assert status_o["owner"] == "bob"
 
-        # Release only tiiny-octo
-        ok_o, err_o = W.lock_release("tiiny-octo", "bob")
+        # Release only tiiny-b
+        ok_o, err_o = W.lock_release("tiiny-b", "bob")
         assert ok_o is True
 
-        # tiiny-ant still locked by alice
-        assert W.lock_status("tiiny-ant") is not None
+        # tiiny-a still locked by alice
+        assert W.lock_status("tiiny-a") is not None
 
         # Clean up
-        W.lock_release("tiiny-ant", "alice")
+        W.lock_release("tiiny-a", "alice")
         print("  ok    test_locks_are_per_device_and_isolated")
 
 
@@ -191,7 +191,7 @@ def test_lock_renew_by_owner() -> None:
     """Same owner can renew lock by re-acquiring."""
     with TempDirs():
         payload1, err1 = W.lock_acquire(
-            "tiiny-ant", "alice", task="first", ttl=300
+            "tiiny-a", "alice", task="first", ttl=300
         )
         assert err1 == ""
         assert payload1 is not None
@@ -201,7 +201,7 @@ def test_lock_renew_by_owner() -> None:
 
         # Re-acquire with same owner — should succeed and renew
         payload2, err2 = W.lock_acquire(
-            "tiiny-ant", "alice", task="second", ttl=300
+            "tiiny-a", "alice", task="second", ttl=300
         )
         assert err2 == ""
         assert payload2 is not None
@@ -210,7 +210,7 @@ def test_lock_renew_by_owner() -> None:
         assert payload2["state"] == "held"
         assert payload2["pid"] == os.getpid()
 
-        W.lock_release("tiiny-ant", "alice")
+        W.lock_release("tiiny-a", "alice")
         print("  ok    test_lock_renew_by_owner")
 
 
@@ -219,13 +219,13 @@ def test_lock_rejection_by_other_owner() -> None:
     with TempDirs():
         # Alice acquires
         payload_a, err_a = W.lock_acquire(
-            "tiiny-ant", "alice", task="alice-task", ttl=300
+            "tiiny-a", "alice", task="alice-task", ttl=300
         )
         assert err_a == ""
 
         # Bob tries — should be rejected
         payload_b, err_b = W.lock_acquire(
-            "tiiny-ant", "bob", task="bob-task", ttl=300
+            "tiiny-a", "bob", task="bob-task", ttl=300
         )
         assert err_b != ""
         assert payload_b is None
@@ -233,19 +233,19 @@ def test_lock_rejection_by_other_owner() -> None:
         assert "alice" in err_b.lower() or "lock" in err_b.lower()
 
         # Alice can still release normally
-        ok, err = W.lock_release("tiiny-ant", "alice")
+        ok, err = W.lock_release("tiiny-a", "alice")
         assert ok is True
         assert err == ""
 
         # Now Bob can acquire
         payload_b2, err_b2 = W.lock_acquire(
-            "tiiny-ant", "bob", task="bob-task", ttl=300
+            "tiiny-a", "bob", task="bob-task", ttl=300
         )
         assert err_b2 == ""
         assert payload_b2 is not None
         assert payload_b2["owner"] == "bob"
 
-        W.lock_release("tiiny-ant", "bob")
+        W.lock_release("tiiny-a", "bob")
         print("  ok    test_lock_rejection_by_other_owner")
 
 

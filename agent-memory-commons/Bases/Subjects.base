@@ -1,0 +1,98 @@
+# The subject workflow — every category you have declared, as a workflow.
+#
+# A "subject" in this commons is a category YOU declare: a note under
+# Categories/ that says what belongs in it, and a `category:` property on
+# every document that carries it. This view groups on that axis, so a
+# subject you add later appears here on its own, with no edit to this
+# file and no fixed placeholder name.
+#
+# It is deliberately NOT filtered to one subject: a reader who has three
+# subjects sees three groups, and a reader who has one sees one. The
+# workflow states are the shared vocabulary — active, draft, archived —
+# and the grouping is what makes a subject legible.
+filters:
+  and:
+    - 'file.ext == "md"'
+    - 'file.hasProperty("type")'
+    - 'file.hasProperty("category")'
+formulas:
+  age_days: '(now() - file.mtime).days'
+properties:
+  note.type:
+    displayName: "Type"
+  note.status:
+    displayName: "Status"
+  note.category:
+    displayName: "Subject"
+  note.updated:
+    displayName: "Updated"
+  file.folder:
+    displayName: "Folder"
+  formula.age_days:
+    displayName: "Age (days)"
+views:
+  - type: table
+    name: "Subjects"
+    groupBy:
+      property: note.category
+      direction: ASC
+    sort:
+      - property: file.name
+        direction: ASC
+    order:
+      - file.name
+      - type
+      - status
+      - file.folder
+      - formula.age_days
+  - type: table
+    name: "In flight"
+    filters:
+      and:
+        - 'status == "active"'
+    groupBy:
+      property: note.category
+      direction: ASC
+    sort:
+      - property: file.name
+        direction: ASC
+    order:
+      - file.name
+      - category
+      - type
+      - file.folder
+  - type: table
+    name: "Needs a decision"
+    filters:
+      or:
+        - 'status == "draft"'
+        - 'status == "stale"'
+    groupBy:
+      property: note.category
+      direction: ASC
+    sort:
+      - property: file.mtime
+        direction: DESC
+    order:
+      - file.name
+      - status
+      - category
+      - file.folder
+      - file.mtime
+    limit: 60
+  - type: table
+    name: "Archived"
+    filters:
+      - 'note.status == "archived"'
+    groupBy:
+      property: note.category
+      direction: ASC
+    sort:
+      - property: file.mtime
+        direction: DESC
+    order:
+      - file.name
+      - status
+      - category
+      - file.folder
+    limit: 100

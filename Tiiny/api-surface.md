@@ -57,7 +57,7 @@ Both are unauthenticated. The `/kb/docs` Swagger UI loads the spec from
 
 ## Surface 1 — OpenAI-compatible (inference)
 
-Not in any published spec. Documented in the `tiiny-octo` skill.
+Not in any published spec. Documented in the `tiiny-b` skill.
 
 | Path | Purpose |
 |---|---|
@@ -503,6 +503,6 @@ use, but it was not tested from a physically separate machine.
 
 - `projects/pocketlab/CREDENTIALS.md` — bearer, model list, client code
 - `projects/tiiny-discovery/README.md` — the full discovery log for the device
-- [`projects/tiiny-discovery/tiiny-documentation-surfaces.md`](./tiiny-documentation-surfaces.md) — the **documentation** map: all six doc surfaces (including `dev.tiiny.ai` and `help.tiiny.ai`), the `tiiny kb` vs `tiiny vault` CLI mismatch, and the bearer-token-in-the-Vault finding
-- `~/.hermes/skills/mlops/tiiny-octo/SKILL.md` — the operating skill
+- the **documentation** map: all six doc surfaces — the **documentation** map: all six doc surfaces (including `dev.tiiny.ai` and `help.tiiny.ai`), the `tiiny kb` vs `tiiny vault` CLI mismatch, and the bearer-token-in-the-Vault finding
+- `~/.hermes/skills/mlops/tiiny-b/SKILL.md` — the operating skill
 - `../agent-memory-commons/PATTERN.md` — the published AMC pattern

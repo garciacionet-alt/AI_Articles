@@ -162,8 +162,8 @@ def estate(tmp_path, monkeypatch, ambient_credentials):
         json.dumps({"deviceAddress": "198.51.100.198"}), encoding="utf-8"
     )
     for name, address, key_env, cli in (
-        ("tiiny-ant", "198.51.100.198", "TIINY_API_KEY", "cli-ant.json"),
-        ("tiiny-octo", "198.51.100.192", "TIINY_API_KEY_2", "cli-octo.json"),
+        ("tiiny-a", "198.51.100.198", "TIINY_API_KEY", "cli-ant.json"),
+        ("tiiny-b", "198.51.100.192", "TIINY_API_KEY_2", "cli-octo.json"),
     ):
         (registry / f"{name}.json").write_text(
             json.dumps({
@@ -271,21 +271,21 @@ def test_a_missing_key_is_an_empty_string_not_an_exception(estate, monkeypatch):
 
 
 def test_device_resolution_defaults_to_ant(estate, monkeypatch):
-    """When no device is specified, active_device() defaults to tiiny-ant."""
+    """When no device is specified, active_device() defaults to tiiny-a."""
     base, profile = estate
     module = load_ctl(monkeypatch, profile)
     assert module.active_device() is not None
-    assert module.active_device().name == "tiiny-ant"
+    assert module.active_device().name == "tiiny-a"
     assert module.device_address() == "198.51.100.198"
 
 
 def test_device_resolution_respects_explicit_target(estate, monkeypatch):
-    """When tiiny-octo is targeted, address and key switch to Octo."""
+    """When tiiny-b is targeted, address and key switch to Octo."""
     base, profile = estate
     module = load_ctl(monkeypatch, profile)
-    dev = module.set_active_device("tiiny-octo")
+    dev = module.set_active_device("tiiny-b")
     assert dev is not None
-    assert dev.name == "tiiny-octo"
+    assert dev.name == "tiiny-b"
     assert module.device_address() == "198.51.100.192"
     assert module.device_key() == "test-alt-key-0003"
 
@@ -294,25 +294,25 @@ def test_per_device_lock_and_hold_files_are_isolated(estate, monkeypatch):
     """Holds and locks on Ant must not share files with Octo."""
     base, profile = estate
     module = load_ctl(monkeypatch, profile)
-    module.set_active_device("tiiny-ant")
-    ant_lock = module.lock_file()
+    module.set_active_device("tiiny-a")
+    slot_a_lock = module.lock_file()
     ant_hold = module.hold_file()
 
-    module.set_active_device("tiiny-octo")
+    module.set_active_device("tiiny-b")
     octo_lock = module.lock_file()
     octo_hold = module.hold_file()
 
-    assert ant_lock != octo_lock
+    assert slot_a_lock != octo_lock
     assert ant_hold != octo_hold
-    assert "tiiny-ant" in ant_lock.name
-    assert "tiiny-octo" in octo_lock.name
+    assert "tiiny-a" in slot_a_lock.name
+    assert "tiiny-b" in octo_lock.name
 
 
 def test_cli_config_path_resolves_to_per_device_config(estate, monkeypatch):
     """cli_config_path() points to that device's dedicated CLI config."""
     base, profile = estate
     module = load_ctl(monkeypatch, profile)
-    module.set_active_device("tiiny-octo")
+    module.set_active_device("tiiny-b")
     cfg = module.cli_config_path()
     assert cfg is not None
     assert "cli-octo.json" in str(cfg)
@@ -405,7 +405,7 @@ def test_lock_acquire_fails_on_mesh_409_and_does_not_leave_held(
     """When the mesh returns 409, lock_acquire FAILS and the lock is NOT
     left held (the file must not say state 'held')."""
     module = _load_ctl_with_mesh(monkeypatch, _mesh_tmp)
-    mesh_msg = "already reserved: tiiny-ant by rival-agent"
+    mesh_msg = "already reserved: tiiny-a by rival-agent"
     def _fake_req(*args, **kwargs):
         return (409, {"error": "conflict", "message": mesh_msg})
     module._mesh_request = _fake_req
@@ -619,7 +619,7 @@ def test_a_409_body_carries_the_message_under_error(_mesh_tmp, monkeypatch):
     module = _load_ctl_with_mesh(monkeypatch, _mesh_tmp)
 
     def _fake_req(method, path, payload=None, timeout=5.0, agent=""):
-        return (409, {"error": "tiiny-ant is held by rival-agent until 12:30"})
+        return (409, {"error": "tiiny-a is held by rival-agent until 12:30"})
 
     module._mesh_request = _fake_req
     payload, error = module.lock_acquire("agent-seven", "a task", 600)

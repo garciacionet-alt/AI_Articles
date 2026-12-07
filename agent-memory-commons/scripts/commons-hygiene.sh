@@ -2,7 +2,7 @@
 # commons-hygiene.sh — quarterly maintenance scan of the commons
 #
 # Usage:
-#   export VAULT="$HOME/Library/Mobile Documents/com~apple~CloudDocs/<VENDOR>/<VAULT-NAME>"
+#   export VAULT="$HOME/your-vault-path"
 #   ./commons-hygiene.sh
 #
 # What it does:

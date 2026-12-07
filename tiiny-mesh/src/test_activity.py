@@ -32,7 +32,7 @@ import activity
 
 
 class MockTarget:
-    def __init__(self, target_id="tiiny-ant", kind="tiiny"):
+    def __init__(self, target_id="tiiny-a", kind="tiiny"):
         self.id = target_id
         self.kind = kind
         self.admin_url = "http://192.0.2.10"
@@ -182,7 +182,7 @@ class TestSnapshot(unittest.TestCase):
                                        occupants=_occupants()))
         self.assertEqual(len(snap["targets"]), 1)
         entry = snap["targets"][0]
-        self.assertEqual(entry["target"], "tiiny-ant")
+        self.assertEqual(entry["target"], "tiiny-a")
         self.assertEqual(entry["state"], "busy")
         self.assertTrue(entry["busy"])
         self.assertEqual(entry["util_percent"], 78.05)
@@ -207,7 +207,7 @@ class TestSnapshot(unittest.TestCase):
         self.assertNotIn("history", snap["targets"][0])
 
     def test_reservation_is_attributed(self):
-        holds = {"tiiny-ant": {"device": "tiiny-ant", "owner": "agent-a",
+        holds = {"tiiny-a": {"device": "tiiny-a", "owner": "agent-a",
                                 "models": ["Qwen/Qwen3.6-35B-A3B"]}}
         entry = self._monitor(_payload(util=80.0, requests=1,
                                        occupants=_occupants()),
@@ -246,8 +246,8 @@ class TestSnapshot(unittest.TestCase):
             sample(base + 5, 82.0, 1),
         ]
         with mon._lock:
-            mon._series["tiiny-ant"] = list(series)
-            mon._latest["tiiny-ant"] = series[-1]
+            mon._series["tiiny-a"] = list(series)
+            mon._latest["tiiny-a"] = series[-1]
 
         entry = mon.snapshot()["targets"][0]
         self.assertEqual(entry["busy_since"], base + 3)

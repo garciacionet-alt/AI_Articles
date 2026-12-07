@@ -22,8 +22,8 @@ DEFAULT_REGISTRY_DIR = Path(os.environ.get("TIINY_DEVICES_DIR", str(Path.home() 
 
 # Built-in inventory for the dual-device estate
 DEFAULT_DEVICES = {
-    "tiiny-ant": {
-        "name": "tiiny-ant",
+    "tiiny-a": {
+        "name": "tiiny-a",
         "address": "198.51.100.198",
         "key_env": "TIINY_API_KEY",
         "device_id": "TNYM…redacted",
@@ -31,8 +31,8 @@ DEFAULT_DEVICES = {
         "npu_tops": 190.0,
         "npu_ram_gib": 47.9,
     },
-    "tiiny-octo": {
-        "name": "tiiny-octo",
+    "tiiny-b": {
+        "name": "tiiny-b",
         "address": "198.51.100.192",
         "key_env": "TIINY_API_KEY_2",
         "device_id": "TNYM…redacted",

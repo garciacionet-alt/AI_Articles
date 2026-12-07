@@ -297,10 +297,10 @@ EMBED_DIMENSIONS: dict[str, int] = {
 #: serves at 1024. The id-keyed map above assumes the target that owns
 #: the id; this map is authoritative when the id is shared.
 EMBED_DIMENSIONS_BY_TARGET: dict[str, dict[str, int]] = {
-    "tiiny-ant": {
+    "tiiny-a": {
         "Qwen/Qwen3-Embedding-0.6B": 1024,
     },
-    "tiiny-octo": {
+    "tiiny-b": {
         "Qwen/Qwen3-Embedding-0.6B": 1024,
     },
     "ollama": {

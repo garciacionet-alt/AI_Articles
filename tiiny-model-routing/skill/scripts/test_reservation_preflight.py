@@ -2,8 +2,8 @@
 """Test reservation preflight in TiinyMeshRouter._pick_box.
 
 Scenarios:
-  1. 'ant' reserved by another agent, choosing between ant/octo → selects 'octo'.
-  2. 'ant' reserved by us → selects 'ant'.
+  1. 'a' reserved by another agent, choosing between ant/octo → selects 'b'.
+  2. 'a' reserved by us → selects 'a'.
   3. Both reserved by another agent → returns None / falls back cleanly.
 
 Strategy:
@@ -50,22 +50,22 @@ sys.path.insert(0, str(PLUGIN_DIR))
 _mocker_tiers = types.ModuleType("tiiny_router_tiers")
 
 _mocker_tiers.BOXES = {
-    "ant": {
+    "a": {
         "base_url": "http://198.51.100.198/v1",
         "host": "http://198.51.100.198",
         "provider": "custom:tiiny",
         "key_env": "TIINY_API_KEY",
-        "mesh_target": "tiiny-ant",
+        "mesh_target": "tiiny-a",
     },
-    "octo": {
+    "b": {
         "base_url": "http://198.51.100.192/v1",
         "host": "http://198.51.100.192",
         "provider": "custom:tiiny2",
         "key_env": "TIINY_API_KEY_2",
-        "mesh_target": "tiiny-octo",
+        "mesh_target": "tiiny-b",
     },
 }
-_mocker_tiers.DEFAULT_BOX = "ant"
+_mocker_tiers.DEFAULT_BOX = "a"
 _mocker_tiers.TIINY_BASE_URL = "http://198.51.100.198/v1"
 _mocker_tiers.TIINY_HOST = "http://198.51.100.198"
 _mocker_tiers.TIINY_PROVIDER = "custom:tiiny"
@@ -222,7 +222,7 @@ import __init__ as router  # noqa: E402
 def make_availability(reserved_by_map):
     """Build the output of mesh_availability() — a dict keyed by device name.
 
-    reserved_by_map: { device_name (e.g. 'tiiny-ant'): 'agent-id' | None }
+    reserved_by_map: { device_name (e.g. 'tiiny-a'): 'agent-id' | None }
     None or missing key means not reserved.
     """
     result = {}
@@ -266,9 +266,9 @@ def test_1_ant_reserved_by_other_agent_picks_octo():
     result = run_test(
         "test_1",
         "our-agent",
-        make_availability({"tiiny-ant": "other-agent"}),
+        make_availability({"tiiny-a": "other-agent"}),
     )
-    assert result == "octo"
+    assert result == "b"
 
 
 def test_2_ant_reserved_by_us_picks_ant():
@@ -277,9 +277,9 @@ def test_2_ant_reserved_by_us_picks_ant():
     result = run_test(
         "test_2",
         "our-agent",
-        make_availability({"tiiny-ant": "our-agent"}),
+        make_availability({"tiiny-a": "our-agent"}),
     )
-    assert result == "ant"
+    assert result == "a"
 
 
 def test_3_both_reserved_by_other_agent_falls_back_to_ant():
@@ -289,10 +289,10 @@ def test_3_both_reserved_by_other_agent_falls_back_to_ant():
         "test_3",
         "our-agent",
         make_availability(
-            {"tiiny-ant": "other-agent", "tiiny-octo": "other-agent"}
+            {"tiiny-a": "other-agent", "tiiny-b": "other-agent"}
         ),
     )
-    assert result == "ant"
+    assert result == "a"
 
 
 def test_4_no_reservations_picks_default_ant():
@@ -303,7 +303,7 @@ def test_4_no_reservations_picks_default_ant():
         "our-agent",
         make_availability({}),
     )
-    assert result == "ant"
+    assert result == "a"
 
 
 def test_5_neither_ours_both_reserved_by_rivals_falls_back():
@@ -313,10 +313,10 @@ def test_5_neither_ours_both_reserved_by_rivals_falls_back():
         "test_5",
         "my-agent",
         make_availability(
-            {"tiiny-ant": "rival-1", "tiiny-octo": "rival-2"}
+            {"tiiny-a": "rival-1", "tiiny-b": "rival-2"}
         ),
     )
-    assert result == "ant"
+    assert result == "a"
 
 
 def test_6_octo_reserved_by_us_ant_by_rival_picks_octo():
@@ -326,10 +326,10 @@ def test_6_octo_reserved_by_us_ant_by_rival_picks_octo():
         "test_6",
         "our-agent",
         make_availability(
-            {"tiiny-octo": "our-agent", "tiiny-ant": "rival"}
+            {"tiiny-b": "our-agent", "tiiny-a": "rival"}
         ),
     )
-    assert result == "octo"
+    assert result == "b"
 
 
 # ---------------------------------------------------------------------------
@@ -342,44 +342,44 @@ def main():
         (
             "ant reserved by 'other-agent' → pick octo",
             "our-agent",
-            make_availability({"tiiny-ant": "other-agent"}),
-            "octo",
+            make_availability({"tiiny-a": "other-agent"}),
+            "b",
         ),
         (
             "ant reserved by 'our-agent' → pick ant",
             "our-agent",
-            make_availability({"tiiny-ant": "our-agent"}),
-            "ant",
+            make_availability({"tiiny-a": "our-agent"}),
+            "a",
         ),
         (
             "both reserved by other → falls back to ant",
             "our-agent",
             make_availability(
-                {"tiiny-ant": "other-agent", "tiiny-octo": "other-agent"}
+                {"tiiny-a": "other-agent", "tiiny-b": "other-agent"}
             ),
-            "ant",
+            "a",
         ),
         (
             "no reservations → default box (ant)",
             "our-agent",
             make_availability({}),
-            "ant",
+            "a",
         ),
         (
             "both reserved → ant (mesh handles)",
             "my-agent",
             make_availability(
-                {"tiiny-ant": "rival-1", "tiiny-octo": "rival-2"}
+                {"tiiny-a": "rival-1", "tiiny-b": "rival-2"}
             ),
-            "ant",
+            "a",
         ),
         (
             "octo reserved by us, ant by rival → pick octo",
             "our-agent",
             make_availability(
-                {"tiiny-octo": "our-agent", "tiiny-ant": "rival"}
+                {"tiiny-b": "our-agent", "tiiny-a": "rival"}
             ),
-            "octo",
+            "b",
         ),
     ]
     passed = 0

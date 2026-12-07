@@ -110,6 +110,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Mapping
@@ -333,7 +334,7 @@ def _pick_box(tier: str) -> str:
         if not isinstance(row, Mapping):
             continue
         if row.get("reserved_by") and row.get("reserved_by") != me:
-            # The mesh names a box "tiiny-ant"; the router calls it "ant".
+            # The mesh names a box "tiiny-a"; the router calls it "a".
             # BOXES carries the mapping, so the comparison is by mesh target.
             for box_name, spec in BOXES.items():
                 if spec.get("mesh_target") == device:
@@ -493,7 +494,7 @@ class TiinyRouterDelegationProvider(DelegationProvider):
                 "type": "string",
                 "enum": list(BOXES),
                 "description": (
-                    "Pin the task to one Tiiny appliance: 'ant' (198.51.100.198) or 'octo' "
+                    "Pin the task to one Tiiny appliance: 'a' (198.51.100.198) or 'b' "
                     "(198.51.100.192). Each box serves one generation-heavy stream at a time, "
                     "so two children on the SAME box starve each other and the failure is a "
                     "hang, not an error. Use one box per child and you get two streams in "
@@ -520,7 +521,7 @@ class TiinyRouterDelegationProvider(DelegationProvider):
             "Set 'tier' on a task to force a model: " + ", ".join(VALID_TIERS) + ". "
             "When tier is omitted the model is inferred from the task's shape, so name the "
             "work honestly ('index every file under X') and the cheap specialist gets it. "
-            "Set 'box' to pin a task to one appliance ('ant' or 'octo') — one child per box, "
+            "Set 'box' to pin a task to one appliance ('a' or 'b') — one child per box, "
             "or the boxes starve each other. "
             "Set 'thinking' to 'off', 'on', or 'auto' (default) to control reasoning per task: "
             "'off' for mechanical work, 'on' for novel reasoning. The route label reports the "
@@ -713,30 +714,35 @@ def _ensure_model(model: str, box: str = tiers.DEFAULT_BOX) -> None:
 MESH_URL_DEFAULT = "http://127.0.0.1:8767"
 
 TIINY_FIND_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "query": {
-            "type": "string",
-            "description": (
-                "What the model has to do, in plain words: 'create a drawing "
-                "of a child', 'read text from a scanned receipt', 'transcribe "
-                "this podcast episode'. The words are matched against the "
-                "appliance's own model descriptions and capabilities."
-            ),
+    "name": "tiiny_find",
+    "description":     ("Find a model in the Tiiny appliance stores that can do a "
+                         "described job, and say what it would take to run it."),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": (
+                    "What the model has to do, in plain words: 'create a drawing "
+                    "of a child', 'read text from a scanned receipt', 'transcribe "
+                    "this podcast episode'. The words are matched against the "
+                    "appliance's own model descriptions and capabilities."
+                ),
+            },
+            "type": {
+                "type": "string",
+                "description": (
+                    "Optional filter on the appliance's type string, e.g. "
+                    "'Text-to-Image', 'Image-to-Text', 'ASR', 'Music Generation'."
+                ),
+            },
+            "limit": {
+                "type": "integer",
+                "description": "How many candidates to return. Default 6.",
+            },
         },
-        "type": {
-            "type": "string",
-            "description": (
-                "Optional filter on the appliance's type string, e.g. "
-                "'Text-to-Image', 'Image-to-Text', 'ASR', 'Music Generation'."
-            ),
-        },
-        "limit": {
-            "type": "integer",
-            "description": "How many candidates to return. Default 6.",
-        },
+        "required": ["query"],
     },
-    "required": ["query"],
 }
 
 
@@ -896,6 +902,271 @@ def _format_find(payload: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# tiiny_vault_*: the coding agent's reference shelf.
+#
+# The Vault is a knowledge base that runs ON a Tiiny box: OWASP cheat
+# sheets, DevDocs for the language and tooling, and OSV for current
+# vulnerabilities. A coding agent that consults it stops guessing at
+# signatures, stops guessing at framework idioms, and stops adding a
+# dependency nobody has checked for advisories.
+#
+# These are thin clients over the mesh's HTTP API, for the same reason
+# tiiny_find is: the mesh knows what is resident, what is reserved and
+# what a box holds, and a tool with its own snapshot is a second opinion
+# nobody maintains.
+#
+# The results come back with the source they came from, because the point
+# of consulting a reference is that the answer can be cited.
+# ---------------------------------------------------------------------------
+
+TIINY_VAULT_RETRIEVE_SCHEMA = {
+    "name": "tiiny_vault_retrieve",
+    "description":     ("Look up reference passages in the Tiiny Vault - OWASP "
+                         "cheat sheets, DevDocs for language and tooling, OSV for "
+                         "package vulnerabilities - before writing code that "
+                         "depends on an unfamiliar API or on a dependency nobody "
+                         "has checked."),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "question": {
+                "type": "string",
+                "description": (
+                    "What to look up. One concept per query, and the exact "
+                    "identifier when you want a signature: 'asyncio.gather', "
+                    "'prevent SQL injection', 'PyYAML'. A sentence that asks "
+                    "several questions at once retrieves badly."
+                ),
+            },
+            "top_k": {
+                "type": "integer",
+                "description": "How many passages to return. Default 3.",
+            },
+            "corpus": {
+                "type": "string",
+                "description": (
+                    "Optional filter: 'owasp' for security cheat sheets, "
+                    "'devdocs' for language and tooling reference, 'osv' for "
+                    "package vulnerabilities. Omit it to search everything."
+                ),
+            },
+        },
+        "required": ["question"],
+    },
+}
+
+TIINY_VAULT_QUERY_SCHEMA = {
+    "name": "tiiny_vault_query",
+    "description":     ("Ask the Tiiny Vault a prose question and get a written "
+                         "answer. Slower and less precise than "
+                         "tiiny_vault_retrieve; use it for explanations rather "
+                         "than for signatures."),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "question": {
+                "type": "string",
+                "description": (
+                    "A prose question. This asks the box for a written answer "
+                    "rather than for passages, so it is slower and less "
+                    "precise than tiiny_vault_retrieve. Use retrieve for "
+                    "signatures and code; use query for explanations."
+                ),
+            },
+        },
+        "required": ["question"],
+    },
+}
+
+TIINY_VAULT_STATUS_SCHEMA = {
+    "name": "tiiny_vault_status",
+    "description":     ("Report what the Tiiny Vault holds on each box, how many "
+                         "sources are indexed, and when each corpus was last "
+                         "refreshed."),
+    "parameters": {
+        "type": "object",
+        "properties": {},
+    },
+}
+
+
+def _mesh_post(path: str, body: dict, timeout: int = 240):
+    """POST to a mesh route. Returns (ok, payload_or_error_text)."""
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    key = mesh_key()
+    if key:
+        headers["X-Mesh-Key"] = key
+    headers["X-Tiiny-Agent"] = agent_identity()
+    data = json.dumps(body).encode("utf-8")
+    try:
+        request = urllib.request.Request(mesh_url() + path, data=data,
+                                         headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return True, json.load(response)
+    except urllib.error.HTTPError as exc:
+        try:
+            return False, json.load(exc)
+        except Exception:
+            return False, {"error": f"HTTP {exc.code}"}
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _tiiny_vault_retrieve(args: Mapping[str, Any], **kwargs: Any) -> str:
+    """Look up passages in the Tiiny Vault."""
+    question = str((args or {}).get("question") or "").strip()
+    if not question:
+        return ("tiiny_vault_retrieve needs a 'question' - for example "
+                "\"asyncio.gather return_exceptions\" or "
+                "\"prevent SQL injection in Python\".")
+    try:
+        top_k = int((args or {}).get("top_k") or 3)
+    except (TypeError, ValueError):
+        top_k = 3
+    corpus = str((args or {}).get("corpus") or "").strip()
+    body = {"question": question, "top_k": top_k}
+    if corpus:
+        body["corpus"] = corpus
+    ok, payload = _mesh_post("/mesh/vault/retrieve", body)
+    if not ok:
+        return (f"tiiny_vault_retrieve could not reach the vault through "
+                f"the mesh at {mesh_url()}: {payload}")
+    if not isinstance(payload, Mapping):
+        return f"tiiny_vault_retrieve got an unexpected answer: {payload!r}"
+    error = payload.get("error")
+    if error:
+        return f"tiiny_vault_retrieve failed: {error}"
+    return _format_vault_results(payload)
+
+
+def _format_vault_results(payload: Mapping[str, Any]) -> str:
+    """Render retrieved passages for a model to read and cite."""
+    results = payload.get("results") or []
+    box = payload.get("box")
+    if not results:
+        dropped = payload.get("dropped_below_floor")
+        floor = payload.get("score_floor")
+        base = (f"The vault on {box} has nothing relevant to that"
+                if box else "The vault has nothing relevant to that")
+        if dropped:
+            base += (f" ({dropped} passage(s) came back below the "
+                     f"{floor} relevance floor)")
+        return (base + ". Say so and continue from your own knowledge - "
+                "do not force a fit.")
+
+    lines = [f"{len(results)} passage(s) from the vault on {box}:"
+             if box else f"{len(results)} passage(s) from the vault:"]
+    for entry in results:
+        score = entry.get("semantic_score")
+        score_text = f"{score:.3f}" if isinstance(score, (int, float)) else "unscored"
+        source = entry.get("source") or "unknown source"
+        lines.append(f"- [{source}] relevance {score_text}")
+        text = str(entry.get("text") or "").strip()
+        for line in text.splitlines():
+            if line.strip():
+                lines.append(f"    {line.strip()}")
+    hold = payload.get("box_hold")
+    if hold:
+        lines.append("")
+        lines.append(f"Note: {hold.get('owner') or 'another agent'} holds "
+                     f"{box} for {hold.get('reserved_for')}s"
+                     f" ({hold.get('purpose') or 'no purpose given'}).")
+    lines.append("")
+    lines.append("Quote the source when you use a passage: the point of "
+                 "retrieval is that the answer can be checked.")
+    return "\n".join(lines)
+
+
+def _tiiny_vault_query(args: Mapping[str, Any], **kwargs: Any) -> str:
+    """Ask the Tiiny Vault for a written answer."""
+    question = str((args or {}).get("question") or "").strip()
+    if not question:
+        return "tiiny_vault_query needs a 'question'."
+    ok, payload = _mesh_post("/mesh/vault/query", {"question": question})
+    if not ok:
+        return (f"tiiny_vault_query could not reach the vault through the "
+                f"mesh at {mesh_url()}: {payload}")
+    if not isinstance(payload, Mapping):
+        return f"tiiny_vault_query got an unexpected answer: {payload!r}"
+    error = payload.get("error")
+    if error:
+        return f"tiiny_vault_query failed: {error}"
+    answer = str(payload.get("answer") or "").strip()
+    if not answer:
+        return (f"The vault on {payload.get('box')} answered that question "
+                f"with nothing usable.")
+    return f"The vault on {payload.get('box')} says:\n\n{answer}"
+
+
+def _tiiny_vault_status(args: Mapping[str, Any], **kwargs: Any) -> str:
+    """What the vault holds, and how current it is."""
+    ok, payload = _mesh_get("/mesh/vault/status", timeout=120)
+    if not ok:
+        return (f"tiiny_vault_status could not reach the mesh at "
+                f"{mesh_url()}: {payload}")
+    if not isinstance(payload, Mapping):
+        return f"tiiny_vault_status got an unexpected answer: {payload!r}"
+    error = payload.get("error")
+    if error:
+        return f"tiiny_vault_status failed: {error}"
+    boxes = payload.get("boxes") or []
+    if not boxes:
+        return "No Tiiny box has a vault configured."
+    lines = []
+    for row in boxes:
+        if not isinstance(row, Mapping):
+            continue
+        if row.get("reachable"):
+            state = "reachable"
+        elif row.get("busy"):
+            state = "BUSY - another job is using it"
+        else:
+            state = "UNREACHABLE"
+        problem = str(row.get("error") or "")
+        lines.append(f"- {row.get('box')}: {state}"
+                     + (f" ({problem})" if problem else ""))
+        # Each corpus is a record, not a name: how many files sit on the
+        # box, how many are indexed, how many still want in.
+        for entry in row.get("corpora") or []:
+            if isinstance(entry, str):
+                lines.append(f"    corpus {entry}")
+                continue
+            if not isinstance(entry, Mapping):
+                continue
+            name = entry.get("corpus") or entry.get("name") or "?"
+            bits = []
+            disk = entry.get("files_on_disk")
+            indexed = entry.get("already_indexed")
+            if isinstance(disk, int):
+                bits.append(f"{disk} file(s) on the box")
+            if isinstance(indexed, int):
+                bits.append(f"{indexed} indexed")
+            pending = (entry.get("to_add") or 0) + (entry.get("to_replace") or 0)
+            if pending:
+                bits.append(f"{pending} pending")
+            lines.append(f"    corpus {name}: "
+                         + (", ".join(bits) if bits else "present"))
+        registered = row.get("registered_file_sources")
+        if isinstance(registered, int):
+            lines.append(f"    {registered} file source(s) registered "
+                         "with the service")
+        for source in (row.get("sources") or [])[:8]:
+            if isinstance(source, Mapping):
+                lines.append(f"      {source.get('filename')} "
+                             f"({source.get('chunks')} chunks)")
+    manifest = (payload.get("manifest") or {}).get("corpora") or {}
+    if manifest:
+        lines.append("Last refresh:")
+        for key, entry in manifest.items():
+            if isinstance(entry, Mapping):
+                lines.append(f"  {key}: {entry.get('last_refresh') or 'unknown'}")
+    else:
+        lines.append("No refresh recorded yet: the mesh has not refreshed "
+                     "this vault.")
+    return "\n".join(lines)
+
+
 def register(ctx) -> None:
     ctx.register_delegation_provider(TiinyRouterDelegationProvider())
     # The bundled-strategy registrar (`agent/delegation_registry._BundledRegistrar`)
@@ -915,7 +1186,24 @@ def register(ctx) -> None:
     register_tool(
         name="tiiny_find", toolset="tiiny",
         schema=TIINY_FIND_SCHEMA, handler=_tiiny_find,
-        description=("Find a model in the Tiiny appliance stores that can do a "
-                     "described job, and say what it would take to run it."),
+        description=TIINY_FIND_SCHEMA["description"],
         emoji="🔎",
+    )
+    register_tool(
+        name="tiiny_vault_retrieve", toolset="tiiny",
+        schema=TIINY_VAULT_RETRIEVE_SCHEMA, handler=_tiiny_vault_retrieve,
+        description=TIINY_VAULT_RETRIEVE_SCHEMA["description"],
+        emoji="📚",
+    )
+    register_tool(
+        name="tiiny_vault_query", toolset="tiiny",
+        schema=TIINY_VAULT_QUERY_SCHEMA, handler=_tiiny_vault_query,
+        description=TIINY_VAULT_QUERY_SCHEMA["description"],
+        emoji="📖",
+    )
+    register_tool(
+        name="tiiny_vault_status", toolset="tiiny",
+        schema=TIINY_VAULT_STATUS_SCHEMA, handler=_tiiny_vault_status,
+        description=TIINY_VAULT_STATUS_SCHEMA["description"],
+        emoji="🗄️",
     )

@@ -23,7 +23,7 @@ TiinyMesh is the architecture and gateway companion to **[Tiiny Model Routing](.
 | Capability | Mechanism |
 |---|---|
 | **Unified `/v1` Endpoint** | Standard OpenAI `/v1/chat/completions`, `/v1/embeddings`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/images/generations` routes. Any OpenAI-compatible client can connect. |
-| **Model Namespacing & Priority** | Models are addressed as `target/model` (e.g. `tiiny-ant/Qwen/Qwen3.6-35B-A3B`) or as bare model IDs resolved by priority ranking. |
+| **Model Namespacing & Priority** | Models are addressed as `target/model` (e.g. `tiiny-a/Qwen/Qwen3.6-35B-A3B`) or as bare model IDs resolved by priority ranking. |
 | **Capability Routing** | Omit the model name and requests route to configured defaults (e.g. embeddings to Ollama 1024-dim `bge-m3`, TTS to local speech, image gen to local DiT). |
 | **Automated Model Borrowing** | A Tiiny appliance serves only what is resident. When a request asks for a downloaded model, TiinyMesh snapshots current residency, loads the specialist, serves the request, and restores the prior state. |
 | **OpenRouter Target & Credits** | Exposes OpenRouter models (`openrouter/<slug>`). Polls account credit balances (`/api/v1/credits` via management key) with automatic fallback to per-key cap/usage monitoring (`/api/v1/key`). |
@@ -242,7 +242,7 @@ other agents' work onto it.
 ```sh
 tiiny-reserve --list                              # what is free, and who has what
 tiiny-reserve --any --for 20m --task "reindex"    # take a free box
-tiiny-reserve --device tiiny-ant --minutes 30     # take a named box
+tiiny-reserve --device tiiny-a --minutes 30     # take a named box
 tiiny-reserve --release <id>                      # give it back early
 ```
 
@@ -268,7 +268,7 @@ and the refusal says who has it and how long is left, so the caller can
 wait rather than give up:
 
 ```
-the only Tiiny that can serve 'tiiny-ant/Qwen3.6-35B-A3B' is reserved by another-agent for 891s
+the only Tiiny that can serve 'tiiny-a/Qwen3.6-35B-A3B' is reserved by another-agent for 891s
 ```
 
 A request for a model that another box can serve is simply routed there.
@@ -281,7 +281,7 @@ Only a request the reserved box alone can serve is refused.
 One Tiiny is a complete mesh. The shipped `config.example.json` has one
 appliance target enabled and every default pointing at it — chat,
 embedding, ASR and image generation all resolve to that one box. The
-target id is yours to choose: `tiiny-ant` is what the example calls it,
+target id is yours to choose: `tiiny-a` is what the example calls it,
 and `tiiny-mesh --setup` will ask you for the name you want.
 
 **Scaling to several.** Add a second target, set `"enabled": true` on it,

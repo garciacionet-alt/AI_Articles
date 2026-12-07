@@ -10,7 +10,7 @@ These are the two appliances this matrix was measured on, under the names
 this estate gives them. They are not product names: a reader's boxes are
 whatever the reader calls them, and the matrix is how to read any pair.
 
-| | Box A (vault) | Box B (flex) |
+| | Tiiny A (vault) | Tiiny B (flex) |
 |---|---|---|
 | IP | 198.51.100.198 | 198.51.100.192 |
 | Device ID | TNYM…redacted | TNYM…redacted |
@@ -63,7 +63,7 @@ it. Probing a route you read about in an older note is how you discover that.
   because residency also carries runtime/KV-cache overhead the file size
   does not show. **Co-resident sets must sum to <= 100.**
 - `/api/v1/sys/status` -> `npus[].memory_total_mb` was **not** the budget: it
-  moved between samples on the same box (Box A: 1456 / 2691 / 5974 MB) and
+  moved between samples on the same box (Tiiny A: 1456 / 2691 / 5974 MB) and
   never equalled 49024. Treat it as a live working-set counter. *(Observed
   2026-11-13; the route now 404s — see the 404 list above.)*
 - `mem_used_mb` from `/api/v1/npu/status` was stable across 20 samples.
@@ -80,7 +80,7 @@ disk, the bytes used, the bytes remaining, and the disk split into categories
 
 Measured on 2026-11-23:
 
-| | Box A | Box B |
+| | Tiiny A | Tiiny B |
 |---|---|---|
 | total | 921 GB | 921 GB |
 | used | 462 GB | 724 GB |
@@ -150,22 +150,22 @@ same architecture. Resolve via the base model's desc and say so in the row.
 
 Ready = `downloaded` + `running`.
 
-- **Box A**: 17 downloaded + 1 running = **18 ready**.
-- **Box B**: 46 downloaded + 1 running = **47 ready**.
+- **Tiiny A**: 17 downloaded + 1 running = **18 ready**.
+- **Tiiny B**: 46 downloaded + 1 running = **47 ready**.
 - Ant-only: **3**. Octo-only: **32**. Both: **15**.
 
-**Box A alone**: `Qwen/Qwen3-Reranker-0.6B` (reranker),
+**Tiiny A alone**: `Qwen/Qwen3-Reranker-0.6B` (reranker),
 `zai-org/GLM-4.7-Flash` (reasoning),
 `huihui-ai/Huihui-Ornith-1.5-35B-A3B-abliterated-Turbo` (code+reasoning).
 
-**Box B alone**: 3D, 2 extra ASR, 3 extra OCR, 2 TTS, 3 code specialists,
+**Tiiny B alone**: 3D, 2 extra ASR, 3 extra OCR, 2 TTS, 3 code specialists,
 4 extra image editors, 7 extra image generators, 2 music models, the image
 prompt enhancer, gpt-oss-120b, 2 extra rerankers, 2 extra vision reasoners.
 
 **Both boxes have the identical resident set: exactly one model,
 `Qwen/Qwen3.6-35B-A3B`** (npu_usage 47, 256K ctx, text+image+video in).
 So the generalist never requires choosing a box; the choice only matters for
-specialists, and Box B covers every category Box A does.
+specialists, and Tiiny B covers every category Tiiny A does.
 
 ## Driving both boxes at once
 
@@ -186,10 +186,10 @@ only; the four state files matter, or the two controllers contend for one lock:
 ```bash
 TIINY_HOST=http://198.51.100.192 \
 TIINY_API_KEY="$TIINY_API_KEY_2" \
-TIINY_LOCK_FILE=~/.hermes/tiiny-octo-lock.json \
-TIINY_PLAN_FILE=~/.hermes/tiiny-octo-plan.json \
-TIINY_HOLD_FILE=~/.hermes/tiiny-octo-hold \
-TIINY_SNAPSHOT_FILE=~/.hermes/tiiny-octo-snapshot.json \
+TIINY_LOCK_FILE=~/.hermes/tiiny-b-lock.json \
+TIINY_PLAN_FILE=~/.hermes/tiiny-b-plan.json \
+TIINY_HOLD_FILE=~/.hermes/tiiny-b-hold \
+TIINY_SNAPSHOT_FILE=~/.hermes/tiiny-b-snapshot.json \
   python3 scripts/tiiny_ctl.py status
 ```
 

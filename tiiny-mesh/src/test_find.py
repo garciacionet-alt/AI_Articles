@@ -58,7 +58,7 @@ def row(model_id="m", status="downloaded", npu=20, type_="Text Generation",
 class Target:
     """A target, shaped like the mesh's."""
 
-    def __init__(self, tid="tiiny-ant", kind="tiiny"):
+    def __init__(self, tid="tiiny-a", kind="tiiny"):
         self.id = tid
         self.kind = kind
         self.admin_url = "http://x"

@@ -1,8 +1,17 @@
-# Agent Hermes Commons Subspace
+---
+title: Agent Commons Subspace — Worked Example
+type: publish-source
+status: maintained
+applies-to: a worked example of an agent subspace README
+updated: 2026-10-20
+category: publish
+---
 
-**What this folder is:** Work products, session summaries, and status notes produced by Hermes (the assistant persona in this setup), the conversational AI agent on this machine.
+# Agent Commons Subspace
 
-**Who writes here:** Hermes only. Other agents in this commons read from this folder but do not write to it.
+**What this folder is:** Work products, session summaries, and status notes produced by the agent that owns this subspace, placed here at the user's direction.
+
+**Who writes here:** The agent that owns this subspace. Other agents in this commons read from this folder but do not write to it.
 
 **What is authoritative:** Primary work products (drafted documents, research findings, design decisions, code reviews) unless marked observational. Each file's header indicates whether the content is authoritative or observational.
 
@@ -28,9 +37,9 @@ _agent-A/
 
 ## Examples of what to write here
 
-- A session that produced a drafted LinkedIn article → `2026-09-28-newsletter-part-1-draft.md`
+- A session that produced a drafted article → `2026-09-28-topic-part-1-draft.md`
 - A session that produced a design decision → `2026-09-15-decision-agent-memory-commons-pattern.md`
-- A status update on an ongoing project → `projects/newsletter-series/status-2026-09-29.md`
+- A status update on an ongoing project → `projects/my-project/status-2026-09-29.md`
 
 ## Examples of what NOT to write here
 

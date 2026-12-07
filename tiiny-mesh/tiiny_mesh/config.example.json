@@ -7,9 +7,9 @@
       "",
       "SCALING FROM ONE TINY TO MANY",
       "",
-      "One Tiiny is a complete mesh: tiiny-ant is enabled below and the",
+      "One Tiiny is a complete mesh: tiiny-a is enabled below and the",
       "defaults all point at it. To add a second box, set \"enabled\": true",
-      "on tiiny-octo, point it at your box's address, and give it its own",
+      "on tiiny-b, point it at your box's address, and give it its own",
       "key_env. Nothing else changes.",
       "",
       "LOCAL AI IS OPTIONAL",
@@ -71,13 +71,13 @@
     "384-dim model. Every embedding response carries its dimension."
   ],
   "defaults": {
-    "chat": "tiiny-ant/Qwen/Qwen3.6-35B-A3B",
-    "embedding": "tiiny-ant/Qwen/Qwen3-Embedding-0.6B",
-    "asr": "tiiny-ant/Qwen/Qwen3-ASR-1.7B",
-    "image_gen": "tiiny-ant/Qwen/Qwen-Image-2.1"
+    "chat": "tiiny-a/Qwen/Qwen3.6-35B-A3B",
+    "embedding": "tiiny-a/Qwen/Qwen3-Embedding-0.6B",
+    "asr": "tiiny-a/Qwen/Qwen3-ASR-1.7B",
+    "image_gen": "tiiny-a/Qwen/Qwen-Image-2.1"
   },
   "targets": {
-    "tiiny-ant": {
+    "tiiny-a": {
       "kind": "tiiny",
       "admin_url": "http://192.0.2.10",
       "base_url": "http://192.0.2.10/v1",
@@ -108,7 +108,7 @@
       },
       "note": "the first appliance. One Tiiny is a working mesh."
     },
-    "tiiny-octo": {
+    "tiiny-b": {
       "kind": "tiiny",
       "admin_url": "http://192.0.2.11",
       "base_url": "http://192.0.2.11/v1",
@@ -212,5 +212,79 @@
       ],
       "note": "OpenRouter aggregated models"
     }
+  },
+  "vault": {
+    "enabled": true,
+    "default_box": "tiiny-a",
+    "score_floor": 0.5,
+    "embedding_model": "Qwen/Qwen3-Embedding-0.6B",
+    "_comment_fast_mode": [
+      "Retrieval asks the box for its fast path by default. The fast",
+      "path skips the chat model and answers from the vector store",
+      "alone, so a retrieval does not need a chat model resident and",
+      "does not queue behind the appliance's own work - measured live",
+      "on 2026-12-05, the same entries with the same scores, 452.9s",
+      "down to 20.8s over twenty questions. Set fast_mode to false to",
+      "use the slow path, which lets the box's chat model rewrite the",
+      "question before it searches."
+    ],
+    "fast_mode": true,
+    "_comment_subjects": [
+      "A SUBJECT is what a vault RAG system is for, and its name is",
+      "yours to choose - there is no list of known subjects. The",
+      "corpora belong to the subject rather than to the box, because",
+      "which files belong to a subject is the subject's choice.",
+      "The example below uses generic names; a subject you invent",
+      "works exactly the same way. A config with no \"subjects\" key at",
+      "all still works: each box's corpus list is read as one subject",
+      "per corpus, named after the corpus."
+    ],
+    "subjects": {
+      "subject-a": {
+        "box": "tiiny-a",
+        "corpora": [
+          "owasp",
+          "devdocs",
+          "osv"
+        ],
+        "expiry_days": 90
+      },
+      "subject-b": {
+        "box": "tiiny-b",
+        "corpora": [
+          "corpus-a",
+          "corpus-b"
+        ],
+        "expiry_days": 90
+      }
+    },
+    "boxes": {
+      "tiiny-a": {
+        "host": "192.0.2.10",
+        "ssh_port": 3588,
+        "ssh_user": "tiiny",
+        "ssh_key": "~/.ssh/id_ed25519",
+        "kb_port": 5003,
+        "cli_config": "~/.tiiny/cli-box-a.json",
+        "corpora": [
+          "owasp",
+          "devdocs",
+          "osv"
+        ]
+      },
+      "tiiny-b": {
+        "host": "192.0.2.11",
+        "ssh_port": 3588,
+        "ssh_user": "tiiny",
+        "ssh_key": "~/.ssh/id_ed25519",
+        "kb_port": 5003,
+        "cli_config": "~/.tiiny/cli-box-b.json",
+        "corpora": [
+          "corpus-a",
+          "corpus-b"
+        ]
+      }
+    },
+    "timeout": 300
   }
 }

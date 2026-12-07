@@ -1,3 +1,14 @@
+---
+type: reference
+status: maintained
+categories:
+  - "[[categories]]"
+category: categories
+tags:
+  - categories
+description: What ships, and from where. The sources for the public repository and the build that pushes it.
+---
+
 # Publication
 
 What ships, and from where. The sources for the public repository and the build that pushes it.
@@ -37,3 +48,5 @@ views:
 ```
 
 ## Related
+
+- [`categories`](./categories.md) — the full set, and how to add one.

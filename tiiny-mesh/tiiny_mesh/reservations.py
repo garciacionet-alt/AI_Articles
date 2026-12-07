@@ -192,12 +192,35 @@ def entry_devices(entry: dict) -> list[str]:
     return out
 
 
+def _same_identity(lock_owner: str, owner: str) -> bool:
+    """True when a controller lock and a reservation belong to the same agent.
+
+    The two stores name the same job differently. A controller lock records
+    the run that took it as ``identity:pid`` -- the identity is stable, the
+    pid makes every process unique -- while the mesh's own reservation
+    records the stable identity alone. A plain equality test therefore
+    makes the mesh refuse a job's own RENEWAL of its own claim: the
+    reservation quietly stops being refreshed and lapses in the middle of
+    the work it was taken for.
+
+    The pid suffix is the only difference that is allowed. Two different
+    agents are two different identities, whoever they are.
+    """
+    lock_owner = str(lock_owner or "").strip()
+    owner = str(owner or "").strip()
+    if not lock_owner or not owner:
+        return False
+    if lock_owner == owner:
+        return True
+    return lock_owner.startswith(owner + ":")
+
+
 def controller_locks() -> list[dict]:
     """Scan the controller lock files and return current holds.
 
     Controller locks live in ``TIINY_LOCKS_DIR`` (default ~/.hermes/), one
     file per device: ``tiiny-lock-<device>.json``.  A file name like
-    ``tiiny-lock-tiiny-ant.json`` resolves to device ``tiiny-ant``.
+    ``tiiny-lock-tiiny-a.json`` resolves to device ``tiiny-a``.
 
     Only locks whose ``state`` is ``"held"`` AND whose ``expires`` is in
     the future are returned.  Expired and released locks are treated as
@@ -223,7 +246,7 @@ def controller_locks() -> list[dict]:
         return holds
 
     for lock_path in entries:
-        name = lock_path.name  # e.g. "tiiny-lock-tiiny-ant.json"
+        name = lock_path.name  # e.g. "tiiny-lock-tiiny-a.json"
         # Skip the device-less fallback
         if name == "tiiny-lock.json":
             continue
@@ -258,6 +281,10 @@ def controller_locks() -> list[dict]:
             "models": list(raw.get("models") or []),
             "created": raw.get("created"),
             "expires": expires,
+            # The panel shows how long a hold lasts. Without this it shows
+            # "0 seconds remaining" on a lock that is held for another
+            # half hour -- which reads as "about to expire" when it is not.
+            "expires_in": max(0, int(expires - now)),
         })
 
     return holds
@@ -438,6 +465,24 @@ def reserve(devices: list[str], owner: str, ttl: int = 900,
                 return None, (
                     f"already reserved: {c[2]} by {c[1]} "
                     f"for {c_start_dt}-{c_ex_dt}"
+                )
+
+            # A controller lock is a claim too. The mesh's own store and the
+            # controller's lock files are ONE reservation store (see
+            # controller_locks()), so a box another agent has locked cannot
+            # be reserved out from under it. Without this check the mesh
+            # double-books a box that is already in use -- the exact
+            # collision the reservation mechanism exists to prevent.
+            for hold in controller_locks():
+                if hold["device"] not in wanted:
+                    continue
+                hold_owner = str(hold.get("owner") or "")
+                if hold_owner and _same_identity(hold_owner, owner):
+                    continue          # our own lock: we may extend it
+                left = int(float(hold.get("expires") or 0) - _now())
+                return None, (
+                    f"already locked: {hold['device']} by "
+                    f"{hold_owner or 'another agent'} for {left}s"
                 )
 
             if my_entries:

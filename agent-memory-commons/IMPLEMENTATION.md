@@ -1,18 +1,19 @@
 ---
-title: Agent Memory Commons — Implementation Manual
-status: implementation
+title: Agent Memory Commons — Implementation
+type: publish-source
+status: maintained
 applies-to: setting up the commons pattern with concrete tooling
-companion: agent-memory-commons.md
 updated: 2026-10-30
+category: publish
 ---
 
 # Agent Memory Commons — Implementation
 
-> **Companion document:** This file describes the concrete setup. For the pattern itself, the design principles, the sync-directory discussion, and the layered memory architecture, see [agent-memory-commons.md](./PATTERN.md).
+> **Companion document:** This file describes the concrete setup. For the pattern itself, the design principles, the sync-directory discussion, and the layered memory architecture, see [PATTERN.md](./PATTERN.md).
 >
 > The two files together are the complete reference. This one is the working manual; the other is the shareable description.
 
-This document assumes the reader has read or skimmed [agent-memory-commons.md](./PATTERN.md) and is now wiring up the pattern in a real environment. Paths are shown as placeholders — `<VAULT-PATH>`, `<VAULT-NAME>`, `<VENDOR>`, `<agent-name>`, `<WORKSPACE-NAME>`, `<PROTOCOL_FILE>`, `<STATUS_FILE>`, `<LINTER>`, `<GIT-DIR>`, `<GIT-EXCHANGE-DIR>`, `<GUARD>` — substitute the values appropriate to your setup.
+This document assumes the reader has read or skimmed [PATTERN.md](./PATTERN.md) and is now wiring up the pattern in a real environment. Paths are shown as placeholders — `<VAULT-PATH>`, `<VAULT-NAME>`, `<VENDOR>`, `<agent-name>`, `<WORKSPACE-NAME>`, `<PROTOCOL_FILE>`, `<STATUS_FILE>`, `<LINTER>`, `<GIT-DIR>`, `<GIT-EXCHANGE-DIR>`, `<GUARD>` — substitute the values appropriate to your setup.
 
 ## Memory layer configuration
 
@@ -20,21 +21,21 @@ Before session start, the agent needs to know the paths and tools for each layer
 
 ```
 # Paths (adjust to your environment)
-VAULT_PATH=~/Library/Mobile Documents/com~apple~CloudDocs/<VENDOR>/<VAULT-NAME>/
+VAULT_PATH=<VAULT-PATH>
 COMMONS_ROOT=<VAULT_PATH>/_agent-<agent-name>/
 OBSIDIAN_VAULT=<VAULT_PATH>
 
 # Operating layer
 PROTOCOL_FILE=<VAULT_PATH>/AGENTS.md             # root protocol, auto-loaded
 STATUS_FILE=<VAULT_PATH>/hot.md                 # what is in flight right now
-LINTER=<VAULT_PATH>/skills/memory-lint/lint.py  # read-only health check
+LINTER=<VAULT_PATH>/scripts/lint.py            # read-only health check
 
 # Vector database (Engraphis example)
 ENGRAPHIS_DB=~/.engraphis/engraphis.db
-ENGRAPHIS_WORKSPACE=openhuman
+ENGRAPHIS_WORKSPACE=my-workspace
 
 # Tool: semantic search over vault
-#   engraphis graph search --query "<question>" --workspace openhuman
+#   engraphis graph search --query "<question>" --workspace my-workspace
 #   Returns: top-K relevant memories with titles and excerpts
 ```
 
@@ -176,7 +177,7 @@ For agents that run as shell processes, this script runs the startup sequence:
 # commons-startup.sh — run at agent session start to load recent commons context
 #
 # Usage:
-#   export VAULT="$HOME/Library/Mobile Documents/com~apple~CloudDocs/<VENDOR>/<VAULT-NAME>"
+#   export VAULT="$HOME/your-vault-path"
 #   ./commons-startup.sh
 #
 # What it does:
@@ -219,7 +220,7 @@ Run this quarterly to keep the commons navigable:
 # commons-hygiene.sh — quarterly maintenance scan of the commons
 #
 # Usage:
-#   export VAULT="$HOME/Library/Mobile Documents/com~apple~CloudDocs/<VENDOR>/<VAULT-NAME>"
+#   export VAULT="$HOME/your-vault-path"
 #   ./commons-hygiene.sh
 #
 # What it does:
@@ -274,8 +275,8 @@ echo "=== Hygiene scan complete. ==="
 Three bugs in the obvious version of this script are worth calling out, because all three produce wrong output rather than an error:
 
 - **`find "$VAULT/_agent-*"` cannot work.** The glob is inside the quotes, so the shell hands `find` a literal path containing `*` and it reports nothing. The glob has to be expanded by the shell, which means it has to sit outside the quotes.
-- **A pipeline into `while read f` splits on whitespace.** The default iCloud path contains a space ("Mobile Documents"), and `read` without `-r` also eats backslashes. `find … -print0` with `IFS= read -r -d ''` is the fix that keeps a path intact from end to end.
-- **A literal path in the `VAULT=` assignment is a trap.** The obvious version hardcodes one machine's iCloud path and mixes it with placeholders, so on any other machine the script silently scans nothing. Take the path from the environment and fail loudly if it is unset.
+- **A pipeline into `while read f` splits on whitespace.** A default sync path containing a space (as in "Mobile Documents"), and `read` without `-r` also eats backslashes. `find … -print0` with `IFS= read -r -d ''` is the fix that keeps a path intact from end to end.
+- **A literal path in the `VAULT=` assignment is a trap.** The obvious version hardcodes one machine's sync path and mixes it with placeholders, so on any other machine the script silently scans nothing. Take the path from the environment and fail loudly if it is unset.
 
 The script reports; it never deletes. That is the same rule the linter follows, and for the same reason: a maintenance pass that removes files on its own is a data-loss event wearing a green exit code.
 
@@ -301,19 +302,19 @@ values for each:
 
 | Field | What it means | Values |
 |---|---|---|
-| `type:` | what kind of note this is | `design`, `ops`, `protocol`, `index`, `reference`, `note`, `log`, `briefing`, `work-instruction`, `plan`, `decision`, `measurement`, `handoff`, `project`, `publish-source`, `newsletter`, `moved-pointer` |
+| `type:` | what kind of note this is | `design`, `ops`, `protocol`, `index`, `reference`, `note`, `log`, `briefing`, `work-instruction`, `plan`, `decision`, `measurement`, `handoff`, `project`, `publish-source`, `moved-pointer` (the structural set is extensible — the reader adds their own types via `amc-vocabulary.json`) |
 | `status:` | where the note is in its life | `maintained`, `active`, `draft`, `done`, `verified`, `stale`, `reference`, `archived`, `retired`, `ready` |
-| `category:` | what the note is about | `categories`, `design`, `ops`, `publish`, `reference`, `newsletter`, `handoff`, `project`, `agent` |
+| `category:` | what the note is about | `categories`, `design`, `ops`, `publish`, `reference`, `handoff`, `project`, `agent` (the structural set is extensible — the reader adds their own categories via `amc-vocabulary.json` at the vault root) |
 
 **The linter is the machine-readable authority.** `VAULT_TYPES`,
 `VAULT_STATUSES` and `VAULT_CATEGORIES` in
-`skills/memory-lint/lint.py` are the lists a machine checks, and
-`_python-scripts/amc_property_layer.py` reads them from there rather than
-keeping its own copy. The table above is the same list in prose. **A gate and
+[`scripts/lint.py`](./scripts/lint.py) are the lists a machine checks. If you
+write your own tooling over the same axis, read them from there rather than
+keeping a second copy. The table above is the same list in prose. **A gate and
 a writer that disagree is a gate nobody runs.**
 
 **The vocabulary is scoped.** The wiki has its own page types
-(`entity`, `concept`, `source`, `meta`, `moc`) declared in `wiki/schema.md`,
+(`entity`, `concept`, `source`, `meta`, `moc`) declared in the schema file for your wiki layer,
 and a wiki page is never judged against the AMC's list.
 
 **`status:` is a lifecycle state, never a description.** "verified Oct 16
@@ -332,7 +333,7 @@ write here*; the category answers *what is this about*. A note carries both
 `category:` (a scalar, for grouping and sorting) and `categories:` (a list of
 wikilinks to the notes under `Categories/`, for filtering with
 `categories.contains(link("ops"))`). One script writes both, from one mapping,
-so they cannot drift. Full rules in `CONVENTIONS.md` §3.5.
+so they cannot drift. Full rules in your own conventions file at the root of your vault, section 3.5.
 
 ### The read-only linter
 
@@ -357,10 +358,14 @@ Two rules make it safe to leave in the hands of an agent:
 
 ### Live views
 
-Two database-style views over the vault, so the state of the commons is legible in the note app without running a script:
+Database-style views over the vault, so the state of the commons is legible in the note app without running a script. Four ship with this article, in [`Bases/`](./Bases/):
 
-- **A typed-note index** — every note grouped by `type:`, so the shape of the vault is visible at a glance.
-- **A pruning queue** — everything marked `status: stale`, plus an aging view for notes that have not been touched in 90 or 180 days.
+- **[`AMC.base`](./Bases/AMC.base) — the whole commons at a glance.** Every typed note, grouped by the category it belongs to, with an in-flight view and a needs-a-decision view. The category is the axis that crosses folder classes: a design note and a project note can share a category, and this view is what makes that visible without knowing where anything lives.
+- **[`Subjects.base`](./Bases/Subjects.base) — your subjects as a workflow.** Grouped on the same category axis, so a subject you add later appears on its own, with no edit to the view and no fixed placeholder name.
+- **[`Agents.base`](./Bases/Agents.base) — what each agent is working on.** The read side of the write-ownership contract: one agent writes its own folder, and reads from anywhere.
+- **[`Handoffs.base`](./Bases/Handoffs.base) — cross-agent hand-offs.** What one agent learned and the next agent needs to know. A hand-off is a first-class artifact, not a side-channel.
+
+Copy them, rename them, edit the filters. They are text files, not generated ones — the point is that you can read what a view asks for and change it.
 
 These views read the frontmatter vocabulary, which is why that vocabulary has to be closed and typed. They also carry an ownership caveat: a note application rewrites its own view and configuration files whenever it saves them, normalising the format and stripping comments. Write them in the application's own style, keep the documentation in ordinary Markdown files rather than inside them, and expect spurious churn in version control.
 
@@ -477,21 +482,15 @@ Take the baseline commit *before* a restructure, so the pre-restructure state is
 - **The history is the most sensitive copy of the vault.** It holds everything that was ever committed, including things later deleted. Treat the object store with the same care as the vault itself — which is one more reason it stays on local disk and never goes to a remote.
 - **The add-on can be removed, and nothing breaks.** Remove the pointer and the object store, and the commons is exactly what it was: a synced folder. That is what makes it an add-on rather than a dependency.
 
-## Index the commons with a vector database
+## Index the commons with a vector database (optional)
 
-This section is the most implementation-specific part of the manual. It is written against one concrete tool — [Engraphis](https://engraphis.com) — because the user has that tool installed. The shape of the workflow is the same for other vector databases; substitute the equivalent commands.
+The vector index is **optional**. The Agent Memory Commons works perfectly well with only file-based search — a simple `find` or `grep` over the tree is a valid retrieval strategy for many setups. The index adds value when the tree grows beyond a few hundred files and semantic search becomes genuinely useful for finding relevant context by meaning rather than by filename.
 
-### Why Engraphis for this setup
+If you want a vector index, choose one of several tools. [Engraphis](https://engraphis.com) is one option, well-suited for agent session memory because it understands frontmatter, tags, and wikilinks, imports files with one command, supports incremental updates (`--on-conflict replace`), and runs locally with the database stored at a known path. **Engraphis embeds each file as a single vector**, which is fine for Markdown notes and short documents but averages over too much heterogeneous content for long documents. If chunk-level retrieval matters, see "Alternatives and the chunking question" below.
 
-Engraphis is well-suited for agent session memory because it:
-- Understands Obsidian's vault structure (frontmatter, tags, wikilinks)
-- Imports files as semantic memories with one command
-- Supports incremental updates (`--on-conflict replace`)
-- Runs locally, with the database stored at a known path
+But Engraphis is not the only option, and it is not the default. A reader may prefer any of the tools listed below, or skip the index entirely. The workflow shape is the same for all: seed the index, set up incremental updates, schedule periodic re-indexes, and exclude sensitive content.
 
-The trade-off worth knowing: Engraphis embeds each file as a single vector. For Markdown notes and short documents this is fine. For long documents — transcripts, lengthy reports — a single vector averages over too much heterogeneous content and retrieval quality suffers. If chunk-level retrieval matters, see "Alternatives and the chunking question" below.
-
-### Import setup
+### Import setup (Engraphis example)
 
 First, run a one-time import to seed the index:
 
@@ -505,9 +504,20 @@ engraphis import obsidian <VAULT-PATH> \
 
 The `--on-conflict replace` flag means: if a file changed since the last import, replace its memory entry; if it is unchanged, it is a no-op. Safe to run repeatedly.
 
+**For a different tool:** the equivalent step is to point your chosen vector database at the vault directory. For example, with **sqlite-vec** you would:
+
+```bash
+# Install sqlite-vec extension
+# Point it at the vault directory, chunk or import each .md file
+# Run the vectorize/import command
+sqlite-vec import <VAULT-PATH> --output ~/.sqlvec/index.db
+```
+
+The concrete setup — the exact commands — depends on the tool you choose. The principle is the same: a one-time seed, then incremental updates as files change.
+
 ### Daily re-index via cron
 
-Schedule a daily import to keep the index current. The commons may be held open by an active agent session (Engraphis uses WAL mode), so the import script should checkpoint the database before importing. Example bash script:
+Schedule a periodic import to keep the index current. The commons may be held open by an active agent session, so the import script should handle database locks gracefully. Example for Engraphis:
 
 ```bash
 #!/bin/bash
@@ -523,6 +533,8 @@ engraphis import obsidian <VAULT-PATH> \
 
 Schedule this via cron at a time when no agent session is active. On a personal machine, 6:00 AM works. The script should log output and retry on failure — a brief database lock from an active session is the most common failure mode, and it resolves itself within minutes.
 
+**For a different tool:** the cron job simply re-points the import at the vault. With a local embedded database like sqlite-vec or Chroma, the lock contention problem is much smaller.
+
 ### Scope and exclusion
 
 Import the full vault (the sync-rooted folder that contains both the personal knowledge tree and the agent subspaces). The vector index will index both; retrieval across all vault content is more useful than indexing only the commons.
@@ -537,16 +549,15 @@ For privacy, create a `_private/` folder at the vault root:
 └── ...
 ```
 
-The import tool does not need to exclude this folder mechanically — if it is empty, nothing is indexed from it. The convention is: **anything in `_private/` is off-index by definition.** Do not place sensitive files outside this folder if you want them excluded.
+The exclusion convention is the same for every tool: **anything in `_private/` is off-index by definition.** Do not place sensitive files outside this folder if you want them excluded from the index.
 
 ### Alternatives and the chunking question
 
-If chunk-level retrieval matters, Engraphis can still serve as the index; you control the chunking upstream by splitting documents before import and importing each chunk as a separate memory entry. This approach keeps Engraphis as the retrieval engine while giving you full control over chunk size and boundaries.
-
-For a more sophisticated RAG setup from scratch, several alternatives exist:
+If chunk-level retrieval matters, some tools handle it more naturally than others. The table below compares several options across key dimensions. The right choice depends on your corpus size, whether you need hybrid search, and how much operational overhead you want.
 
 | Tool | Chunking | Best for | Setup complexity | Limitation |
 |---|---|---|---|---|
+| **Engraphis** | No (file-level) | Quick start, vault imports | Low (installed, one command) | Single-vector per file; limited hybrid search |
 | **Chroma** | Yes (you control the splitter) | Prototyping, local-first | Very low (`pip install`, 3 lines) | Single-node only; not production-grade under concurrent load |
 | **Qdrant** | Yes, with upstream text splitting | Filtered search, hybrid search, scale | Medium (Docker or managed service) | A separate process to operate |
 | **pgvector** | Yes, pre-chunk externally | Existing Postgres users | Very low (`CREATE EXTENSION`) | Performance degrades above ~10M vectors |
@@ -555,9 +566,10 @@ For a more sophisticated RAG setup from scratch, several alternatives exist:
 
 The key distinction beyond chunking is **hybrid search** — combining semantic vector similarity with keyword BM25 matching. Qdrant and Weaviate both do this natively. Engraphis and pgvector do not. If you find yourself thinking "I know the exact term I want but semantic search isn't finding it," hybrid search is the answer.
 
-**When to upgrade from Engraphis:** if your corpus grows to thousands of files, if you need chunk-level retrieval on long documents, or if hybrid search becomes a genuine requirement. The natural migration path is from Engraphis to Qdrant (self-hosted Docker) or Weaviate — both handle vault imports, maintain the vector index, and add the features Engraphis lacks.
+**When to move beyond a simple setup:** if your corpus grows to thousands of files, if you need chunk-level retrieval on long documents, or if hybrid search becomes a genuine requirement. The natural migration path is from a simple local tool to Qdrant (self-hosted Docker) or Weaviate — both handle directory imports, maintain the vector index, and add the features simpler tools lack.
 
-**The upgrade sequence that makes sense:** start with Engraphis. When chunking becomes necessary, add a pre-processing step that splits documents before import. When the vault outgrows what Engraphis handles well, migrate to Qdrant or Weaviate. Measure actual retrieval quality before migrating — most personal vaults never hit Engraphis's ceiling.
+**The migration sequence that makes sense:** start simple. When chunking becomes necessary, add a pre-processing step that splits documents before import. When the vault outgrows what your current tool handles well, migrate to something with better scale and hybrid search. Measure actual retrieval quality before migrating — most personal vaults never hit the ceiling of their first tool.
+
 
 ## Classifying durable claims
 
@@ -611,8 +623,8 @@ For first-time setup, run through these in order:
 4. ☐ Write the root protocol file — under a page, with the artifact destinations, the mandatory conventions, and the known traps.
 5. ☐ Add the frontmatter vocabulary (`type:`, `status:`) to every note, and settle which values your vault uses.
 6. ☐ Install the read-only linter, and confirm it catches a deliberately broken link.
-7. ☐ Create the two live views: a typed-note index and a pruning queue.
-8. ☐ Install Engraphis (or substitute vector DB) and run the one-time import.
+7. ☐ Copy the live views from `Bases/` — the commons index, the subject workflow, the agent state, and the hand-offs — and edit the filters to match your own categories.
+8. ☐ Install a vector index tool (Engraphis, sqlite-vec, Chroma, or whatever you chose — skip this step entirely if you are using file-based search only) and run the one-time import.
 9. ☐ Schedule the daily re-index cron job.
 10. ☐ Configure the agent's startup sequence — embed the startup prompt or wire it into a `/startup` keyword.
 11. ☐ Configure the agent's write check — embed the write-check prompt so it runs at session end.

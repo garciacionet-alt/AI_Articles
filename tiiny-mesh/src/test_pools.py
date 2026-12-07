@@ -73,8 +73,8 @@ class TestPools(unittest.TestCase):
     def test_two_tiiny_give_two_pools(self):
         """Two Tiiny targets -> two separate pool entries."""
         targets = [
-            MockTarget("tiiny-ant", "http://198.51.100.10"),
-            MockTarget("tiiny-octo", "http://198.51.100.11"),
+            MockTarget("tiiny-a", "http://198.51.100.10"),
+            MockTarget("tiiny-b", "http://198.51.100.11"),
         ]
 
         def side_effect(url, bearer="", method="GET", body=None, timeout=20):
@@ -97,7 +97,7 @@ class TestPools(unittest.TestCase):
         pools = result["pools"]
         self.assertEqual(len(pools), 2)
         ids = {p["target"] for p in pools}
-        self.assertEqual(ids, {"tiiny-ant", "tiiny-octo"})
+        self.assertEqual(ids, {"tiiny-a", "tiiny-b"})
 
     def test_mem_total_around_49024(self):
         """Each pool's mem_total_mb should be ~49024 MB (default)."""
@@ -118,8 +118,8 @@ class TestPools(unittest.TestCase):
     def test_no_unified_sum(self):
         """The result must never contain a summed/aggregate pool."""
         targets = [
-            MockTarget("tiiny-ant", "http://198.51.100.10"),
-            MockTarget("tiiny-octo", "http://198.51.100.11"),
+            MockTarget("tiiny-a", "http://198.51.100.10"),
+            MockTarget("tiiny-b", "http://198.51.100.11"),
             MockTarget("openai-proxy", "http://127.0.0.1:1234", kind="openai"),
         ]
 

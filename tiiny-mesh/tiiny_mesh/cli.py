@@ -187,7 +187,7 @@ def _setup_wizard(config_arg: str | None) -> int:
 
     appliances = []
     for index in range(wanted_appliances):
-        default_name = (("tiiny-ant", "tiiny-octo")[index]
+        default_name = (("tiiny-a", "tiiny-b")[index]
                         if index < 2 else f"tiiny-{index + 1}")
         default_url = f"http://192.0.2.{10 + index}"
         name = _ask(f"Appliance {index + 1} name [{default_name}]: ", default_name)
@@ -289,7 +289,7 @@ def _setup_wizard(config_arg: str | None) -> int:
         print("       model, and any of them can be made the fallback.")
 
     # -- 4. write it ------------------------------------------------------
-    template = targets.get("tiiny-ant")
+    template = targets.get("tiiny-a")
     template = dict(template) if isinstance(template, dict) else {}
 
     for tid, spec in targets.items():
@@ -443,6 +443,9 @@ def main(argv=None) -> int:
                         help="validate the config and print the resolved targets, then exit")
     parser.add_argument("--setup", action="store_true",
                         help="interactive setup wizard: appliances, local servers and cloud providers (each optional)")
+    parser.add_argument("--mcp", action="store_true",
+                        help="run as an MCP stdio server exposing the Tiiny Vault "
+                             "(OWASP, DevDocs, OSV) as tools, instead of serving HTTP")
     parser.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8767, help="bind port (default: 8767)")
     args = parser.parse_args(argv)
@@ -451,6 +454,17 @@ def main(argv=None) -> int:
         return _check(args.config)
     if args.setup:
         return _setup_wizard(args.config)
+    if args.mcp:
+        # The MCP server talks to the mesh over HTTP, so the mesh has to be
+        # running. It is launched here rather than imported so that the
+        # server has no dependency the mesh itself does not have.
+        if args.config:
+            os.environ["TIINY_MESH_CONFIG"] = args.config
+        else:
+            os.environ.setdefault("TIINY_MESH_CONFIG", str(_config_path()))
+        from . import mcp_server
+
+        return mcp_server.main()
 
     # Start the server. The gateway reads its own port and config from the
     # environment, so set them and hand over.

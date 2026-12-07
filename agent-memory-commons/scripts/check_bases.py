@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate every Bases view in the vault — the .base files and the inline
+"""Validate every Bases view in a commons — the .base files and the inline
 `base` blocks embedded in notes.
 
 Read-only. It reports and never modifies, like the linter it sits beside.
@@ -9,8 +9,7 @@ What it checks, and why each one matters:
   1. YAML parses. A view with a syntax error opens as an error, not a table.
   2. `properties:` keys are prefixed. Obsidian IGNORES a bare key there and
      shows the raw property name as the column header, so the display name
-     silently does nothing. This is the trap in `memory.base` and
-     `stale.base` before they were repaired.
+     silently does nothing.
   3. Every `formula.X` referenced is DEFINED. A view that references an
      undefined formula fails silently — the column simply never appears.
   4. Every `sort` entry has an uppercase `direction`. A sort with any other
@@ -20,9 +19,16 @@ What it checks, and why each one matters:
      the note is missing the filter matches nothing and the view is empty
      with no error anywhere.
 
+The default commons root is the folder this script sits in's parent — the
+tree root — so a reader who copies the whole tree gets a working check with
+no arguments. Point it elsewhere with `--vault`.
+
 Usage:
-    python3 skills/vault-bases/check_bases.py
-    python3 skills/vault-bases/check_bases.py --json
+    python3 scripts/check_bases.py
+    python3 scripts/check_bases.py --vault ~/your-vault
+    python3 scripts/check_bases.py --json
+
+Requires PyYAML: `pip install pyyaml`.
 """
 
 import argparse
@@ -37,19 +43,20 @@ try:
 except ImportError:
     sys.exit("PyYAML is required: pip install pyyaml")
 
-VAULT = Path(__file__).resolve().parent.parent.parent
+# The commons root. This script lives in the tree's scripts/ directory, so
+# the tree root is its parent's parent. A reader who copies the whole tree
+# gets a working check with no arguments.
+VAULT = Path(__file__).resolve().parent.parent
 
 
-def find_categories_dir() -> Path | None:
-    """The nearest `Categories/` folder at or above this script.
+def find_categories_dir(root: Path) -> Path | None:
+    """The nearest `Categories/` folder at or above the given root.
 
-    The script sits in different places in the two trees — the vault's
-    `skills/vault-bases/` and the published `agent-memory-commons/scripts/` —
-    and in the published tree `Categories/` is a SIBLING of `scripts/`, not
-    a child of the tree root. So the search starts at the script's own
-    directory and walks up, which finds it in both layouts.
+    In this tree `Categories/` is a SIBLING of `scripts/`, not a child of
+    the tree root. So the search starts at the root and walks up, which
+    finds it wherever the tree is installed.
     """
-    here = Path(__file__).resolve().parent
+    here = root / "scripts" if (root / "scripts").is_dir() else root
     for p in [here, *here.parents]:
         cand = p / "Categories"
         if cand.is_dir():
@@ -57,9 +64,9 @@ def find_categories_dir() -> Path | None:
     return None
 
 
-CATEGORIES_DIR = find_categories_dir() or (VAULT / "Categories")
+CATEGORIES_DIR = find_categories_dir(VAULT) or (VAULT / "Categories")
 SKIP_DIRS = {"node_modules", ".git", ".obsidian", ".venv", ".cache",
-             "_archive", "_md-archive", "Attachments"}
+             "__pycache__", "Attachments"}
 
 VALID_DIRECTIONS = {"ASC", "DESC"}
 VALID_PREFIXES = ("note.", "file.", "formula.")
@@ -143,10 +150,15 @@ def check_one(label: str, text: str) -> list[str]:
 
 
 def main() -> int:
+    global VAULT, CATEGORIES_DIR
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--vault", default=str(VAULT),
+                    help="the commons root to check (default: this tree)")
     args = ap.parse_args()
 
+    VAULT = Path(args.vault).expanduser().resolve()
+    CATEGORIES_DIR = find_categories_dir(VAULT) or (VAULT / "Categories")
     views = collect_views()
     results = []
     for label, text, _path in views:

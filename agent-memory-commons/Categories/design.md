@@ -1,3 +1,14 @@
+---
+type: reference
+status: maintained
+categories:
+  - "[[categories]]"
+category: categories
+tags:
+  - categories
+description: Why the system is the way it is. Architecture, patterns, rationale, and the decisions behind them.
+---
+
 # Design
 
 Why the system is the way it is. Architecture, patterns, rationale, and the decisions behind them.
@@ -37,3 +48,5 @@ views:
 ```
 
 ## Related
+
+- [`categories`](./categories.md) — the full set, and how to add one.

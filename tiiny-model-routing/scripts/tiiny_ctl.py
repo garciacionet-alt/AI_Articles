@@ -406,8 +406,8 @@ def set_active_device(target: str | None = None) -> Any | None:
                 _ACTIVE_DEVICE = dev
                 return dev
     reg = D.load_registry()
-    if "tiiny-ant" in reg:
-        _ACTIVE_DEVICE = reg["tiiny-ant"]
+    if "tiiny-a" in reg:
+        _ACTIVE_DEVICE = reg["tiiny-a"]
         return _ACTIVE_DEVICE
     elif reg:
         _ACTIVE_DEVICE = next(iter(reg.values()))
@@ -1971,7 +1971,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Control the Tiiny device: plan, lock, load, release, refresh.",
     )
-    parser.add_argument("--device", help="target device name (e.g. tiiny-ant, tiiny-octo) or IP address")
+    parser.add_argument("--device", help="target device name (e.g. tiiny-a, tiiny-b) or IP address")
     sub = parser.add_subparsers(dest="command")
 
     sub.add_parser("status", help="device, resident set, lock, hold, plan")

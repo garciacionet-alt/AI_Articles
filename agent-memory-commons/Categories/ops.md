@@ -1,3 +1,14 @@
+---
+type: reference
+status: maintained
+categories:
+  - "[[categories]]"
+category: categories
+tags:
+  - categories
+description: What to do. Procedures, conventions, catalogs, and the rules an agent follows when it works in the vault.
+---
+
 # Operations
 
 What to do. Procedures, conventions, catalogs, and the rules an agent follows when it works in the vault.
@@ -37,3 +48,5 @@ views:
 ```
 
 ## Related
+
+- [`categories`](./categories.md) — the full set, and how to add one.

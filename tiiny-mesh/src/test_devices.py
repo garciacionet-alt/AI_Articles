@@ -17,9 +17,9 @@ import devices as D
 
 def test_registry_defaults_and_lookup():
     reg = D.load_registry(registry_dir=Path("/nonexistent"))
-    assert "tiiny-ant" in reg
-    assert "tiiny-octo" in reg
-    ant = reg["tiiny-ant"]
+    assert "tiiny-a" in reg
+    assert "tiiny-b" in reg
+    ant = reg["tiiny-a"]
     assert ant.address == "198.51.100.198"
     assert ant.key_env == "TIINY_API_KEY"
     assert ant.npu_tops == 190.0
@@ -27,9 +27,9 @@ def test_registry_defaults_and_lookup():
 
     by_ip = D.get_device("198.51.100.198", registry_dir=Path("/nonexistent"))
     assert by_ip is not None
-    assert by_ip.name == "tiiny-ant"
+    assert by_ip.name == "tiiny-a"
 
-    by_name = D.get_device("tiiny-octo", registry_dir=Path("/nonexistent"))
+    by_name = D.get_device("tiiny-b", registry_dir=Path("/nonexistent"))
     assert by_name is not None
     assert by_name.address == "198.51.100.192"
 
@@ -80,7 +80,7 @@ def test_ensure_registry_creates_isolated_configs_without_leaking_keys():
         assert len(devices) == 2
 
         # 1. Descriptor files must NOT contain the secret value
-        for name in ("tiiny-ant", "tiiny-octo"):
+        for name in ("tiiny-a", "tiiny-b"):
             desc_file = reg_dir / f"{name}.json"
             assert desc_file.exists()
             content = desc_file.read_text(encoding="utf-8")
@@ -89,16 +89,16 @@ def test_ensure_registry_creates_isolated_configs_without_leaking_keys():
             assert "TIINY_API_KEY" in content
 
         # 2. CLI configs must contain the secret for CLI operation and be chmod 0600
-        cli_ant = reg_dir / "cli-ant.json"
+        cli_a = reg_dir / "cli-ant.json"
         cli_octo = reg_dir / "cli-octo.json"
-        assert cli_ant.exists()
+        assert cli_a.exists()
         assert cli_octo.exists()
 
-        ant_cfg = json.loads(cli_ant.read_text(encoding="utf-8"))
-        assert ant_cfg["deviceAddress"] == "198.51.100.198"
-        assert ant_cfg["account"]["authKey"] == "ant-secret-key-12345"
+        slot_a_cfg = json.loads(cli_a.read_text(encoding="utf-8"))
+        assert slot_a_cfg["deviceAddress"] == "198.51.100.198"
+        assert slot_a_cfg["account"]["authKey"] == "ant-secret-key-12345"
 
-        mode_ant = stat.S_IMODE(cli_ant.stat().st_mode)
+        mode_ant = stat.S_IMODE(cli_a.stat().st_mode)
         assert mode_ant == 0o600
 
 

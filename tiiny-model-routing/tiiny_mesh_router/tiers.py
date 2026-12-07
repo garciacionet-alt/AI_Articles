@@ -63,24 +63,24 @@ def _env(name: str, default: str = "") -> str:
 #: answers that with a 404, which Hermes treats as terminal and answers
 #: from the paid provider instead. Address each box by its own IP.
 BOXES: dict[str, dict[str, str]] = {
-    "ant": {
+    "a": {
         "base_url": _env("TIINY_BASE_URL", "http://198.51.100.198/v1").rstrip("/"),
         "host": _env("TIINY_HOST", "http://198.51.100.198").rstrip("/"),
         "provider": "custom:tiiny",
         "key_env": "TIINY_API_KEY",
-        "mesh_target": "tiiny-ant",
+        "mesh_target": "tiiny-a",
     },
-    "octo": {
+    "b": {
         "base_url": _env("TIINY_BASE_URL_2", "http://198.51.100.192/v1").rstrip("/"),
         "host": _env("TIINY_HOST_2", "http://198.51.100.192").rstrip("/"),
         "provider": "custom:tiiny2",
         "key_env": "TIINY_API_KEY_2",
-        "mesh_target": "tiiny-octo",
+        "mesh_target": "tiiny-b",
     },
 }
 
 #: The box used when the caller names none.
-DEFAULT_BOX = "ant"
+DEFAULT_BOX = "a"
 
 #: The device's OpenAI-compatible endpoint. Local, on the LAN.
 TIINY_BASE_URL = BOXES[DEFAULT_BOX]["base_url"]

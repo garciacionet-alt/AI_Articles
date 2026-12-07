@@ -50,32 +50,32 @@ TiinyMesh reads its configuration from `~/.hermes/mesh/config.json` (or the path
     "embedding": "ollama/bge-m3:latest",
     "tts": "ogad",
     "asr": "ogad",
-    "image_gen": "tiiny-octo",
-    "chat": "tiiny-ant/Qwen/Qwen3.6-35B-A3B"
+    "image_gen": "tiiny-b",
+    "chat": "tiiny-a/Qwen/Qwen3.6-35B-A3B"
   },
   "policy": {
     "chat": {
-      "primary": "tiiny-ant/Qwen/Qwen3.6-35B-A3B",
+      "primary": "tiiny-a/Qwen/Qwen3.6-35B-A3B",
       "secondary": "openrouter/google/gemini-3.8-flash"
     },
     "embedding": {
       "primary": "ollama/bge-m3:latest",
-      "secondary": "tiiny-ant/Qwen/Qwen3-Embedding-0.6B"
+      "secondary": "tiiny-a/Qwen/Qwen3-Embedding-0.6B"
     },
     "asr": {
       "primary": "ogad",
-      "secondary": "tiiny-ant/Qwen/Qwen3-ASR-1.7B"
+      "secondary": "tiiny-a/Qwen/Qwen3-ASR-1.7B"
     },
     "image_gen": {
-      "primary": "tiiny-octo",
-      "secondary": "tiiny-octo/Tongyi-MAI/Z-Image-Turbo"
+      "primary": "tiiny-b",
+      "secondary": "tiiny-b/Tongyi-MAI/Z-Image-Turbo"
     },
     "tts": {
       "primary": "ogad"
     }
   },
   "targets": {
-    "tiiny-ant": {
+    "tiiny-a": {
       "kind": "tiiny",
       "admin_url": "http://192.0.2.10",
       "base_url": "http://192.0.2.10/v1",
@@ -85,7 +85,7 @@ TiinyMesh reads its configuration from `~/.hermes/mesh/config.json` (or the path
       "capabilities": ["chat", "vision", "embedding", "rerank", "asr", "tts", "image_gen"],
       "note": "Primary appliance (256K context vault generalist)"
     },
-    "tiiny-octo": {
+    "tiiny-b": {
       "kind": "tiiny",
       "admin_url": "http://192.0.2.11",
       "base_url": "http://192.0.2.11/v1",

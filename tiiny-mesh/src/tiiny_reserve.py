@@ -6,7 +6,7 @@ the answer is the same answer every agent gets.
 
     tiiny-reserve --list                    what is free, and who has what
     tiiny-reserve --any --for 20m           take a free box for 20 minutes
-    tiiny-reserve --device tiiny-ant ...    take a named box
+    tiiny-reserve --device tiiny-a ...    take a named box
     tiiny-reserve --release <id>            give a box back early
     tiiny-reserve --release <id> --force    take it back from whoever holds it
 
@@ -142,7 +142,7 @@ def do_reserve(args, agent: str) -> int:
         print(f"taking {devices[0]}")
 
     if not devices:
-        print("give a box: --device tiiny-ant, or --any to take any free one", file=sys.stderr)
+        print("give a box: --device tiiny-a, or --any to take any free one", file=sys.stderr)
         return 2
 
     body = {

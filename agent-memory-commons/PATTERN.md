@@ -1,14 +1,15 @@
 ---
-title: Agent Memory Commons — Pattern Description and Setup
-status: design-pattern
+title: Agent Memory Commons — Pattern
+type: publish-source
+status: maintained
 applies-to: any single-user setup with multiple AI agents and one or more computers
-companion: agent-memory-commons-implementation.md
 updated: 2026-10-30
+category: publish
 ---
 
 # Agent Memory Commons
 
-> **Companion document:** This file describes the pattern. For the concrete implementation — Engraphis setup, env vars, session-startup prompts, and shell scripts — see [agent-memory-commons-implementation.md](./IMPLEMENTATION.md).
+> **Companion document:** This file describes the pattern. For the concrete implementation — Engraphis setup, env vars, session-startup prompts, and shell scripts — see [IMPLEMENTATION.md](./IMPLEMENTATION.md).
 
 ## Purpose
 
@@ -48,9 +49,9 @@ The cost is hygiene: a commons without discipline becomes a swamp. The rest of t
 
 A single computer's commons is straightforward: an agent writes to disk, another agent reads from disk. The complication arises when the user works across more than one computer — a laptop on the road, a desktop at the office, a workstation in the home office — and expects the commons to be coherent across all of them.
 
-The simplest mechanism is a **sync directory**: a folder that the operating system or a third-party sync service replicates across machines. The user's note-taking app (Obsidian, Logseq, Notion) typically already provides this: the vault is a local folder that the app syncs to the cloud and back down to every device the user opens it on. Other sync options include:
+The simplest mechanism is a **sync directory**: a folder that an operating system or a third-party sync service replicates across machines. The user's note-taking or file-sync setup typically already provides this: a local folder that syncs to the cloud and back down to every device the user opens it on. Other sync options include:
 
-- **iCloud Drive.** On macOS, iCloud Drive folders are reachable under `~/Library/Mobile Documents/`. Files written there are pushed to other devices signed into the same iCloud account within seconds to minutes. This is the sync mechanism Obsidian vaults typically use on Apple platforms.
+- **iCloud Drive.** On macOS, iCloud Drive folders are reachable under a platform-specific path like `~/CloudDrive/`. Files written there are pushed to other devices signed into the same iCloud account within seconds to minutes. This is the sync mechanism Obsidian vaults typically use on Apple platforms.
 - **Syncthing.** A peer-to-peer sync service that replicates a folder across machines directly, with no central server. Useful when the user does not want third-party cloud storage to hold the commons.
 - **Dropbox / Google Drive / OneDrive.** Third-party file-syncing services that all provide a folder-on-disk that replicates to the cloud and to other devices. Suitable for the commons as long as the agent writes atomically (write the full file, do not partial-write).
 - **Git.** A version-controlled folder. Used as the *sync* mechanism it is slower — a manual push and pull does not meet the sub-minute latency below — but it produces a complete history of the tree. The recommendation is to use Git as an **optional add-on on top of** a sync directory, not as the sync directory itself. See [Optional add-on: version control with Git](#optional-add-on-version-control-with-git).
@@ -75,7 +76,7 @@ Adding Git to the commons — **as an optional add-on, not a component** — is 
 
 - **An audit trail.** Every structural change becomes a commit with a message that says what changed and why. `git log` turns "the vault looks different" into a reviewable list, and `git diff` shows each change. The reasoning behind a structural decision stops living only in a chat session that is not in the commons.
 - **Reversibility.** A bulk rename, a restructure, a wrong deletion — all recoverable by naming a commit. `git checkout <sha> -- .` restores the tree; `git checkout main -- <path>` restores one file. This is the difference between a restructure being a leap of faith and being a reversible operation.
-- **A diff for the changes that are hard to eyeball.** Folder moves, renames, and bulk deletions are exactly the operations where "it looks fine" is not evidence. A commit turns them into a reviewable change.
+- **A diff for the changes that are hard to eyeball.** Folder moves, renames, and bulk deletions are exactly the operations where "it looks fine" is not proof. A commit turns them into a reviewable change.
 - **One place to enforce what must not be tracked.** An exclude list, plus a content scan in front of every commit, is where the privacy surface gets handled. Confidential material stays out of permanent history even when it is copied into a path the exclude list does not cover.
 - **History that does not require a remote.** History can move between machines as a bundle, so the commons can keep a complete record of its own structure without publishing its contents anywhere.
 
@@ -101,7 +102,7 @@ A complete memory architecture for an agent-assisted workflow involves several l
 
 The role of agent-internal memory is to encode **behavioral defaults**. *Soft-brags are out. The cadence is Tuesday and Thursday. The user prefers file-by-default over memory.* These are facts that should affect every session, regardless of what work the session is doing.
 
-**Layer 2: Personal knowledge tree.** A note-taking structure the user maintains for their own thinking. On Apple platforms, this is often an Obsidian vault synced via iCloud Drive. The user writes here by hand or by capturing from other tools. It is the user's primary surface for their own notes.
+**Layer 2: Personal knowledge tree.** A note-taking structure the user maintains for their own thinking. On various platforms, this may be an Obsidian vault synced via iCloud Drive, or a plain folder synced by another service. The user writes here by hand or by capturing from other tools. It is the user's primary surface for their own notes.
 
 The role of the personal knowledge tree is to be the **human's own record**. It is not optimized for agents; it is optimized for the user. The folder structure, naming conventions, and content style reflect the user's preferences.
 
@@ -126,7 +127,7 @@ The commons only provides value if agents actually read from it. This requires a
 1. **Agent-internal memory loads automatically.** Not a decision — this is the agent runtime's base context. Do not skip this.
 2. **Scan the commons for task-relevant recent files.** Before starting any task, look for files in the relevant agent subspaces that were modified recently (last 7 days) and are related to the current topic. To find which agent subspace is relevant, read each `_agent-*/README.md` first — these tell you what each folder contains. This is not a full read — it is a lightweight scan of recently-modified files in subspaces that are likely to be relevant.
 3. **Query the vector database if the task is exploratory.** If the task is vague or broad ("what's our current thinking on X?"), the vector index can surface relevant files even when filenames are not exact matches. Call the semantic search layer with the task description and read the top results.
-4. **Open specific Obsidian notes when the user references them.** If the user says "see my note at..." or references a specific document, open it directly. Do not route through the vector index for specific references.
+4. **Open specific notes when the user references them.** If the user says "see my note at..." or references a specific document, open it directly. Do not route through the vector index for specific references.
 5. **Write to the commons when the session produces work worth preserving.** Before ending a session, ask: will another agent working on this topic need what I produced? If yes, write a summary to the relevant agent subspace. Use date prefixes. Close the file properly.
 
 **The read/write distinction matters.** Reading from the commons is proactive — it happens at session start, every session, for every non-trivial task. Writing is selective — it happens only when the work product has reuse value. Over-writing to the commons is a failure mode: files that are not useful to other agents clutter the commons and dilute signal. When in doubt, write the summary; when confident the work has no reuse value, skip it.
@@ -138,21 +139,21 @@ The commons only provides value if agents actually read from it. This requires a
 **The trigger heuristic for searching the vector database:**
 - Specific file or topic name known → open directly.
 - Vague or exploratory question ("what do we know about X?") → semantic search.
-- User's own notes referenced → open the Obsidian file directly.
+- User's own notes referenced → open the file directly.
 - Task spans multiple agents or a long time horizon → vector search + scan of recent files.
 
 ## Basic setup
 
-The following describes a minimal commons setup. Paths are abstracted; replace with paths appropriate to the user's environment. For the concrete implementation of these steps — including vector-DB installation, env vars, and shell scripts — see [agent-memory-commons-implementation.md](./IMPLEMENTATION.md).
+The following describes a minimal commons setup. Paths are abstracted; replace with paths appropriate to the user's environment. For the concrete implementation of these steps — including vector-DB installation, env vars, and shell scripts — see [IMPLEMENTATION.md](./IMPLEMENTATION.md).
 
 Steps 1 to 7 are the minimum viable commons: enough to start, not enough to survive the first year of use. The operating layer that comes after them is what keeps it navigable once the folder stops being small.
 
 ### 1. Choose a sync-rooted directory
 
-Pick a directory that is already synced across the user's machines. On Apple platforms with an Obsidian vault, this is typically:
+Pick a directory that is already synced across the user's machines. A common path on macOS with an iCloud-backed note vault is:
 
 ```
-~/Library/Mobile Documents/com~apple~CloudDocs/<VENDOR>/<OBSIDIAN-VAULT-NAME>/
+<SYNC-ROOT>/<VENDOR>/<VAULT-NAME>/
 ```
 
 The directory should be:
@@ -212,7 +213,7 @@ Note: this closure marker is reserved for *project folders*. Individual session 
 
 Once the commons grows beyond approximately 200 files, exact-filename search starts to lose its edge. A vector index provides semantic retrieval — an agent can ask "what have I written about partner advisory councils?" and receive relevant files even when the exact term does not appear in any filename. The index is additive; the file tree is always the source of truth.
 
-The recommended approach is to use a tool that natively supports Obsidian vault imports and incremental updates. [Engraphis](https://engraphis.com) is one such tool. It understands Obsidian's vault structure (frontmatter, tags, wikilinks), imports files as semantic memories, and maintains a vector index. The import is one-shot per run; the tool handles updates (files that changed since the last import are re-imported with `--on-conflict replace`).
+The recommended approach is to use a tool that natively supports Markdown and frontmatter imports with incremental updates. [Engraphis](https://engraphis.com) is one such tool — it understands vault structure (frontmatter, tags, wikilinks), imports files as semantic memories, and maintains a vector index. The import is one-shot per run; the tool handles updates (files that changed since the last import are re-imported with `--on-conflict replace`). But it is just one option; a reader may prefer Chroma, Qdrant, Weaviate, pgvector, sqlite-vec, or no vector index at all.
 
 The concrete setup commands, daily re-index cron, alternatives table, and upgrade paths live in the [implementation document](./IMPLEMENTATION.md#index-the-commons-with-a-vector-database).
 
@@ -260,7 +261,7 @@ The answer is an operating layer — a small set of artifacts that keep the comm
 
 > **The linter must never be satisfied by deleting a document.** When a lint fails on an orphan page, the fix is to link it from somewhere real, or to mark it `stale` — not to remove it. A lint pass that quietly deletes content is a data-loss event with a green exit code.
 
-**Live views.** A database-style view over the vault — a typed-note index and a pruning queue — so the state of the commons is legible in the user's note app without running a script. Views read the frontmatter vocabulary, which is exactly why that vocabulary has to be closed and typed.
+**Live views.** Database-style views over the vault — the whole commons at a glance, your subjects as a workflow, what each agent is working on, and the cross-agent hand-offs — so the state of the commons is legible in the user's note app without running a script. Views read the frontmatter vocabulary, which is exactly why that vocabulary has to be closed and typed.
 
 **A session-end ritual.** Every session ends the same way: refresh the status file, capture anything durable in the semantic layer, and write a hand-off only when the next step is genuinely someone else's job. The ritual is short because it runs every time; anything that takes more than a minute will not survive the first busy week.
 
@@ -308,6 +309,10 @@ The pattern adapts to several setups:
 - **Version control, if wanted.** Orthogonal to all four variants. The add-on is a layer over the tree, not a different kind of commons — adding it to a single-computer setup is fine, and it changes none of the four.
 
 Each variant adds complexity only where it is needed.
+
+## Where this pattern shows up in practice
+
+The pattern is portable — it does not depend on any specific tool, vault, or subject area. A reader should substitute their own notes, their own project folders, and their own agent names for the placeholders described above. The key is the convention (prefixed agent folders, closure lines, frontmatter vocabulary, the linter), not the specific content that fills the tree.
 
 ## Summary
 

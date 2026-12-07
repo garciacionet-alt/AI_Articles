@@ -49,8 +49,8 @@ for target, trows in by_target.items():
 
 print("\n=== 3. routing a model id ===")
 for want in ("Qwen/Qwen3.6-35B-A3B",
-             "tiiny-octo/Qwen/Qwen3.6-35B-A3B",
-             "tiiny-octo/deepreinforce-ai/Ornith-1.0-35B",
+             "tiiny-b/Qwen/Qwen3.6-35B-A3B",
+             "tiiny-b/deepreinforce-ai/Ornith-1.0-35B",
              "bge-m3:latest",
              "gemma3:4b",
              "minimax/MiniMax-M3",
@@ -77,20 +77,20 @@ if target:
     print(f"  target={target.id} upstream={upstream} HTTP {status} -> {text!r}")
 
 print("\n=== 5. lifecycle on a Tiiny (the thing the CLI could not do) ===")
-r = m.lifecycle("tiiny-octo", "Qwen/Qwen3.8-27B", "start")
-print(f"  start Qwen/Qwen3.8-27B on tiiny-octo -> ok={r['ok']} http={r.get('status')}")
+r = m.lifecycle("tiiny-b", "Qwen/Qwen3.8-27B", "start")
+print(f"  start Qwen/Qwen3.8-27B on tiiny-b -> ok={r['ok']} http={r.get('status')}")
 if r["ok"]:
     import time
     row = None
     for _ in range(20):
         time.sleep(3)
-        row = m.by_mesh_id("tiiny-octo/Qwen/Qwen3.8-27B")
+        row = m.by_mesh_id("tiiny-b/Qwen/Qwen3.8-27B")
         if row and row.get("status") == "running":
             print("  -> resident")
             break
     else:
         print(f"  -> status is {(row or {}).get('status', 'unknown')}")
-    r2 = m.lifecycle("tiiny-octo", "Qwen/Qwen3.8-27B", "stop")
+    r2 = m.lifecycle("tiiny-b", "Qwen/Qwen3.8-27B", "stop")
     print(f"  stop -> ok={r2['ok']} http={r2.get('status')}")
 else:
     print(f"  detail: {str(r.get('detail'))[:200]}")

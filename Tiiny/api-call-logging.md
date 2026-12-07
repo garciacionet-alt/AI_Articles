@@ -289,7 +289,7 @@ That mixin file is the artifact Zolon found his story in.
 `context_versions_retained` and `context_proposals_retained` are named
 fields in the delete response. This device has **20** user-context versions,
 and they carry derived text: `AMC` appears in all 20, `Engraphis` 35 times,
-`TensorMem` 32 times. **A day's content survives in the retained user-context
+and various internal project names 32 times. **A day's content survives in the retained user-context
 history even after the day is deleted.**
 
 ### 3. The encrypted log

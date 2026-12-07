@@ -1,3 +1,12 @@
+---
+title: Agent Memory Commons — README
+type: publish-source
+status: maintained
+applies-to: any single-user setup with multiple AI agents and one or more computers
+updated: 2026-10-30
+category: publish
+---
+
 # Agent Memory Commons
 
 A pattern for letting multiple AI agents — Hermes, Claude Code, Minimax M3, OpenCode, custom openclaw setups — share context with each other through a synced file tree. No coordination overhead. No API contracts. Files in a folder.
@@ -8,7 +17,16 @@ If you run more than one AI agent, you've probably noticed they don't share cont
 
 ## The pattern
 
-An **Agent Memory Commons** is a shared file space — typically inside a synced Obsidian vault and vector indexed using Engraphis — where multiple agents agree to write into prefixed subspaces and read from anywhere. Each agent owns its own folder (`_agent-<name>/`); everyone reads freely. The folder prefix is the only mandatory metadata; everything else is free-form prose.
+An **Agent Memory Commons** is a shared file space where multiple agents agree to write into prefixed subspaces and read from anywhere. Each agent owns its own folder (`_agent-<name>/`); everyone reads freely. The folder prefix is the only mandatory metadata; everything else is free-form prose.
+
+How the files get synced across machines is up to the reader. Options include:
+
+- **Obsidian vault.** The vault is a local Markdown folder synced by the user's note app. Agents write directly into the folder.
+- **Logseq or another Markdown-based knowledge tool.** Same idea — a folder of Markdown files that a third-party service replicates across machines.
+- **Plain Markdown folders synced by iCloud Drive, Syncthing, Dropbox, or Google Drive.** Any file-sync service that provides a local folder works.
+- **A bare git repository.** The tree itself is the commons; `git` handles replication on demand.
+
+A **semantic (vector) index** is optional. If you want semantic search, you can choose one of several tools — Engraphis, Qrueant, Weaviate, pgvector, sqlite-vec, or even a plain grep/ripgrep over files — or skip it entirely. The commons works without any vector index at all.
 
 The payoff compounds: every agent that joins later inherits what the others learned.
 
@@ -21,10 +39,10 @@ One **optional add-on** sits on top of that: a Git repository over the vault tre
 | Document | What it covers |
 |---|---|
 | [PATTERN.md](./PATTERN.md) | The pattern itself: purpose, design principles, sync directories, layered memory architecture, startup discipline, basic setup, the operating layer, the **optional version-control add-on**, failure modes. Portable across any single-user multi-agent setup. |
-| [IMPLEMENTATION.md](./IMPLEMENTATION.md) | The concrete implementation: env vars, session-startup and session-end prompts, the read-only linter, live views, claim classification, Engraphis setup, alternative vector databases, the **optional version-control setup**, shell scripts, end-to-end setup checklist. |
+| [IMPLEMENTATION.md](./IMPLEMENTATION.md) | The concrete implementation: env vars, session-startup and session-end prompts, the read-only linter, live views, claim classification, optional vector index setup, alternative vector databases, the **optional version-control setup**, shell scripts, end-to-end setup checklist. |
 | [scripts/](./scripts/) | Four scripts: `commons-startup.sh` for session bootstrap, `commons-hygiene.sh` for quarterly maintenance, `lint.py` for the read-only frontmatter and link check, and `check_bases.py` for the view validator. All report rather than modify. |
 | [Categories/](./Categories/) | The category notes. Each one defines what belongs in a category and embeds a live view of the notes that carry it. Copy the set, or define your own. |
-| [Bases/](./Bases/) | The live views, as Obsidian Bases files: everything, agents, the newsletter strand, and hand-offs. Copy, rename, and edit the filters. |
+| [Bases/](./Bases/) | The live views, as Obsidian Bases files: the full index, agents, subjects by category, and hand-offs. Copy, rename, and edit the filters. |
 | [Templates/](./Templates/) | Seven document templates — design, operations, project, reference, measurement, note and hand-off — each already carrying the frontmatter the linter expects. |
 | [types.json](./types.json) | The property-to-type map Obsidian reads, so `categories` is a list, `updated` is a date, and the rest are text. Drop it into `.obsidian/`. |
 | [examples/](./examples/) | A worked example: the `_agent-A/` README filled in. Use this as a template for your own agent subspaces. |
@@ -33,7 +51,7 @@ One **optional add-on** sits on top of that: a Git repository over the vault tre
 
 The category notes, the views and the templates are the part of the operating layer that turns a folder tree into something an agent can navigate by meaning rather than by path. Three things have to arrive together or none of them work:
 
-1. **The categories** — a closed set of nine, each a note under `Categories/` so that `[[design]]` resolves to something rather than to a dangling link.
+1. **The categories** — a structural base set published with the pattern (categories, design, ops, publish, reference, handoff, project, agent). Each appears as a note under `Categories/` so that `[[design]]` resolves to something rather than to a dangling link. The published set is extensible: the reader adds their own categories by adding an `amc-vocabulary.json` file at the vault root that extends the structural base.
 2. **The views** — `Bases/` files that filter on `category` and `categories`, so the axis is queryable rather than decorative.
 3. **The linter** — `scripts/lint.py`, which is what keeps the vocabulary closed. It is the authority, not the prose.
 
@@ -67,13 +85,13 @@ If you only run one agent on one computer, this pattern is overkill. If you run 
 
 ## Companion resources
 
-- **LinkedIn companion** (essay + carousel): [*Why I Built an Agent Memory Commons*](https://www.linkedin.com/pulse/why-i-built-agent-memory-commons-gary-garcia-ezs2c) — published 27 September 2026 in **The Technical Alliances Letter** newsletter. The article is also listed on my LinkedIn profile as a GitHub publication.
+- **LinkedIn companion** (essay + carousel): [*Why I Built an Agent Memory Commons*](https://www.linkedin.com/pulse/why-i-built-agent-memory-commons-gary-garcia-ezs2c) — published 27 September 2026 in The Technical Alliances Letter. The article is also listed on my LinkedIn profile as a GitHub publication.
 - **Author:** [Gary Garcia](https://github.com/garciacionet-alt) — written from the practitioner side, after running this pattern across multiple agents on a single Obsidian vault.
 
 ## License
 
 - **Prose content** (this README, PATTERN.md, IMPLEMENTATION.md) — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Free to share and adapt with attribution.
-- **Code and scripts** (`scripts/`, `examples/`) — [MIT License](../LICENSE). See `LICENSE` for full terms.
+- **Code and scripts** (`scripts/`, `examples/`) — [MIT License](./LICENSE). See `LICENSE` for full terms.
 
 ---
 

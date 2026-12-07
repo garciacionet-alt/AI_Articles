@@ -16,8 +16,8 @@ import argparse, collections, json, os, re, sys, time
 
 # --- configuration: IP + key ENV VAR NAME only, never a value ---------------
 BOXES = {
-    "Box A":  ("http://198.51.100.198", "TIINY_API_KEY"),
-    "Box B": ("http://198.51.100.192", "TIINY_API_KEY_2"),
+    "Tiiny A":  ("http://198.51.100.198", "TIINY_API_KEY"),
+    "Tiiny B": ("http://198.51.100.192", "TIINY_API_KEY_2"),
 }
 NPU_TOTAL_MB = 49024.0   # /api/v1/npu/status devices[0].mem_total_mb (LQ50-48GB)
 RESIDENT = "Qwen/Qwen3.6-35B-A3B"
@@ -165,10 +165,10 @@ def ctxs(r):
 
 
 def build(live):
-    A, B = live["Box A"], live["Box B"]
+    A, B = live["Tiiny A"], live["Tiiny B"]
     ready = lambda r: r.get("status") in ("downloaded", "running")
-    ant_only = [m for m in sorted(A) if ready(A[m]) and not ready(B[m])]
-    octo_only = [m for m in sorted(A) if ready(B[m]) and not ready(A[m])]
+    a_only = [m for m in sorted(A) if ready(A[m]) and not ready(B[m])]
+    b_only = [m for m in sorted(A) if ready(B[m]) and not ready(A[m])]
     both = [m for m in sorted(A) if ready(A[m]) and ready(B[m])]
     def catmap(D):
         """capability -> sorted list of ready models in that capability."""
@@ -178,11 +178,11 @@ def build(live):
                 out[classify(r, D)[0]].append(m)
         return {c: sorted(v) for c, v in out.items()}
     ca, cb = catmap(A), catmap(B)
-    return A, B, ready, ant_only, octo_only, both, ca, cb
+    return A, B, ready, a_only, b_only, both, ca, cb
 
 
 def render(live):
-    A, B, ready, ant_only, octo_only, both, ca, cb = build(live)
+    A, B, ready, a_only, b_only, both, ca, cb = build(live)
     L = []
     w = L.append
     w("# Tiiny Capability Difference Matrix")
@@ -193,7 +193,7 @@ def render(live):
     w("")
     w("## 1. Store state (device-reported)")
     w("")
-    w("| | Box A (vault) | Box B (flex) |")
+    w("| | Tiiny A (vault) | Tiiny B (flex) |")
     w("|---|---|---|")
     sa = collections.Counter(r.get("status") for r in A.values())
     sb = collections.Counter(r.get("status") for r in B.values())
@@ -218,8 +218,8 @@ def render(live):
             r = D[m]; cat, src = classify(r, D)
             w(f"| `{m}` | {r.get('type')} | **{cat}** | {src} | {ctxs(r)} | {r.get('npu_usage')} | {r.get('params')} |")
         w("")
-    table("Ready on Box A ONLY — ask Box A", ant_only, A)
-    table("Ready on Box B ONLY — ask Box B", octo_only, B)
+    table("Ready on Tiiny A ONLY — ask Tiiny A", a_only, A)
+    table("Ready on Tiiny B ONLY — ask Tiiny B", b_only, B)
     w(f"### Ready on BOTH boxes ({len(both)} models)")
     w("")
     w("| Model | Device `type` | Capability | ctx | NPU |")
@@ -230,13 +230,13 @@ def render(live):
     w("")
     w("## 3. Per-box capability summary")
     w("")
-    w("| Capability | Box A | Box B | Box A-only | Box B-only |")
+    w("| Capability | Tiiny A | Tiiny B | Tiiny A-only | Tiiny B-only |")
     w("|---|---|---|---|---|")
     for cat in sorted(set(ca) | set(cb)):
         a, b = set(ca.get(cat, [])), set(cb.get(cat, []))
         w(f"| {cat} | {len(a)} | {len(b)} | {len(a-b)} | {len(b-a)} |")
     w("")
-    for label, cm, other in (("Box A ALONE", ca, cb), ("Box B ALONE", cb, ca)):
+    for label, cm, other in (("Tiiny A ALONE", ca, cb), ("Tiiny B ALONE", cb, ca)):
         w(f"### {label}")
         w("")
         for cat in sorted(set(cm) | set(other)):
@@ -263,7 +263,7 @@ def render(live):
     w("`/api/v1/sys/status` -> `npus[].memory_total_mb` is a live working-set counter, NOT the budget ")
     w("(it moves between samples and never equals 49024). Every other `/api/v1/npu/*` path 404s.")
     w("")
-    for name, D in (("Box A", A), ("Box B", B)):
+    for name, D in (("Tiiny A", A), ("Tiiny B", B)):
         res = [m for m, r in D.items() if r.get("status") == "running"]
         used = sum(D[m].get("npu_usage") or 0 for m in res); free = 100 - used
         co = sorted([(m, D[m]["npu_usage"]) for m, r in D.items()
@@ -284,9 +284,9 @@ def render(live):
         w("")
     w("## 5. Resident models")
     w("")
-    w("| | Box A | Box B |")
+    w("| | Tiiny A | Tiiny B |")
     w("|---|---|---|")
-    ra, rb = live["Box A__run"], live["Box B__run"]
+    ra, rb = live["Tiiny A__run"], live["Tiiny B__run"]
     ia, ib = ra["instances"]["running"][0], rb["instances"]["running"][0]
     w(f"| Resident | {', '.join(ra['running'])} | {', '.join(rb['running'])} |")
     w(f"| Pending | {ra['pending'] or '[]'} | {rb['pending'] or '[]'} |")
@@ -307,7 +307,7 @@ def render(live):
 
 
 def verify(live, doc):
-    A, B, ready, ant_only, octo_only, both, _, _ = build(live)
+    A, B, ready, a_only, b_only, both, _, _ = build(live)
     ok = True
     def check(label, got, want):
         nonlocal ok
@@ -318,7 +318,7 @@ def verify(live, doc):
     check("model id sets identical", set(A) == set(B), True)
     check("ready counts", (sum(ready(r) for r in A.values()), sum(ready(r) for r in B.values())),
           (18, 47))
-    check("ant-only / octo-only / both", (len(ant_only), len(octo_only), len(both)), (3, 32, 15))
+    check("ant-only / octo-only / both", (len(a_only), len(b_only), len(both)), (3, 32, 15))
 
     # Classification regression guard. These 12 pin the rules that are easy to
     # break: the Reasoning flag is case-insensitive, "coding" as a training-data
@@ -339,17 +339,17 @@ def verify(live, doc):
         "trohrbaugh/Qwen3.8-27B-heretic-ara-Turbo": "code + reasoning",
     }
     for mid, want in EXPECT.items():
-        box = "Box A" if mid in A else "Box B"
-        got = classify((A if box == "Box A" else B)[mid], A if box == "Box A" else B)[0]
+        box = "Tiiny A" if mid in A else "Tiiny B"
+        got = classify((A if box == "Tiiny A" else B)[mid], A if box == "Tiiny A" else B)[0]
         check(f"classify {mid}", got, want)
 
     # Capability-map guard: every ready model must appear in exactly one
     # category, and each category's member list must be its own members only.
     _, _, _, _, _, _, ca, cb = build(live)
-    for label, cm in (("Box A", ca), ("Box B", cb)):
+    for label, cm in (("Tiiny A", ca), ("Tiiny B", cb)):
         members = [m for v in cm.values() for m in v]
         check(f"{label} category map has no duplicates", len(members), len(set(members)))
-        src = A if label == "Box A" else B
+        src = A if label == "Tiiny A" else B
         check(f"{label} category map covers every ready model",
               len(members), sum(ready(r) for r in src.values()))
         check(f"{label} each category lists only its own members",
@@ -362,8 +362,8 @@ def verify(live, doc):
         d = npu["devices"][0]
         check(f"{name} NPU total MB", d["mem_total_mb"], NPU_TOTAL_MB)
     if doc:
-        for label, block, want in (("ant-only", "### Ready on Box A ONLY", ant_only),
-                                   ("octo-only", "### Ready on Box B ONLY", octo_only),
+        for label, block, want in (("ant-only", "### Ready on Tiiny A ONLY", a_only),
+                                   ("octo-only", "### Ready on Tiiny B ONLY", b_only),
                                    ("both", "### Ready on BOTH boxes", both)):
             if block in doc:
                 seg = doc.split(block)[1].split("## ")[0]

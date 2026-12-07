@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """AMC (Agent Memory Commons) health witnessing for TiinyMesh.
 
-Witnesses host-side status for:
-1. Engraphis (semantic memory layer)
-2. Obsidian (indexed memory tree)
-3. iDrive (replicated sandbox filesystem)
+Reports on the Agent Memory Commons — the shared note space for the
+operator's agents.  The semantic database and note tree are operator
+choices; Engraphis and Obsidian are examples of the kinds of semantic
+databases and note trees operators may use, but are not requirements.
+
+The operator configures each component via the ``components`` list in
+the ``amc`` block, or via legacy top-level keys for backward
+compatibility with existing deployments.
 
 Standard library only.
 """
@@ -26,6 +30,14 @@ DEFAULT_ENGRAPHIS_DB = Path.home() / ".engraphis" / "engraphis.db"
 # HERMES_VAULT) overrides it, and a platform without the directory simply
 # reports the memory layer as absent rather than failing to start.
 DEFAULT_VAULT_PATH = Path(os.environ.get(
+    "TIINY_VAULT_PATH",
+    str(Path.home() / "Library" / "Mobile Documents" / "clouddocs" / "OpenHuman" / "projects"),
+))
+
+# Default path for the commons itself — the vault root the operator
+# chooses.  Reuses the same environment-resolution as the legacy
+# vault path, but is explicitly named for the generic case.
+DEFAULT_COMMONS_PATH = Path(os.environ.get(
     "TIINY_VAULT_PATH",
     str(Path.home() / "Library" / "Mobile Documents" / "clouddocs" / "OpenHuman" / "projects"),
 ))
@@ -91,19 +103,105 @@ def _is_process_running(pattern: str) -> bool:
     return False
 
 
+# ---------------------------------------------------------------------------
+# Legacy probe functions — thin wrappers for backward-compatible config.
+# ---------------------------------------------------------------------------
+# These are preserved so that any existing code that calls
+# probe_engraphis / probe_obsidian / probe_idrive directly continues to
+# work.  They are *not* part of the new component model.
+
+
 def probe_engraphis(db_path: str | Path) -> dict:
-    """Probe Engraphis semantic memory layer."""
-    p = Path(db_path).expanduser()
+    """Probe Engraphis semantic memory layer.
+
+    Legacy wrapper — kept for backward compatibility.  Prefer
+    :func:`probe_database` for new deployments.
+    """
+    return probe_database(db_path, id="engraphis", label="Engraphis", role="semantic memory layer")
+
+
+def probe_obsidian(vault_path: str | Path) -> dict:
+    """Probe Obsidian indexed memory tree.
+
+    Legacy wrapper — kept for backward compatibility.  Prefer
+    :func:`probe_index` for new deployments.
+    """
+    return probe_index(vault_path, id="obsidian", label="Obsidian", role="indexed memory tree")
+
+
+def probe_idrive(paths: list[str | Path]) -> dict:
+    """Probe the shared and replicated sandbox filesystem.
+
+    Legacy wrapper — kept for backward compatibility.  Prefer
+    :func:`probe_paths` for new deployments.
+    """
+    return probe_paths(paths, id="idrive", label="iDrive", role="shared & replicated sandbox filesystem")
+
+
+# ---------------------------------------------------------------------------
+# Generic probe functions — the new component model.
+# ---------------------------------------------------------------------------
+
+
+def probe_path(path: str | Path, *,
+               id: str = "", label: str = "Path", role: str = "path",
+               fallback_state: str = "down") -> dict:
+    """Probe a single file or directory *path*.
+
+    Returns a subsystem dict keyed by the probe contract:
+    ``id``, ``label``, ``role``, ``state``, ``summary``, ``detail``, ``error``.
+
+    * ``state`` is ``"up"`` when the path exists, ``fallback_state`` when absent.
+    * ``detail`` includes ``path``.
+    """
+    p = Path(path).expanduser()
+    detail: dict = {"path": str(p)}
     if not p.exists():
         return {
-            "id": "engraphis",
-            "label": "Engraphis",
-            "role": "semantic memory layer",
-            "state": "down",
-            "summary": "database not found",
-            "detail": {"path": str(p)},
-            "error": "engraphis.db missing",
+            "id": id, "label": label, "role": role,
+            "state": fallback_state,
+            "summary": f"{label.lower()} not found",
+            "detail": detail, "error": None,
         }
+    try:
+        st = p.stat()
+        return {
+            "id": id, "label": label, "role": role,
+            "state": "up",
+            "summary": f"exists ({st.st_size} bytes)",
+            "detail": {**detail, "exists": True},
+            "error": None,
+        }
+    except Exception as e:
+        return {
+            "id": id, "label": label, "role": role,
+            "state": "degraded",
+            "summary": "error stat'ing path",
+            "detail": detail, "error": str(e),
+        }
+
+
+def probe_database(db_path: str | Path, *,
+                   id: str = "database",
+                   label: str = "Semantic database",
+                   role: str = "semantic memory layer") -> dict:
+    """Probe a SQLite-family database.
+
+    The database file must exist and be readable.  If an SQLite process
+    is running the component is ``up``; stale writes (> 24 h) make it
+    ``degraded``.
+
+    * ``detail`` includes ``path``, ``size_mb``, ``last_write_age_s``,
+      ``last_write`` (ISO), ``process_running``.
+    """
+    p = Path(db_path).expanduser()
+    base = {
+        "id": id, "label": label, "role": role,
+        "detail": {"path": str(p)},
+    }
+    if not p.exists():
+        return {**base, "state": "down", "summary": "database not found",
+                "error": "database file missing"}
 
     try:
         size_bytes = p.stat().st_size
@@ -113,15 +211,13 @@ def probe_engraphis(db_path: str | Path) -> dict:
             mtime = max(mtime, wal.stat().st_mtime)
 
         age_s = max(0.0, time.time() - mtime)
-        proc_running = _is_process_running("engraphis")
+        proc_running = _is_process_running(label.split()[0].lower())
 
         state = "up" if age_s < 86400 else "degraded"
         summary = f"last write {_format_age(age_s)} ({size_bytes // (1024*1024)} MB)"
 
         return {
-            "id": "engraphis",
-            "label": "Engraphis",
-            "role": "semantic memory layer",
+            **base,
             "state": state,
             "summary": summary,
             "detail": {
@@ -135,33 +231,38 @@ def probe_engraphis(db_path: str | Path) -> dict:
         }
     except Exception as e:
         return {
-            "id": "engraphis",
-            "label": "Engraphis",
-            "role": "semantic memory layer",
-            "state": "degraded",
-            "summary": "error reading db",
-            "detail": {"path": str(p)},
+            **base, "state": "degraded",
+            "summary": "error reading database",
             "error": str(e),
         }
 
 
-def probe_obsidian(vault_path: str | Path) -> dict:
-    """Probe Obsidian indexed memory tree."""
+def probe_index(vault_path: str | Path, *,
+                id: str = "index",
+                label: str = "Note tree",
+                role: str = "indexed memory tree") -> dict:
+    """Probe a directory of notes (e.g. an Obsidian vault).
+
+    Bounded walk for the newest ``.md`` file (up to 3 s or 20 000
+    files).  Reports ``state`` based on the freshness of the latest
+    note and whether the companion app is running.
+
+    * ``detail`` includes ``vault_path``, ``process_running``,
+      ``last_index_age_s``, ``last_index_event``, ``latest_note``,
+      ``files_scanned``.
+    """
     vp = Path(vault_path).expanduser()
+    base = {
+        "id": id, "label": label, "role": role,
+        "detail": {"vault_path": str(vp)},
+    }
     if not vp.exists() or not vp.is_dir():
-        return {
-            "id": "obsidian",
-            "label": "Obsidian",
-            "role": "indexed memory tree",
-            "state": "down",
-            "summary": "vault directory missing",
-            "detail": {"vault_path": str(vp)},
-            "error": "vault path not found",
-        }
+        return {**base, "state": "down",
+                "summary": "vault directory missing",
+                "error": "path not found"}
 
-    proc_running = _is_process_running("Obsidian")
+    proc_running = _is_process_running(label.split()[0].lower())
 
-    # Bounded scan for newest markdown file mtime
     newest_mtime = 0.0
     newest_file = ""
     file_count = 0
@@ -191,7 +292,6 @@ def probe_obsidian(vault_path: str | Path) -> dict:
 
     age_s = max(0.0, time.time() - newest_mtime) if newest_mtime > 0 else None
 
-    # Determine state
     if proc_running and age_s is not None and age_s < 86400:
         state = "up"
     elif proc_running or (age_s is not None and age_s < 86400):
@@ -204,9 +304,7 @@ def probe_obsidian(vault_path: str | Path) -> dict:
         summary += " (app not running)"
 
     return {
-        "id": "obsidian",
-        "label": "Obsidian",
-        "role": "indexed memory tree",
+        **base,
         "state": state,
         "summary": summary,
         "detail": {
@@ -221,6 +319,11 @@ def probe_obsidian(vault_path: str | Path) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# Legacy _detect_provider / _materialised helpers (for probe_paths).
+# ---------------------------------------------------------------------------
+
+
 def _detect_provider(p: Path) -> str:
     """Return the cloud-storage provider for *p*.
 
@@ -233,50 +336,31 @@ def _detect_provider(p: Path) -> str:
     * OneDrive:    ~/Library/CloudStorage/OneDrive-*
     * Google Drive: ~/Library/CloudStorage/GoogleDrive-*
     * Local:       anything else
-
-    We deliberately avoid resolve() to keep symlinks intact —
-    CloudStorage mounts are behind symlinks, so resolve would
-    strip the provider-specific directory name.
     """
-    # expanduser() so ~/... works; avoid resolve() — symlinks on
-    # CloudStorage paths would swallow the OneDrive-*/GoogleDrive-*
-    # segment we need to detect.
     p_str = str(p.expanduser()).lower()
-
-    # iCloud: always check first — it has the most distinctive path segment
     if "clouddocs" in p_str or "mobile documents/clouddocs" in p_str:
         return "iCloud"
-
-    # OneDrive: matches ~/OneDrive or ~/Library/CloudStorage/OneDrive-*
     if "onedrive" in p_str:
         return "OneDrive"
-
-    # Google Drive: matches ~/Library/CloudStorage/GDDirectSync or similar
     if "gddirectsync" in p_str:
         return "GoogleDrive"
     if "google" in p_str and "drive" in p_str:
         return "GoogleDrive"
-
     return "local"
 
 
 def _provider_label(provider: str) -> str:
     """Human-readable label for a provider."""
-    return {"iCloud": "iCloud Drive", "OneDrive": "OneDrive", "GoogleDrive": "Google Drive", "local": "iDrive"}.get(
-        provider, provider
-    )
+    return {"iCloud": "iCloud Drive", "OneDrive": "OneDrive",
+            "GoogleDrive": "Google Drive", "local": "iDrive"}.get(
+        provider, provider)
 
 
 def _materialised(path: Path, sample: int = 40, depth: int = 3) -> tuple[int, int]:
-    """How many of the files under a path are actually on this machine.
+    """How many of the files under *path* are actually on this machine.
 
-    A file the system has not fetched yet is a placeholder: it is
-    listed, but its contents live on the far side. Calling the drive
-    healthy while its files are still elsewhere is a lie an agent could
-    act on, so this counts the placeholders.
-
-    The walk is bounded on purpose - a sample answers the question
-    without spending a filesystem scan on every poll.
+    Counts placeholders (UF_DATALESS flag) to detect cloud-sync
+    stubs that haven't been materialised locally.
     """
     total = 0
     placeholders = 0
@@ -298,7 +382,6 @@ def _materialised(path: Path, sample: int = 40, depth: int = 3) -> tuple[int, in
             except OSError:
                 continue
             total += 1
-            # UF_DATALESS: the entry exists, the data does not.
             if getattr(st, "st_flags", 0) & 0x40000000:
                 placeholders += 1
             if total >= sample:
@@ -306,18 +389,21 @@ def _materialised(path: Path, sample: int = 40, depth: int = 3) -> tuple[int, in
     return total, placeholders
 
 
-def probe_idrive(paths: list[str | Path]) -> dict:
-    """Probe the shared and replicated filesystem.
+def probe_paths(paths: list[str | Path], *,
+                id: str = "paths",
+                label: str = "Replicated storage",
+                role: str = "replicated filesystem") -> dict:
+    """Probe a list of filesystem paths.
 
     Supports iCloud Drive, OneDrive, Google Drive, and local paths.
-    Detects provider type per path and produces a combined report
-    with per-provider breakdowns.
+    Detects provider per path and produces a combined report.
+
+    * ``detail`` includes ``paths`` (comma-separated), ``providers``
+      (list), ``free`` (first path's GB), provider details.
     """
     if not paths:
         return {
-            "id": "idrive",
-            "label": "iDrive",
-            "role": "shared & replicated sandbox filesystem",
+            "id": id, "label": label, "role": role,
             "state": "not-configured",
             "summary": "not configured on this host",
             "detail": {"paths": ""},
@@ -355,13 +441,9 @@ def probe_idrive(paths: list[str | Path]) -> dict:
         summary = (f"{len(present)} mount(s) active" if mounts == len(present)
                    else f"{len(present)} path(s) available")
 
-    # Build provider labels for the summary
     provider_labels = [_provider_label(p) for p in sorted(providers_seen)]
     summary_prefix = ", ".join(provider_labels) if provider_labels else f"{len(present)} path(s) available"
 
-    # Sample every configured path for placeholder / materiality check.
-    # UF_DATALESS flag applies to all macOS FileProvider-managed drives
-    # (iCloud, OneDrive, Google Drive).
     total_sampled = 0
     total_placeholders = 0
     for entry in present:
@@ -369,14 +451,13 @@ def probe_idrive(paths: list[str | Path]) -> dict:
         total_sampled += n
         total_placeholders += ph
 
-    # Build provider breakdowns in detail
     provider_details: dict[str, dict] = {}
     for provider in ("iCloud", "OneDrive", "GoogleDrive"):
-        provider_paths = [e for e in present if _detect_provider(Path(e["path"])) == provider]
-        if not provider_paths:
+        provider_paths_list = [e for e in present if _detect_provider(Path(e["path"])) == provider]
+        if not provider_paths_list:
             continue
         n, ph = 0, 0
-        for pp in provider_paths:
+        for pp in provider_paths_list:
             ps, pp_h = _materialised(Path(pp["path"]))
             n += ps
             ph += pp_h
@@ -385,16 +466,9 @@ def probe_idrive(paths: list[str | Path]) -> dict:
             "status": "files local" if ph == 0 else f"{ph} file(s) not downloaded",
         }
 
-    # Override state if we have undownloaded placeholders
     if total_placeholders > 0:
         state = "degraded"
 
-    # Build per-provider detail
-    provider_detail_lines = {}
-    for provider, info in provider_details.items():
-        provider_detail_lines[provider] = info.get("status")
-
-    # Build the files/locality part of summary
     if total_placeholders > 0:
         summary = f"{summary_prefix}, {total_placeholders} file(s) not downloaded"
     elif total_sampled:
@@ -410,19 +484,116 @@ def probe_idrive(paths: list[str | Path]) -> dict:
         detail["free"] = f"{present[0]['free_gb']} GB of {present[0].get('total_gb')} GB"
 
     return {
-        "id": "idrive",
-        "label": "iDrive",
-        "role": "shared & replicated sandbox filesystem",
-        "state": state,
-        "summary": summary,
+        "id": id, "label": label, "role": role,
+        "state": state, "summary": summary,
         "detail": detail,
         "error": f"missing paths: {missing}" if missing else None,
     }
 
 
+# ---------------------------------------------------------------------------
+# Component resolution and collect().
+# ---------------------------------------------------------------------------
+
+# Legacy config keys that should be mapped to components for
+# backward-compatibility.
+LEGACY_KEYS = ("engraphis_db", "vault_path", "idrive_paths")
+
+
+def _resolve_components(amc_cfg: dict) -> list[dict]:
+    """Resolve the component list from *amc_cfg*.
+
+    Precedence:
+
+    1. If ``amc_cfg`` has a ``components`` list, use it verbatim.
+    2. Else if any legacy key is present, map it to components.
+    3. Else return a single ``commons`` component.
+    """
+    if "components" in amc_cfg:
+        return list(amc_cfg["components"])
+
+    if any(k in amc_cfg for k in LEGACY_KEYS):
+        components = []
+        if "engraphis_db" in amc_cfg:
+            components.append({
+                "id": "engraphis",
+                "label": "Semantic database",
+                "role": "semantic memory layer",
+                "kind": "database",
+                "path": amc_cfg["engraphis_db"],
+            })
+        if "vault_path" in amc_cfg:
+            components.append({
+                "id": "obsidian",
+                "label": "Note tree",
+                "role": "indexed memory tree",
+                "kind": "index",
+                "path": amc_cfg["vault_path"],
+            })
+        if "idrive_paths" in amc_cfg:
+            components.append({
+                "id": "idrive",
+                "label": "Replicated storage",
+                "role": "replicated filesystem",
+                "kind": "paths",
+                "paths": list(amc_cfg["idrive_paths"]),
+            })
+        return components
+
+    # Default: the commons itself.
+    return [{
+        "id": "commons",
+        "label": "Agent Memory Commons",
+        "role": "shared note space",
+        "kind": "index",
+        "path": str(amc_cfg.get("commons_path") or DEFAULT_COMMONS_PATH),
+    }]
+
+
+def _probe_component(comp: dict) -> dict:
+    """Run the appropriate generic probe for one component dict."""
+    kind = comp.get("kind", "path")
+    cid = comp.get("id", kind)
+    clabel = comp.get("label", comp.get("id", kind).title())
+    crow = comp.get("role", kind)
+
+    if kind == "path":
+        return probe_path(comp["path"], id=cid, label=clabel, role=crow)
+    elif kind == "database":
+        return probe_database(comp["path"], id=cid, label=clabel, role=crow)
+    elif kind == "index":
+        return probe_index(comp["path"], id=cid, label=clabel, role=crow)
+    elif kind == "paths":
+        return probe_paths(comp.get("paths", []), id=cid, label=clabel, role=crow)
+    else:
+        return {
+            "id": cid, "label": clabel, "role": crow,
+            "state": "down",
+            "summary": f"unknown kind: {kind}",
+            "detail": {}, "error": f"unknown kind: {kind}",
+        }
+
 
 def collect(config: dict | None = None) -> dict:
-    """Collect AMC status across subsystems."""
+    """Collect AMC status across subsystems.
+
+    Accepts a dict and returns ``{"object": "list", "fetched_at": <iso>,
+    "subsystems": [<probe results>]}``.
+
+    Config contract:
+
+    * ``config["amc"]["components"]`` — a list of component dicts.
+      Each component may override ``id``, ``label``, ``role``,
+      ``kind``.  ``kind`` is one of: ``"path"``, ``"database"``,
+      ``"index"``, ``"paths"``.
+
+    * Legacy keys (still supported): ``"engraphis_db"``,
+      ``"vault_path"``, ``"idrive_paths"``.  These map to the
+      corresponding generic component types so existing deployments
+      behave identically.
+
+    * ``config["amc"]["poll_seconds"]`` — cache TTL (default 300 s).
+    """
     global _CACHE, _CACHE_TIME
     cfg = config or {}
     amc_cfg = cfg.get("amc") or {}
@@ -432,18 +603,13 @@ def collect(config: dict | None = None) -> dict:
     if _CACHE and (now - _CACHE_TIME) < poll_s and not config.get("force"):
         return _CACHE
 
-    db_path = amc_cfg.get("engraphis_db") or str(DEFAULT_ENGRAPHIS_DB)
-    vault_path = amc_cfg.get("vault_path") or str(DEFAULT_VAULT_PATH)
-    idrive_paths = amc_cfg.get("idrive_paths") or []
+    components = _resolve_components(amc_cfg)
+    subsystems = [_probe_component(c) for c in components]
 
     res = {
         "object": "list",
         "fetched_at": _iso_now(),
-        "subsystems": [
-            probe_engraphis(db_path),
-            probe_obsidian(vault_path),
-            probe_idrive(idrive_paths),
-        ],
+        "subsystems": subsystems,
     }
     _CACHE = res
     _CACHE_TIME = now

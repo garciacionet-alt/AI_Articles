@@ -1,3 +1,14 @@
+---
+type: reference
+status: maintained
+categories:
+  - "[[categories]]"
+category: categories
+tags:
+  - categories
+description: About things outside the commons. Models, vendors, people, companies, and material gathered from elsewhere.
+---
+
 # Reference
 
 About things outside the commons. Models, vendors, people, companies, and material gathered from elsewhere.
@@ -37,3 +48,5 @@ views:
 ```
 
 ## Related
+
+- [`categories`](./categories.md) — the full set, and how to add one.

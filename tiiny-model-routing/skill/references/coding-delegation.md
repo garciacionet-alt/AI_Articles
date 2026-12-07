@@ -168,7 +168,7 @@ in. Every order carries:
   single-file orders.
 - **proven worker recipe: Qwen3.6-35B-A3B with thinking off.** When delegating
   implementation (e.g., a standalone module + unit test suite), route to
-  `Qwen/Qwen3.6-35B-A3B` on Box A with `thinking: "off"`. Provide an explicit
+  `Qwen/Qwen3.6-35B-A3B` on Tiiny A with `thinking: "off"`. Provide an explicit
   interface specification, input/output schemas, and a runnable acceptance
   command (`python3 test_X.py`). This avoids reasoning trace token burn, stays well
   within context limits, and reliably produces clean, 100% passing suites (e.g., 9/9

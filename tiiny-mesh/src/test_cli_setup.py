@@ -124,7 +124,7 @@ def test_setup_wizard_local_server_only():
     cfg = _wizard("0\nollama\n6\n")
     assert cfg["targets"]["ollama"]["enabled"] is True
     assert cfg["targets"]["ollama"]["base_url"] == "http://127.0.0.1:11434/v1"
-    assert cfg["targets"]["tiiny-ant"]["enabled"] is False
+    assert cfg["targets"]["tiiny-a"]["enabled"] is False
     assert cfg["policy"]["chat"]["primary"] == "ollama"
 
 
@@ -136,7 +136,7 @@ def test_setup_wizard_two_appliances():
     assert cfg["targets"]["box-b"]["base_url"] == "http://192.0.2.51/v1"
     assert cfg["targets"]["box-a"]["priority"] < cfg["targets"]["box-b"]["priority"]
     # An appliance the reader did not name stays switched off.
-    assert cfg["targets"]["tiiny-octo"]["enabled"] is False
+    assert cfg["targets"]["tiiny-b"]["enabled"] is False
 
 
 def test_setup_wizard_mix():

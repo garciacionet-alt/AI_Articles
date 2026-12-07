@@ -2,7 +2,7 @@
 # commons-startup.sh — run at agent session start to load recent commons context
 #
 # Usage:
-#   export VAULT="$HOME/Library/Mobile Documents/com~apple~CloudDocs/<VENDOR>/<VAULT-NAME>"
+#   export VAULT="$HOME/your-vault-path"
 #   ./commons-startup.sh
 #
 # What it does:

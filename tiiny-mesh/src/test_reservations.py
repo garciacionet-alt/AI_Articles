@@ -43,10 +43,10 @@ def test_starts_empty():
 
 
 def test_reserve_returns_the_reservation():
-    res, err = R.reserve(["tiiny-ant"], "friendly", ttl=600, purpose="build")
+    res, err = R.reserve(["tiiny-a"], "friendly", ttl=600, purpose="build")
     assert err == ""
     assert res is not None
-    assert res["device"] == "tiiny-ant"
+    assert res["device"] == "tiiny-a"
     assert res["owner"] == "friendly"
     assert res["purpose"] == "build"
     assert res["expires_in"] == 600
@@ -54,8 +54,8 @@ def test_reserve_returns_the_reservation():
 
 
 def test_a_reservation_blocks_another_agent():
-    R.reserve(["tiiny-ant"], "pax", ttl=600)
-    res, err = R.reserve(["tiiny-ant"], "friendly", ttl=60)
+    R.reserve(["tiiny-a"], "pax", ttl=600)
+    res, err = R.reserve(["tiiny-a"], "friendly", ttl=60)
     assert res is None
     assert "already reserved" in err
     assert "pax" in err
@@ -68,8 +68,8 @@ def test_the_holder_may_reserve_its_own_box_again():
     is extending its claim, not making a second one. A box must not collect
     a stack of reservations from one agent.
     """
-    first, _ = R.reserve(["tiiny-ant"], "pax", ttl=600)
-    second, err = R.reserve(["tiiny-ant"], "pax", ttl=600, purpose="longer")
+    first, _ = R.reserve(["tiiny-a"], "pax", ttl=600)
+    second, err = R.reserve(["tiiny-a"], "pax", ttl=600, purpose="longer")
     assert second is not None
     assert err == ""
     assert second["id"] == first["id"]
@@ -79,35 +79,35 @@ def test_the_holder_may_reserve_its_own_box_again():
 
 
 def test_reserving_two_boxes_is_all_or_nothing():
-    R.reserve(["tiiny-octo"], "pax", ttl=600)
-    res, err = R.reserve(["tiiny-ant", "tiiny-octo"], "friendly", ttl=600)
+    R.reserve(["tiiny-b"], "pax", ttl=600)
+    res, err = R.reserve(["tiiny-a", "tiiny-b"], "friendly", ttl=600)
     assert res is None
     assert "already reserved" in err
     # The box that WAS free must not have been taken.
-    assert R.for_device("tiiny-ant") is None
-    assert R.for_device("tiiny-octo")["owner"] == "pax"
+    assert R.for_device("tiiny-a") is None
+    assert R.for_device("tiiny-b")["owner"] == "pax"
 
 
 def test_holder_recognises_only_itself():
-    R.reserve(["tiiny-ant"], "pax", ttl=600)
-    assert R.holder("tiiny-ant", "pax") is True
-    assert R.holder("tiiny-ant", "friendly") is False
-    assert R.holder("tiiny-ant", "") is False
+    R.reserve(["tiiny-a"], "pax", ttl=600)
+    assert R.holder("tiiny-a", "pax") is True
+    assert R.holder("tiiny-a", "friendly") is False
+    assert R.holder("tiiny-a", "") is False
 
 
 def test_an_unheld_box_has_no_holder():
-    assert R.holder("tiiny-ant", "pax") is False
+    assert R.holder("tiiny-a", "pax") is False
 
 
 def test_release_needs_the_owner():
-    res, _ = R.reserve(["tiiny-ant"], "pax", ttl=600)
+    res, _ = R.reserve(["tiiny-a"], "pax", ttl=600)
     ok, err = R.release(res["id"], "friendly")
     assert ok is False
     assert "belongs to pax" in err
 
 
 def test_the_owner_can_release():
-    res, _ = R.reserve(["tiiny-ant"], "pax", ttl=600)
+    res, _ = R.reserve(["tiiny-a"], "pax", ttl=600)
     ok, err = R.release(res["id"], "pax")
     assert ok is True
     assert "released" in err
@@ -116,28 +116,28 @@ def test_the_owner_can_release():
 
 def test_force_release_takes_it_from_anybody():
     """The operator's path: a crashed agent's box does not wait out its TTL."""
-    res, _ = R.reserve(["tiiny-ant"], "pax", ttl=600)
+    res, _ = R.reserve(["tiiny-a"], "pax", ttl=600)
     ok, _ = R.release(res["id"], "friendly", force=True)
     assert ok is True
     assert R.active() == []
 
 
 def test_an_expired_reservation_is_not_a_reservation():
-    R.reserve(["tiiny-ant"], "pax", ttl=600)
+    R.reserve(["tiiny-a"], "pax", ttl=600)
     # Age the file past its expiry.
     doc = R._read()
     for entry in doc["reservations"]:
         entry["expires"] = time.time() - 1
     R._write(doc)
     assert R.active() == []
-    assert R.for_device("tiiny-ant") is None
+    assert R.for_device("tiiny-a") is None
     # And the box is available again.
-    res, _ = R.reserve(["tiiny-ant"], "friendly", ttl=60)
+    res, _ = R.reserve(["tiiny-a"], "friendly", ttl=60)
     assert res is not None
 
 
 def test_a_reservation_needs_an_owner():
-    res, err = R.reserve(["tiiny-ant"], "", ttl=600)
+    res, err = R.reserve(["tiiny-a"], "", ttl=600)
     assert res is None
     assert "owner" in err
 
@@ -150,14 +150,14 @@ def test_a_reservation_needs_a_device():
 
 def test_ttl_is_bounded():
     """A day at most, half a minute at least."""
-    res, _ = R.reserve(["tiiny-ant"], "friendly", ttl=R.MAX_TTL * 10)
+    res, _ = R.reserve(["tiiny-a"], "friendly", ttl=R.MAX_TTL * 10)
     assert res["expires_in"] <= R.MAX_TTL
-    res2, _ = R.reserve(["tiiny-octo"], "friendly", ttl=1)
+    res2, _ = R.reserve(["tiiny-b"], "friendly", ttl=1)
     assert res2["expires_in"] >= R.MIN_TTL
 
 
 def test_the_state_file_is_private():
-    R.reserve(["tiiny-ant"], "friendly", ttl=600)
+    R.reserve(["tiiny-a"], "friendly", ttl=600)
     mode = R.RESERVATIONS_FILE.stat().st_mode & 0o777
     assert mode == 0o600
 
@@ -166,8 +166,13 @@ def _attempt_reserve(agent, results, index):
     """Worker for the concurrency test. At module level so spawn can pickle it."""
     import importlib
 
-    mod = importlib.import_module("reservations")
-    res, err = mod.reserve(["tiiny-ant"], agent, ttl=600)
+    # The module's own name differs between the flat tree, where it is
+    # imported bare, and the installed package, where it is dotted.
+    # Resolve against __package__ so the worker works in whichever form
+    # it happens to be running in.
+    name = f"{__package__}.reservations" if __package__ else "reservations"
+    mod = importlib.import_module(name)
+    res, err = mod.reserve(["tiiny-a"], agent, ttl=600)
     results[index] = bool(res)
 
 
@@ -212,11 +217,11 @@ def test_holds_now_respects_starts_at():
 
 def test_different_devices_overlap_ok():
     """Two reservations on DIFFERENT devices with OVERLAPPING windows both succeed."""
-    # Reserve tiiny-ant now
-    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600)
+    # Reserve tiiny-a now
+    r1, _ = R.reserve(["tiiny-a"], "alice", ttl=600)
     assert r1 is not None
-    # Reserve tiiny-octo overlapping the same time window — must succeed
-    r2, err = R.reserve(["tiiny-octo"], "bob", ttl=600)
+    # Reserve tiiny-a overlapping the same time window — must succeed
+    r2, err = R.reserve(["tiiny-b"], "bob", ttl=600)
     assert r2 is not None, f"different devices should not conflict, but got: {err}"
     assert err == ""
     assert len(R.active()) == 2
@@ -229,11 +234,11 @@ def test_same_device_nonoverlap_ok():
     R._now = lambda: clock[0]
 
     # First: now → now+600 (expires at BASE_TIME+600)
-    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600, starts_at=BASE_TIME)
+    r1, _ = R.reserve(["tiiny-a"], "alice", ttl=600, starts_at=BASE_TIME)
     assert r1 is not None
     # Second: starts exactly where first ends — non-overlapping
     r2, err = R.reserve(
-        ["tiiny-ant"], "bob", ttl=600, starts_at=BASE_TIME + 600)
+        ["tiiny-a"], "bob", ttl=600, starts_at=BASE_TIME + 600)
     assert r2 is not None, (
         f"non-overlapping windows should not conflict, but got: {err}")
     assert err == ""
@@ -246,15 +251,15 @@ def test_same_device_overlap_refused():
     clock = [BASE_TIME]
     R._now = lambda: clock[0]
 
-    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600, starts_at=BASE_TIME)
+    r1, _ = R.reserve(["tiiny-a"], "alice", ttl=600, starts_at=BASE_TIME)
     assert r1 is not None
 
     r2, err = R.reserve(
-        ["tiiny-ant"], "bob", ttl=600,
+        ["tiiny-a"], "bob", ttl=600,
         starts_at=BASE_TIME + 300)  # overlaps in the middle
     assert r2 is None
     assert "already reserved" in err
-    assert "tiiny-ant" in err
+    assert "tiiny-a" in err
     assert "alice" in err
 
 
@@ -264,11 +269,11 @@ def test_scheduled_in_active():
     R._now = lambda: clock[0]
 
     future = BASE_TIME + 3600
-    r, _ = R.reserve(["tiiny-ant"], "alice", ttl=600, starts_at=future)
+    r, _ = R.reserve(["tiiny-a"], "alice", ttl=600, starts_at=future)
     assert r is not None
     active = R.active()
     assert len(active) == 1
-    assert active[0]["device"] == "tiiny-ant"
+    assert active[0]["device"] == "tiiny-a"
     assert active[0]["owner"] == "alice"
 
 
@@ -278,14 +283,14 @@ def test_holder_extends_scheduled_expiry():
     R._now = lambda: clock[0]
 
     future = BASE_TIME + 3600
-    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600,
+    r1, _ = R.reserve(["tiiny-a"], "alice", ttl=600,
                        starts_at=future, purpose="first")
     assert r1 is not None
     assert r1["id"]
 
     # Extend with a new expiry window
     r2, err = R.reserve(
-        ["tiiny-ant"], "alice", ttl=1200,
+        ["tiiny-a"], "alice", ttl=1200,
         starts_at=future, purpose="extended")
     assert r2 is not None
     assert err == ""
@@ -303,7 +308,7 @@ def test_public_state_scheduled_active_expired():
     R._now = lambda: clock[0]
 
     future = BASE_TIME + 3600
-    r, _ = R.reserve(["tiiny-ant"], "alice", ttl=600, starts_at=future)
+    r, _ = R.reserve(["tiiny-a"], "alice", ttl=600, starts_at=future)
     assert r is not None
     assert r["state"] == "scheduled"
     assert "starts_at" in r
@@ -333,7 +338,7 @@ def test_legacy_entry_no_starts_at():
     # Manually insert a legacy entry (no starts_at key)
     legacy = {
         "id": "legacy1",
-        "device": "tiiny-ant",
+        "device": "tiiny-a",
         "owner": "ancient",
         "purpose": "old job",
         "models": [],
@@ -348,7 +353,7 @@ def test_legacy_entry_no_starts_at():
 
     # A future reservation overlapping this window should be refused
     r, err = R.reserve(
-        ["tiiny-ant"], "newone", ttl=300,
+        ["tiiny-a"], "newone", ttl=300,
         starts_at=BASE_TIME + 100)
     assert r is None
     assert "already reserved" in err
@@ -361,13 +366,13 @@ def test_touching_windows_no_conflict():
     R._now = lambda: clock[0]
 
     # First: BASE_TIME to BASE_TIME+600 (expires at +600)
-    r1, _ = R.reserve(["tiiny-ant"], "alice", ttl=600,
+    r1, _ = R.reserve(["tiiny-a"], "alice", ttl=600,
                        starts_at=BASE_TIME)
     assert r1 is not None
 
     # Second starts exactly where first expires — touching, NOT overlapping
     r2, err = R.reserve(
-        ["tiiny-ant"], "bob", ttl=600,
+        ["tiiny-a"], "bob", ttl=600,
         starts_at=BASE_TIME + 600)
     assert r2 is not None, (
         f"touching windows should not conflict, got: {err}")
@@ -384,20 +389,20 @@ def test_a_multi_box_reservation_holds_every_box():
     started returning HTTP 500 the moment a multi-box reservation
     existed.
     """
-    r, err = R.reserve(["tiiny-ant", "tiiny-octo"], "multi-agent", ttl=300)
+    r, err = R.reserve(["tiiny-a", "tiiny-b"], "multi-agent", ttl=300)
     assert r is not None, err
-    assert R.for_device("tiiny-ant") is not None, "the ant must be held"
-    assert R.for_device("tiiny-octo") is not None, "the octo must be held"
+    assert R.for_device("tiiny-a") is not None, "the ant must be held"
+    assert R.for_device("tiiny-b") is not None, "the octo must be held"
     assert R.for_device("tiiny-other") is None, "an unrelated box must be free"
     pub = [e for e in R.active() if e["id"] == r["id"]][0]
-    assert pub["devices"] == ["tiiny-ant", "tiiny-octo"], pub
-    assert R.entry_devices(pub) == ["tiiny-ant", "tiiny-octo"], pub
+    assert pub["devices"] == ["tiiny-a", "tiiny-b"], pub
+    assert R.entry_devices(pub) == ["tiiny-a", "tiiny-b"], pub
 
 
 def test_entry_devices_handles_both_shapes():
     """One normalizer, so every caller sees the same list."""
-    assert R.entry_devices({"device": "tiiny-ant"}) == ["tiiny-ant"]
-    assert R.entry_devices({"device": ["tiiny-ant", "tiiny-octo"]}) == ["tiiny-ant", "tiiny-octo"]
-    assert R.entry_devices({"devices": ["tiiny-oct"], "device": "tiiny-oct"}) == ["tiiny-oct"]
+    assert R.entry_devices({"device": "tiiny-a"}) == ["tiiny-a"]
+    assert R.entry_devices({"device": ["tiiny-a", "tiiny-b"]}) == ["tiiny-a", "tiiny-b"]
+    assert R.entry_devices({"devices": ["tiiny-b"], "device": "tiiny-b"}) == ["tiiny-b"]
     assert R.entry_devices({}) == []
     assert R.entry_devices({"device": None}) == []

@@ -1490,7 +1490,7 @@ class Mesh:
 
         # A reservation can be the reason there is no target. Saying so is
         # the difference between an agent that waits and one that gives up:
-        # "tiiny-ant is reserved by another-agent for 240s" is actionable, and
+        # "tiiny-a is reserved by another-agent for 240s" is actionable, and
         # "no target serves model" is not.
         blocked = self._blocked_by_reservation(want)
         if blocked:

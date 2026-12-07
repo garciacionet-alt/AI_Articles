@@ -1738,17 +1738,23 @@ input.control[type="password"] {
    fallback toggle elsewhere in the page. */
 .tabbar {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 3px;
   margin-top: 18px;
   padding: 4px;
   background: var(--tm-surface-2, #161b28);
   border: 1px solid var(--tm-border, #212a3c);
   border-radius: 11px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  /* The tabs must all be reachable at a narrow viewport. Two rules do
+     that, and the second one is load-bearing: `fit-content` lets the bar
+     grow to the width the tabs need but no wider than the space it has,
+     so the flex-wrap above puts the overflow on a second row instead of
+     clipping it. `min-content` would collapse the bar to its single
+     widest tab and stack all seven vertically, which is reachable but
+     is not a tab bar. */
+  width: fit-content;
   max-width: 100%;
 }
-.tabbar::-webkit-scrollbar { display: none; }
 
 .tab {
   appearance: none;
@@ -1970,7 +1976,7 @@ input.control[type="password"] {
   display: inline-block;
   background: var(--tm-accent, #5b8cff);
 }
-.wk-lgdot.d-octo { background: #7c5cff; }
+.wk-lgdot.slot-b { background: #7c5cff; }
 
 .week-scroll {
   overflow: auto;
@@ -2061,11 +2067,11 @@ input.control[type="password"] {
   box-shadow: 0 4px 12px rgba(0,0,0,0.5);
   background: var(--tm-surface-2, #161b28) !important;
 }
-.wk-block.d-ant {
+.wk-block.slot-a {
   background: var(--tm-accent-soft, rgba(91, 140, 255, 0.2));
   border-color: rgba(91, 140, 255, 0.5);
 }
-.wk-block.d-octo {
+.wk-block.slot-b {
   background: rgba(124, 92, 255, 0.18);
   border-color: rgba(124, 92, 255, 0.5);
 }
@@ -2078,7 +2084,7 @@ input.control[type="password"] {
 .wk-block.expired { opacity: 0.4; }
 /* A day column is narrow - roughly 50px - so a reservation label cannot
    wrap. Wrapping is what produced the clipped three-line fragments
-   ("ant / cron:true / up-"). Each line is now ONE line that truncates
+   ("device / cron:true / up-"). Each line is now ONE line that truncates
    with an ellipsis, and the full text lives in the tooltip. */
 .wk-bhead { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .wk-brow { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -2624,6 +2630,366 @@ input.control[type="password"] {
   font-size: 11px;
   color: var(--tm-muted);
 }
+
+/* ------------------------------------------------------------- vault tab --
+   The Vaults tab. A subject is what a vault RAG system is for, and the
+   name is the operator's. The cards are the corpus inventory; the rows
+   are the sources; the badges say who owns each one, because that is
+   what decides what may be removed. */
+
+.vault-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.vault-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 12px);
+  background: var(--tm-surface-2, #141a29);
+}
+
+.vault-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vault-card-name {
+  font-weight: 620;
+  font-size: var(--tm-step-0, 13px);
+  color: var(--tm-fg, #e9edf7);
+  word-break: break-word;
+  min-width: 0;
+}
+
+.vault-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+
+.vault-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.vault-stat-k {
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--tm-muted, #98a3b8);
+}
+
+.vault-stat-v {
+  font-size: var(--tm-step--1, 12px);
+  color: var(--tm-fg, #e9edf7);
+  overflow-wrap: anywhere;
+}
+
+.vault-note {
+  font-size: var(--tm-step--2, 11px);
+  line-height: 1.45;
+  color: var(--tm-muted, #98a3b8);
+  padding-top: 2px;
+  border-top: 1px solid var(--tm-border, #212a3c);
+}
+
+.vault-new,
+.vault-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 11px;
+}
+
+.vault-input,
+.vault-select {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--tm-border-strong, #333c52);
+  background: var(--tm-surface, #111623);
+  color: var(--tm-fg, #e9edf7);
+  font-size: var(--tm-step--1, 12px);
+  font-family: inherit;
+}
+
+.vault-input.wide { flex: 3 1 260px; }
+
+.vault-input:focus,
+.vault-select:focus {
+  outline: 2px solid var(--tm-accent, #6ea8ff);
+  outline-offset: 1px;
+}
+
+.vault-msg {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--tm-border, #212a3c);
+  background: var(--tm-surface-2, #141a29);
+  font-size: var(--tm-step--1, 12px);
+  line-height: 1.5;
+  color: var(--tm-fg, #e9edf7);
+}
+
+.vault-msg.bad {
+  border-color: color-mix(in oklab, var(--tm-down, #ff6f7d) 42%, transparent);
+  color: var(--tm-down, #ff6f7d);
+}
+
+.vault-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vault-actions .btn.armed {
+  border-color: var(--tm-warn, #f7b955);
+  color: var(--tm-warn, #f7b955);
+  background: color-mix(in oklab, var(--tm-warn, #f7b955) 12%, transparent);
+}
+
+.vault-inv-head { margin-bottom: 4px; }
+
+.vault-inv {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 12px);
+  overflow: hidden;
+}
+
+.vault-inv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) auto auto minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--tm-border, #212a3c);
+  font-size: var(--tm-step--1, 12px);
+}
+
+.vault-inv-row:last-child { border-bottom: none; }
+.vault-inv-row:nth-child(odd) { background: color-mix(in oklab, var(--tm-surface-2, #141a29) 55%, transparent); }
+
+.vault-inv-name {
+  font-weight: 560;
+  color: var(--tm-fg, #e9edf7);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.vault-inv-pub,
+.vault-inv-date {
+  color: var(--tm-muted, #98a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-inv-bytes,
+.vault-inv-score {
+  color: var(--tm-muted, #98a3b8);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.vault-attrib { display: flex; flex-direction: column; margin-top: 9px; }
+
+.vault-attrib .vault-inv-row {
+  grid-template-columns: minmax(0, 2.2fr) auto minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  border: 1px solid var(--tm-border, #212a3c);
+  border-bottom: none;
+  border-radius: 0;
+}
+
+.vault-attrib .vault-inv-row:first-child { border-radius: var(--tm-radius, 12px) var(--tm-radius, 12px) 0 0; }
+.vault-attrib .vault-inv-row:last-child { border-bottom: 1px solid var(--tm-border, #212a3c); border-radius: 0 0 var(--tm-radius, 12px) var(--tm-radius, 12px); }
+
+.vault-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+}
+
+.vault-pager-label {
+  font-size: var(--tm-step--1, 12px);
+  color: var(--tm-muted, #98a3b8);
+  font-variant-numeric: tabular-nums;
+}
+
+.badge.ok {
+  color: var(--tm-ok, #3ddc97);
+  background: color-mix(in oklab, var(--tm-ok, #3ddc97) 14%, transparent);
+  border-color: color-mix(in oklab, var(--tm-ok, #3ddc97) 34%, transparent);
+}
+
+.badge.warn {
+  color: var(--tm-warn, #f7b955);
+  background: color-mix(in oklab, var(--tm-warn, #f7b955) 16%, transparent);
+  border-color: color-mix(in oklab, var(--tm-warn, #f7b955) 38%, transparent);
+}
+
+.badge.bad {
+  color: var(--tm-down, #ff6f7d);
+  background: color-mix(in oklab, var(--tm-down, #ff6f7d) 14%, transparent);
+  border-color: color-mix(in oklab, var(--tm-down, #ff6f7d) 36%, transparent);
+}
+
+.badge.plain {
+  color: var(--tm-muted, #98a3b8);
+  background: color-mix(in oklab, var(--tm-muted, #98a3b8) 12%, transparent);
+  border-color: color-mix(in oklab, var(--tm-muted, #98a3b8) 30%, transparent);
+}
+
+@media (max-width: 720px) {
+  .vault-inv-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .vault-inv-pub, .vault-inv-date, .vault-inv-bytes, .vault-inv-score { display: none; }
+}
+
+/* --------------------------------------------------- vault contents --- */
+/* The strip at the top of the Vaults tab that carries the guide
+   button, the scan bar, the candidates list, and the capacity line. */
+
+.vault-guide {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--tm-border, #232b3d);
+  border-radius: var(--tm-radius, 10px);
+  background:
+    linear-gradient(180deg, var(--tm-accent-soft, rgba(91, 140, 255, .10)), transparent 70%),
+    var(--tm-surface, #111623);
+}
+
+.vault-guide-text {
+  font-size: var(--tm-step--1, 12px);
+  line-height: 1.6;
+  color: var(--tm-fg, #e9edf7);
+}
+
+.vault-guide-btn {
+  margin-left: 8px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--tm-accent, #5b8cff);
+  background: transparent;
+  color: var(--tm-accent, #5b8cff);
+  font: inherit;
+  font-size: var(--tm-step--1, 12px);
+  cursor: pointer;
+}
+
+.vault-guide-btn:hover,
+.vault-guide-btn:focus-visible {
+  background: var(--tm-accent-soft, rgba(91, 140, 255, .12));
+}
+
+.vault-discover-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* The appliance's own budget, in its own words. It is a limit, not a
+   measurement, and saying so is the whole point of the line. */
+.vault-cap {
+  font-size: var(--tm-step--2, 11px);
+  color: var(--tm-muted, #98a3b8);
+  margin-left: auto;
+}
+
+.vault-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.vault-cand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 9px;
+  border: 1px solid var(--tm-border, #232b3d);
+  border-radius: 8px;
+  background: var(--tm-surface, #111623);
+  font-size: var(--tm-step--1, 12px);
+}
+
+.vault-cand-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--tm-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--tm-step--2, 11px);
+}
+
+.vault-adopt {
+  flex: none;
+  padding: 3px 10px;
+  font-size: var(--tm-step--2, 11px);
+}
+
+/* The guide is a longer piece of prose than the section help, so it
+   gets its own width and its own example cards. */
+.guide-dialog {
+  width: min(820px, calc(100vw - 32px));
+}
+
+.guide-intro {
+  margin: 8px 0 0;
+  font-size: var(--tm-step--1, 12px);
+  line-height: 1.65;
+  color: var(--tm-fg, #e9edf7);
+}
+
+.guide-examples h4 {
+  margin: 0 0 3px;
+  font-size: var(--tm-step--1, 12px);
+  color: var(--tm-fg, #e9edf7);
+}
+
+.guide-example {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--tm-border, #232b3d);
+  border-radius: 8px;
+  background: var(--tm-bg, #0b0f18);
+}
+
+.guide-example p {
+  margin: 0 0 4px;
+}
+
+.guide-src {
+  font-size: var(--tm-step--2, 11px);
+  color: var(--tm-muted, #98a3b8);
+}
+
+.guide-files {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-family: var(--tm-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--tm-step--2, 11px);
+  color: var(--tm-muted, #98a3b8);
+}
 /* == end MESH_CSS == */
 </style>
 </head>
@@ -2701,6 +3067,7 @@ input.control[type="password"] {
       <button type="button" class="tab" role="tab" id="tab-credits" aria-controls="panel-credits" aria-selected="false" tabindex="-1">Credits</button>
       <button type="button" class="tab" role="tab" id="tab-tiiny" aria-controls="panel-tiiny" aria-selected="false" tabindex="-1">Tiiny</button>
       <button type="button" class="tab" role="tab" id="tab-week" aria-controls="panel-week" aria-selected="false" tabindex="-1">Week</button>
+      <button type="button" class="tab" role="tab" id="tab-vaults" aria-controls="panel-vaults" aria-selected="false" tabindex="-1">Vaults</button>
     </div>
 
     <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
@@ -2899,6 +3266,96 @@ tiiny-route --all</code></pre>
         <div class="week-grid" id="week-grid"></div>
       </div>
       <div class="empty" id="week-empty" hidden>No Tiiny is claimed in this week.</div>
+    </section>
+    </div>
+
+    <div role="tabpanel" id="panel-vaults" aria-labelledby="tab-vaults" tabindex="0" hidden>
+    <div class="vault-guide">
+      <div class="vault-guide-text">
+        <b>The vault is shared.</b> TiinyOS keeps its own semantic memory there, and
+        so does whatever corpus you choose. <button type="button" class="vault-guide-btn"
+        id="vault-guide-btn">What can go in a vault?</button>
+      </div>
+    </div>
+
+    <section class="section" aria-labelledby="h-vault-discover">
+      <div class="section-head">
+        <h2 id="h-vault-discover">Vault contents</h2>
+        <span class="hint">what the appliance already holds, and what you can claim</span>
+      </div>
+      <div class="vault-discover-bar">
+        <button type="button" class="btn" id="vault-scan-btn">scan the appliance</button>
+        <button type="button" class="btn" id="vault-catalog-btn">record what was found</button>
+        <span class="vault-cap" id="vault-capacity"></span>
+      </div>
+      <div class="vault-inv-head" id="vault-scan-head"></div>
+      <div class="vault-candidates" id="vault-candidates"></div>
+      <div class="empty" id="vault-candidates-empty" hidden>Nothing scanned yet. Run a scan to see what this appliance already holds.</div>
+      <div class="vault-msg" id="vault-discover-msg" hidden></div>
+    </section>
+
+    <section class="section" aria-labelledby="h-vault-subjects">
+      <div class="section-head">
+        <h2 id="h-vault-subjects">Subjects</h2>
+        <span class="hint">what each vault RAG system is for &mdash; the subject is yours to name</span>
+      </div>
+      <div class="vault-grid" id="vault-subject-grid"></div>
+      <div class="empty" id="vault-subject-empty" hidden>No vault is configured.</div>
+      <div class="vault-new">
+        <input class="vault-input" id="vault-subject-name" type="text" spellcheck="false"
+               autocomplete="off" placeholder="new subject name" size="24"
+               title="Any name. There is no list of known subjects.">
+        <input class="vault-input" id="vault-subject-corpus" type="text" spellcheck="false"
+               autocomplete="off" placeholder="corpus (optional)" size="20"
+               title="The corpus this subject holds. Any name - the mesh has no list of names it will accept.">
+        <select class="vault-select" id="vault-subject-type" aria-label="Corpus content type"
+                title="What kind of material the corpus holds. This is what decides how the passages are cut.">
+        </select>
+        <input class="vault-input" id="vault-subject-box" type="text" spellcheck="false"
+               autocomplete="off" placeholder="box (optional)" size="16"
+               title="The Tiiny that serves this subject.">
+        <button type="button" class="btn btn-primary" id="vault-subject-create">create subject</button>
+      </div>
+      <div class="vault-msg" id="vault-subject-msg" hidden></div>
+    </section>
+
+    <section class="section" aria-labelledby="h-vault-inventory">
+      <div class="section-head">
+        <h2 id="h-vault-inventory">Source inventory</h2>
+        <span class="hint">every document the mesh holds, and who is responsible for it</span>
+        <select class="vault-select" id="vault-inventory-corpus" aria-label="Corpus to list"></select>
+      </div>
+      <div class="vault-inv-head" id="vault-inv-head"></div>
+      <div class="vault-inv" id="vault-inventory"></div>
+      <div class="empty" id="vault-inventory-empty" hidden>This corpus has no source records.</div>
+      <div class="vault-pager">
+        <button type="button" class="btn" id="vault-inv-prev">previous</button>
+        <span class="vault-pager-label" id="vault-inv-page">&mdash;</span>
+        <button type="button" class="btn" id="vault-inv-next">next</button>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="h-vault-actions">
+      <div class="section-head">
+        <h2 id="h-vault-actions">Manage the corpus</h2>
+        <span class="hint">load, refresh, or evict &mdash; the vault's copy goes, your originals stay</span>
+      </div>
+      <div class="vault-actions" id="vault-actions"></div>
+      <div class="vault-msg" id="vault-action-msg" hidden></div>
+    </section>
+
+    <section class="section" aria-labelledby="h-vault-attribution">
+      <div class="section-head">
+        <h2 id="h-vault-attribution">Attribution preview</h2>
+        <span class="hint">ask a question, and see which sources the answer came from</span>
+      </div>
+      <div class="vault-ask">
+        <input class="vault-input wide" id="vault-ask-q" type="text" spellcheck="false"
+               autocomplete="off" placeholder="ask the corpus something" size="48">
+        <button type="button" class="btn" id="vault-ask-go">retrieve</button>
+      </div>
+      <div class="vault-attrib" id="vault-attrib"></div>
+      <div class="empty" id="vault-attrib-empty" hidden>No question asked yet.</div>
     </section>
     </div>
 
@@ -3183,9 +3640,9 @@ tiiny-route --all</code></pre>
   /* ----------------------------------------------------------- geometry -- */
 
   /* A policy slot arrives in one of two shapes:
-       - the raw string the config holds: "tiiny-ant/Qwen/Qwen3.6-35B-A3B"
+       - the raw string the config holds: "tiiny-a/Qwen/Qwen3.6-35B-A3B"
        - the resolved form the gateway sends:
-         { entry: "...", target: "tiiny-ant", model: "Qwen/Qwen3.6-35B-A3B" }
+         { entry: "...", target: "tiiny-a", model: "Qwen/Qwen3.6-35B-A3B" }
      The resolved form is better - it has already split the target from the
      model - but the page must survive either, so accept both. */
   function splitRoute(value) {
@@ -3665,7 +4122,7 @@ tiiny-route --all</code></pre>
       }
       out.push({ value: id, label: label, kind: kindFamily(t.kind) });
       // The models this target can actually serve for this capability.
-      // A policy entry may name a model - "tiiny-octo/Qwen/Qwen3.8-27B"
+      // A policy entry may name a model - "tiiny-b/Qwen/Qwen3.8-27B"
       // is a live policy value right now - so the picker has to offer
       // them. Without this, pinning a model means hand-editing the
       // config file.
@@ -5276,8 +5733,14 @@ tiiny-route --all</code></pre>
     { id: "models", label: "Models" },
     { id: "credits", label: "Credits" },
     { id: "tiiny", label: "Tiiny" },
-    { id: "week", label: "Week" }
+    { id: "week", label: "Week" },
+    { id: "vaults", label: "Vaults" }
   ];
+
+  // A tab that needs data from the gateway registers a loader here. The
+  // loader is called the first time the tab is opened, so the dashboard
+  // does not ask the gateway for every tab's data on every refresh.
+  var vaultTab = null;
 
   function tabIds() {
     return TABS.map(function (t) { return t.id; });
@@ -5310,6 +5773,7 @@ tiiny-route --all</code></pre>
       if (btn) btn.focus();
     }
     if (id === "models") renderModelBrowser();
+    if (id === "vaults" && vaultTab) vaultTab.show();
     return id;
   }
 
@@ -5708,11 +6172,11 @@ tiiny-route --all</code></pre>
     });
   }
 
-  // A device id like "tiiny-ant" becomes a stable class suffix so each
+  // A device id like "tiiny-a" becomes a stable class suffix so each
   // box keeps its own colour on the calendar.
   function deviceSlot(device) {
     var tail = String(device || "").split("-").pop();
-    return "d-" + String(tail || "x").replace(/[^a-z0-9]/gi, "");
+    return "slot-" + String(tail || "x").replace(/[^a-z0-9]/gi, "");
   }
 
   function renderWeek(resvData) {
@@ -6061,6 +6525,76 @@ tiiny-route --all</code></pre>
   // true - when the behaviour changes, change this too, or the help becomes
   // the most confident wrong thing on the page.
   var SECTION_HELP = {
+    "h-vault-subjects": {
+      title: "Subjects",
+      purpose: "Name what each vault is for. The name is yours to choose - there is no list of known subjects and nothing is refused.",
+      how: "One card per corpus the mesh holds, named after the corpus itself, with the box that serves it, the content type, and how many sources are indexed there. A card tells you the difference between a corpus that is staged on the box and one that is only indexed: a refresh plan for a corpus with nothing on disk will add zero files, and that is worth seeing before you plan one.",
+      choices: [
+        "Create a subject with a name, and optionally the corpora it holds and the box that serves it.",
+        "For a corpus, give it a NAME - any name, yours to choose - and a TYPE from the list. The name says what you call your material; the type says what shape it is, and the type is what decides how the passages are cut.",
+        "Leave it empty - the mesh synthesises a subject per corpus from the box lists, so nothing breaks if you never create one."
+      ],
+      impact: [
+        "A new subject changes where a corpus is served from, so the next retrieval for that corpus goes to the box you named.",
+        "The type decides the chunk shape at load and at refresh, so changing it re-shapes the material rather than moving it.",
+        "It does not move any documents. Nothing is copied or deleted by naming a subject."
+      ]
+    },
+    "h-vault-discover": {
+      title: "Vault contents",
+      purpose: "See what the appliance already holds, before you load anything into it.",
+      how: "A scan reads the appliance's own inventory and classifies what it finds. Random memory - the chat agent's own recollections - is marked uncategorised and observed, and left alone. Data that looks like a corpus is offered as a candidate. Recording what was found writes a registry row for each source, always observed and always unmanaged: the catalogue describes, it does not take custody. Adopting is the separate, explicit action that names a corpus and claims a source, and it is the only one here that changes who is responsible for the data.",
+      choices: [
+        "Scan first. It writes nothing and tells you what is there.",
+        "Record what was found, to get a catalogue to work from.",
+        "Adopt the candidates you recognise. Each one asks for a corpus name before it is claimed.",
+        "Check the budget first - the line above the buttons is the appliance's own limit, not an estimate."
+      ],
+      impact: [
+        "Scanning and recording are safe. Recording only adds rows to the registry and never touches the appliance.",
+        "Adopting makes a source managed. Managed sources are the ones that can be evicted and deleted, and they are evictable by corpus.",
+        "Nothing in this section can remove a source. That is the eviction section's job, and it asks twice."
+      ]
+    },
+    "h-vault-inventory": {
+      title: "Source inventory",
+      purpose: "See every source in a corpus, and who is allowed to remove it.",
+      how: "One row per source, paged fifty at a time. Each row says whether the mesh WROTE the file or only FOUND it, and what state it is in. The mesh wrote it means the mesh may evict it. The mesh only found it means the mesh did not write it, so it is never evicted without a separate acknowledgement - and a file the registry has never seen is never deletable at all.",
+      choices: [
+        "Pick a corpus from the list to see its sources.",
+        "Move through the corpus with the pager when it holds more than fifty sources."
+      ],
+      impact: [
+        "None. This section only reads.",
+        "It reads the live registry, so it shows what is registered - not every file that exists on the box."
+      ]
+    },
+    "h-vault-actions": {
+      title: "Manage the corpus",
+      purpose: "Load a corpus, refresh it, or evict it - the four things you do with a corpus once it exists.",
+      how: "Plan refresh computes what a refresh WOULD do and changes nothing. Apply refresh does it, and needs the box to be free. Evict removes a corpus's vectors and its documents from the vault, and it asks twice: the first click fetches a preview and says what would go, the second click does it. Load starts a background job, because a 600-file corpus takes about 46 minutes and a browser request cannot hold that open.",
+      choices: [
+        "Plan refresh is free and safe. Start there.",
+        "Evict leaves your own local originals alone. It removes the vault's copy - the appliance's staged copy and the document the service holds - and keeps the record, marked removed, so a later plan does not bring it back."
+      ],
+      impact: [
+        "Apply refresh and evict both touch a box that may be somebody's workspace. Both are refused with a 409 while another agent holds it, and the refusal names the holder.",
+        "Evict is the only action here that deletes anything. It is the only one that asks twice."
+      ]
+    },
+    "h-vault-attribution": {
+      title: "Attribution preview",
+      purpose: "Check what a question would be answered from, and whether that answer can be cited.",
+      how: "A question goes to the vault and comes back with the sources it would draw on, each with a relevance score and its publisher and date. A source the mesh never registered comes back marked unattributed - which is the honest answer, because a passage nobody can trace is a passage nobody can check.",
+      choices: [
+        "Ask about the corpus in the inventory above, or about anything the mesh holds.",
+        "Leave the corpus unset to search everything."
+      ],
+      impact: [
+        "None. This section only reads.",
+        "A retrieval on a busy box can take a minute or more, and the box's own answer time is what decides it."
+      ]
+    },
     "h-totals": {
       title: "Mesh at a glance",
       purpose: "One glance that answers whether the mesh is working, before you read anything else.",
@@ -6198,6 +6732,233 @@ tiiny-route --all</code></pre>
       ]
     }
   };
+
+  /* ------------------------------------------------------- the vault guide */
+  /* The information button on the Vaults tab. It answers one question:
+     "what can go in a vault, and what should I do before I put it there?"
+
+     It is a longer piece of prose than the section help, because the
+     answer is not about a control on the page - it is about the shape
+     of the resource. The vault is shared with TiinyOS's own semantic
+     memory, it has a finite budget, and whatever goes in it will be
+     read by agents that may not be the agent that loaded it. */
+
+  var VAULT_GUIDE = {
+    title: "What goes in a vault",
+    intro: "The vault is the appliance's memory. TiinyOS writes its own " +
+      "semantic memory there, and TiinyMesh writes a corpus there. They " +
+      "share one finite store, so a corpus is a decision about what " +
+      "else the appliance can keep.",
+    sections: [
+      {
+        h: "The vault is a shared resource",
+        p: ["TiinyOS keeps semantic memory in the vault, and now a RAG " +
+            "system keeps its corpus there as well. Both are vectors and " +
+            "documents in the same place.",
+            "That has one practical consequence: the memory TiinyOS writes " +
+            "when you talk to it, and the documents you deliberately load, " +
+            "compete for the same space. Loading a large corpus is not free " +
+            "even when nothing else is running."],
+        ul: ["Memory written by the chat agent is not yours to remove. It is " +
+             "marked observed and unmanaged, and the mesh leaves it alone.",
+             "A corpus you load is yours. It is marked managed, and it can be " +
+             "refreshed, evicted, or replaced when its purpose changes."]
+      },
+      {
+        h: "What this is for",
+        p: ["The use case that started this: a local RAG system that lets a " +
+            "small coding model reach past its own weights. The model " +
+            "supplies the judgement; the vault supplies the reference " +
+            "material it does not have memorised.",
+            "Two things earn their place in that role. Reference " +
+            "documentation for the languages and tools in use, so the model " +
+            "writes correct calls instead of plausible ones. And current " +
+            "security guidance, so the code it writes does not ship with the " +
+            "flaws that are already documented.",
+            "A corpus that does neither is a corpus that costs space and " +
+            "returns noise."]
+      },
+      {
+        h: "Public sources worth considering",
+        p: ["There are public datasets that fit the use case above. These " +
+            "three are the ones that proved out on a Tiiny, and they are " +
+            "examples rather than a menu - the vault takes any corpus " +
+            "you load."],
+        ul: ["The OWASP Cheat Sheet Series, on GitHub. One Markdown file " +
+             "per security topic, 143 of them, under a Creative Commons " +
+             "licence that permits reuse.",
+             "DevDocs. One JSON file per documentation set - Python, Bash, " +
+             "Git, Docker - each holding the set's pages as HTML, which is " +
+             "converted to text before it is chunked.",
+             "Open Source Vulnerabilities. A bulk export of the OSV " +
+             "database for PyPI, compacted to a text record per " +
+             "vulnerability."]
+      },
+      {
+        h: "Check the size before you import",
+        p: ["A vault has a limited storage capacity, and it is shared with " +
+            "everything else the appliance does. Before importing, ask your " +
+            "agent to look at the corpus you intend to use and filter it for " +
+            "relevance and size - it can tell you what a corpus would cost " +
+            "before you pay for it.",
+            "The capacity readout above the scan is the appliance's own " +
+            "budget: how much it will keep, how far a peak may go, and how " +
+            "much free space it insists on before it writes again. Those are " +
+            "the configured limits, not a measurement of the disk - the mesh " +
+            "reads them from the appliance rather than needing root."],
+        ul: ["Ask the agent to filter, not just to count. A thousand sheets " +
+             "on one topic is often worse than a hundred across the topics " +
+             "you actually work in.",
+             "Load in the right order. The first corpus should be the one " +
+             "you will use every day."]
+      },
+      {
+        h: "Your agents need the companion skill",
+        p: ["A corpus in the vault is unreachable to an agent that does not " +
+            "know how to ask for it. The companion skill teaches an agent " +
+            "how to query the vault, how to read the attribution that comes " +
+            "back, and how to cite it.",
+            "If you are managing agents, instruct them to tell their " +
+            "sub-agents to use the skill as well. A sub-agent that writes " +
+            "code without the vault is the exact problem the corpus was " +
+            "loaded to solve.",
+            "One appliance does one thing at a time. If the appliance is " +
+            "generating, retrieval will not answer. Retrieve the material " +
+            "first, hand it to the agent as a file, and let the agent " +
+            "work from that."]
+      }
+    ],
+    examples: [
+      {
+        name: "OWASP Cheat Sheet Series",
+        source: "github.com/OWASP/CheatSheetSeries - 143 Markdown files, " +
+          "one per security topic, CC-BY-SA-4.0",
+        use: "Current application-security practice, in a form a small " +
+          "model can be pointed at while it writes.",
+        files: ["DOM_Clobbering_Prevention_Cheat_Sheet.md",
+                "Access_Control_Cheat_Sheet.md",
+                "AI_Agent_Security_Cheat_Sheet.md",
+                "Attack_Surface_Analysis_Cheat_Sheet.md",
+                "Abuse_Case_Cheat_Sheet.md"]
+      },
+      {
+        name: "DevDocs",
+        source: "documents.devdocs.io - one db.json per set: Python 3.13, " +
+          "Bash, Git, Docker. HTML converted to text before chunking.",
+        use: "Language, shell, and tooling reference, so the model writes " +
+          "the correct call instead of a plausible one.",
+        files: ["python/db.json", "bash/db.json", "git/db.json",
+                "docker/db.json"]
+      },
+      {
+        name: "Open Source Vulnerabilities",
+        source: "The OSV database's PyPI bulk export, compacted to a text " +
+          "record per vulnerability.",
+        use: "Awareness of current threats against the dependencies a " +
+          "project already has.",
+        files: ["all.zip - one record per package and advisory"]
+      }
+    ]
+  };
+
+  function ensureGuideDialog() {
+    var dlg = document.getElementById("guide-dialog");
+    if (dlg) return dlg;
+    dlg = document.createElement("dialog");
+    dlg.id = "guide-dialog";
+    dlg.className = "help-dialog guide-dialog";
+    dlg.setAttribute("aria-labelledby", "guide-dialog-title");
+    dlg.innerHTML =
+      '<div class="help-panel">' +
+        '<div class="help-head">' +
+          '<h2 id="guide-dialog-title"></h2>' +
+          '<button type="button" class="help-close" aria-label="Close this information">&times;</button>' +
+        "</div>" +
+        '<div class="help-body"></div>' +
+      "</div>";
+    document.body.appendChild(dlg);
+    dlg.addEventListener("click", function (ev) {
+      if (ev.target === dlg) closeGuide();
+    });
+    dlg.querySelector(".help-close").addEventListener("click", function () { closeGuide(); });
+    dlg.addEventListener("close", function () { restoreGuideFocus(); });
+    return dlg;
+  }
+
+  var guideOpener = null;
+
+  function restoreGuideFocus() {
+    var opener = guideOpener;
+    if (!opener) return;
+    guideOpener = null;
+    var go = function () {
+      if (opener.focus && opener.offsetParent !== null) { opener.focus(); return; }
+      var tab = document.querySelector('[role="tab"][aria-selected="true"]');
+      if (tab && tab.focus) tab.focus();
+    };
+    var done = false;
+    var once = function () { if (done) return; done = true; go(); };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(function () { requestAnimationFrame(once); });
+    }
+    setTimeout(once, 80);
+  }
+
+  function closeGuide() {
+    var dlg = document.getElementById("guide-dialog");
+    if (!dlg) return;
+    if (typeof dlg.close === "function" && dlg.open) dlg.close();
+    else dlg.removeAttribute("open");
+    restoreGuideFocus();
+  }
+
+  function openVaultGuide(opener) {
+    var dlg = ensureGuideDialog();
+    dlg.querySelector("#guide-dialog-title").textContent = VAULT_GUIDE.title;
+    var body = dlg.querySelector(".help-body");
+    body.textContent = "";
+    var intro = make("p", "guide-intro", VAULT_GUIDE.intro);
+    body.appendChild(intro);
+    VAULT_GUIDE.sections.forEach(function (sec) {
+      var s = make("section", "help-sec");
+      s.appendChild(make("h3", null, sec.h));
+      (sec.p || []).forEach(function (para) {
+        s.appendChild(make("p", null, para));
+      });
+      if (sec.ul && sec.ul.length) {
+        var ul = make("ul");
+        sec.ul.forEach(function (li) { ul.appendChild(make("li", null, li)); });
+        s.appendChild(ul);
+      }
+      body.appendChild(s);
+    });
+    // The worked examples. Each source gets its name, where it came
+    // from, what it is for, and the files it actually contains - the
+    // point being that a corpus is a set of specific documents, not a
+    // label.
+    var ex = make("section", "help-sec guide-examples");
+    ex.appendChild(make("h3", null, "Worked examples"));
+    VAULT_GUIDE.examples.forEach(function (item) {
+      var card = make("div", "guide-example");
+      card.appendChild(make("h4", null, item.name));
+      card.appendChild(make("p", "guide-src", item.source));
+      card.appendChild(make("p", null, item.use));
+      var ul = make("ul", "guide-files");
+      item.files.forEach(function (f) { ul.appendChild(make("li", null, f)); });
+      card.appendChild(ul);
+      ex.appendChild(card);
+    });
+    body.appendChild(ex);
+    guideOpener = opener || null;
+    if (dlg.open) return;
+    if (typeof dlg.showModal === "function") dlg.showModal();
+    else {
+      dlg.setAttribute("open", "");
+      dlg.classList.add("help-fallback");
+    }
+    var close = dlg.querySelector(".help-close");
+    if (close) close.focus();
+  }
 
   function helpEsc(s) {
     return String(s)
@@ -6339,10 +7100,890 @@ tiiny-route --all</code></pre>
 
   document.addEventListener("keydown", function (ev) {
     if (ev.key !== "Escape") return;
+    var guide = document.getElementById("guide-dialog");
+    if (guide && guide.hasAttribute("open")) { closeGuide(); return; }
     var dlg = document.getElementById("help-dialog");
     if (dlg && dlg.hasAttribute("open")) closeHelp();
   });
 
+
+
+  /* ------------------------------------------------------------- vaults -- */
+  /* The Vaults tab. A subject is what a vault RAG system is for, and the
+     name is the operator's to choose - there is no list of known subjects
+     and no allow-list. From a subject the tab reaches the corpus, the
+     sources behind it, and the four things an operator does with a corpus:
+     load it, plan a refresh, apply one, or evict it.
+
+     Every destructive action here goes through a two-step confirm. There
+     is no precedent for that in this dashboard, so the pattern is built
+     once, below, and reused: the first click arms the button and shows
+     what will happen, the second click does it. */
+
+  var vaultState = {
+    subjects: [],
+    corpora: [],          // the corpus list, for the picker
+    corpus: "",           // the corpus being looked at
+    corpusType: "",       // the content type of that corpus
+    box: "",
+    sources: [],
+    offset: 0,
+    limit: 50,
+    total: 0,
+    armed: null,          // the action armed for confirmation
+    plan: null,           // the last eviction preview
+    job: null             // the last load job
+  };
+
+  function vaultGet(path) {
+    // The gateway's routes are behind its bearer. A vault read without
+    // the key is a 401 that looks like an empty vault, so the key goes
+    // on every vault request.
+    var opts = { cache: "no-store", headers: authHeaders() };
+    return fetch(API_BASE + path, opts).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        if (!res.ok) {
+          return { ok: false, status: res.status,
+                   error: (data && data.error) ||
+                          ("the gateway answered HTTP " + res.status) };
+        }
+        return { ok: true, status: res.status, data: data };
+      });
+    });
+  }
+
+  function vaultMsg(node, text, kind) {
+    if (!node) return;
+    if (!text) { node.hidden = true; node.textContent = ""; return; }
+    node.hidden = false;
+    node.textContent = text;
+    node.className = "vault-msg" + (kind ? " " + kind : "");
+  }
+
+  // Two-step confirm. The first click arms; the second click fires. The
+  // button says what the second click will do, so the operator is never
+  // guessing.
+  function vaultArm(node, label, action) {
+    if (vaultState.armed === action) {
+      vaultState.armed = null;
+      node.textContent = label;
+      node.classList.remove("armed");
+      action.run();
+      return;
+    }
+    vaultState.armed = action;
+    node.textContent = action.armedLabel || ("yes, " + label);
+    node.classList.add("armed");
+    if (vaultState.armedReset) clearTimeout(vaultState.armedReset);
+    vaultState.armedReset = setTimeout(function () {
+      vaultState.armed = null;
+      node.textContent = label;
+      node.classList.remove("armed");
+    }, 12000);
+  }
+
+  function vaultLoadStatus() {
+    return vaultGet("/mesh/vault/status").then(function (res) {
+      if (!res.ok) {
+        vaultMsg($("#vault-action-msg"), res.error, "bad");
+        return;
+      }
+      var data = res.data || {};
+      var rows = data.boxes || [];
+      vaultState.subjects = [];
+      vaultState.corpora = [];
+      var corpusSeen = {};
+      rows.forEach(function (row) {
+        // The type of a corpus is on its refresh plan, which is where
+        // the mesh keeps everything it knows about one corpus. The
+        // plan is per corpus; the row's "corpora" list is only names.
+        var plans = row.corpus_plans || [];
+        (row.corpora || []).forEach(function (c) {
+          if (!corpusSeen[c]) {
+            corpusSeen[c] = true;
+            var plan = plans.filter(function (p) {
+              return p.corpus === c;
+            })[0] || {};
+            vaultState.corpora.push({
+              corpus: c,
+              box: row.box,
+              type: plan.data_type || "",
+              key: plan.corpus_key || ""
+            });
+          }
+        });
+      });
+      vaultRenderSubjects(rows);
+      vaultRenderCorpusPicker();
+      if (!vaultState.corpus && vaultState.corpora.length) {
+        vaultSelectCorpus(vaultState.corpora[0].corpus, vaultState.corpora[0].box);
+      } else {
+        vaultRenderActions();
+      }
+    });
+  }
+
+  function vaultRenderSubjects(rows) {
+    var grid = $("#vault-subject-grid");
+    var empty = $("#vault-subject-empty");
+    if (!grid) return;
+    grid.textContent = "";
+    if (!rows.length) {
+      if (empty) empty.hidden = false;
+      return;
+    }
+    if (empty) empty.hidden = true;
+
+    // One card per subject. The subjects come from the corpora the boxes
+    // hold, so a corpus the mesh has never heard of still shows up here -
+    // named after itself.
+    var byCorpus = {};
+    rows.forEach(function (row) {
+      (row.corpora || []).forEach(function (c) {
+        var key = c;
+        if (!byCorpus[key]) byCorpus[key] = { subject: c, box: row.box, corpora: [] };
+        byCorpus[key].corpora.push(c);
+      });
+    });
+    Object.keys(byCorpus).forEach(function (name) {
+      var info = byCorpus[name];
+      var row = rows.filter(function (r) { return r.box === info.box; })[0] || {};
+      var plans = row.corpus_plans || [];
+      var plan = plans.filter(function (p) { return p.corpus === name; })[0] || {};
+
+      var card = make("div", "vault-card");
+      var head = make("div", "vault-card-head");
+      head.appendChild(make("span", "vault-card-name", name));
+      var reach = make("span", "badge " + (row.reachable ? "ok" : "bad"),
+                       row.reachable ? "reachable" : "unreachable");
+      head.appendChild(reach);
+      card.appendChild(head);
+
+      var stats = make("div", "vault-stats");
+      [
+        ["box", info.box],
+        ["type", vaultTypeLabel(plan.data_type)],
+        ["indexed", fmtInt(plan.indexed)],
+        ["staged", plan.staged ? fmtInt(plan.files_on_disk) : "not staged"],
+        ["owned", fmtInt(plan.owned)]
+      ].forEach(function (pair) {
+        var s = make("div", "vault-stat");
+        s.appendChild(make("span", "vault-stat-k", pair[0]));
+        s.appendChild(make("span", "vault-stat-v", pair[1] === undefined ? "—" : pair[1]));
+        stats.appendChild(s);
+      });
+      card.appendChild(stats);
+
+      // A corpus that was uploaded rather than staged reads as "not
+      // staged" next to a real index count. Say why, rather than showing
+      // a zero that means nothing.
+      if (plan.indexed && !plan.staged) {
+        card.appendChild(make("div", "vault-note",
+          "Indexed from an upload, not staged on the box. A refresh plan will show zero files to add."));
+      }
+      grid.appendChild(card);
+    });
+  }
+
+  function vaultRenderCorpusPicker() {
+    var sel = $("#vault-inventory-corpus");
+    if (!sel) return;
+    var current = sel.value;
+    sel.textContent = "";
+    vaultState.corpora.forEach(function (c) {
+      var opt = document.createElement("option");
+      opt.value = c.corpus;
+      // The picker shows the name and the type, because two corpora can
+      // be named alike in different boxes and the type is what tells
+      // them apart at a glance.
+      opt.textContent = c.corpus + " — " + c.box +
+        (c.type ? " — " + vaultTypeLabel(c.type) : "");
+      sel.appendChild(opt);
+    });
+    if (current && vaultState.corpora.some(function (c) { return c.corpus === current; })) {
+      sel.value = current;
+    }
+  }
+
+  function vaultSelectCorpus(corpus, box) {
+    vaultState.corpus = corpus || "";
+    vaultState.box = box || "";
+    vaultState.offset = 0;
+    vaultState.plan = null;
+    vaultState.armed = null;
+    // The type of the selected corpus. It is remembered so the load
+    // dialog can offer it as the starting point, and so the header
+    // can say what kind of material this is.
+    var known = vaultState.corpora.filter(function (x) {
+      return x.corpus === vaultState.corpus;
+    })[0];
+    vaultState.corpusType = known ? (known.type || "") : "";
+    var sel = $("#vault-inventory-corpus");
+    if (sel && corpus) sel.value = corpus;
+    vaultLoadSources();
+    vaultRenderActions();
+  }
+
+  function vaultLoadSources() {
+    var head = $("#vault-inv-head");
+    var box = $("#vault-inventory");
+    var empty = $("#vault-inventory-empty");
+    if (!vaultState.corpus) {
+      if (box) box.textContent = "";
+      if (empty) empty.hidden = false;
+      return;
+    }
+    var q = "/mesh/vault/sources?corpus=" + encodeURIComponent(vaultState.corpus) +
+            "&offset=" + vaultState.offset + "&limit=" + vaultState.limit;
+    vaultGet(q).then(function (res) {
+      if (!res.ok) {
+        if (head) head.textContent = "";
+        if (box) box.textContent = "";
+        if (empty) { empty.hidden = false; empty.textContent = res.error; }
+        return;
+      }
+      var data = res.data || {};
+      vaultState.sources = data.sources || [];
+      vaultState.total = data.total || 0;
+      if (data.box) vaultState.box = data.box;
+
+      if (head) {
+        head.textContent = "";
+        var chips = make("div", "chiprow");
+        [
+          ["corpus", vaultState.corpus],
+          ["box", vaultState.box],
+          ["sources", fmtInt(data.total)],
+          ["managed", fmtInt(data.managed)],
+          ["unmanaged", fmtInt(data.unmanaged)]
+        ].forEach(function (pair) {
+          var c = make("span", "chip");
+          c.appendChild(make("span", "vault-stat-k", pair[0]));
+          c.appendChild(make("span", "vault-stat-v", pair[1]));
+          chips.appendChild(c);
+        });
+        head.appendChild(chips);
+      }
+
+      if (box) {
+        box.textContent = "";
+        vaultState.sources.forEach(function (rec) {
+          var row = make("div", "vault-inv-row");
+          var name = make("span", "vault-inv-name", rec.filename || rec.source_id || "—");
+          row.appendChild(name);
+          // Custody first: managed means somebody is responsible for
+          // this source, and only managed sources can be evicted or
+          // deleted. Provenance - who WROTE it - is a separate fact and
+          // stays in the tooltip, because a source the mesh wrote can
+          // still be observed, and a source the mesh found can still
+          // be managed.
+          var managed = rec.managed === "managed";
+          var b = make("span", "badge " + (managed ? "ok" : "warn"),
+                       managed ? "managed" : "unmanaged");
+          b.title = managed
+            ? ("Managed" + (rec.claimed_by ? " by " + rec.claimed_by : "") +
+               ". It can be evicted and deleted. " +
+               (rec.by === "bridge" ? "The mesh wrote it." : "The mesh only found it."))
+            : ("Unmanaged" + (rec.claimed_by ? " by " + rec.claimed_by : "") +
+               ". Nobody is responsible for it, so it is not evicted or deleted. " +
+               (rec.by === "bridge" ? "The mesh wrote it." : "The mesh only found it."));
+          row.appendChild(b);
+          var st = make("span", "badge " + (rec.state === "removed" ? "warn" : "plain"),
+                        rec.state || "unknown");
+          row.appendChild(st);
+          row.appendChild(make("span", "vault-inv-pub", rec.publisher || "—"));
+          row.appendChild(make("span", "vault-inv-date", rec.published_at || "—"));
+          row.appendChild(make("span", "vault-inv-bytes", fmtInt(rec.bytes)));
+          box.appendChild(row);
+        });
+      }
+      if (empty) {
+        empty.hidden = vaultState.sources.length > 0;
+        if (empty.hidden === false) empty.textContent = "This corpus has no source records.";
+      }
+      vaultRenderPager();
+    });
+  }
+
+  /* --------------------------------------------------- vault contents --- */
+  /* What the appliance already holds. Three actions, in order:
+
+       scan      reads the appliance's inventory and says what it found
+                 - it writes nothing;
+       record    writes a registry row for what the scan found, every
+                 row observed and unmanaged;
+       adopt     the one action that changes custody. It names the
+                 corpus the source belongs to and claims it.
+
+     The scan and the record are separate because the operator has to
+     see the catalogue before it exists. Adopting is separate again
+     because a candidate is not a claim. */
+
+  // Every vault write goes through the dashboard's shared write helper,
+  // which carries the key and honours the request timeout.
+  function vaultPost(path, body) {
+    return apiWrite(path, body || {});
+  }
+
+  function vaultScanBox() {
+    var sel = $("#vault-inventory-corpus");
+    var box = vaultState.box;
+    if (sel && sel.value) box = sel.value;
+    return box || vaultState.box || "";
+  }
+
+  function vaultRenderCapacity(report) {
+    var node = $("#vault-capacity");
+    if (!node) return;
+    node.textContent = "";
+    if (!report) return;
+    var parts = [];
+    var gb = function (n) {
+      if (!n) return "0 GB";
+      return (n / (1024 * 1024 * 1024)).toFixed(1) + " GB";
+    };
+    if (report.max_retention_bytes) {
+      parts.push("keeps up to " + gb(report.max_retention_bytes));
+    }
+    if (report.peak_cap_bytes) {
+      parts.push("peak " + gb(report.peak_cap_bytes));
+    }
+    if (report.min_free_bytes) {
+      parts.push("wants " + gb(report.min_free_bytes) + " free");
+    }
+    if (!parts.length) {
+      node.textContent = "the appliance did not report a budget";
+      return;
+    }
+    node.textContent = "the appliance's budget: " + parts.join(" - ");
+  }
+
+  function vaultRenderCandidates(plan) {
+    var box = $("#vault-candidates");
+    var empty = $("#vault-candidates-empty");
+    var head = $("#vault-scan-head");
+    if (!box) return;
+    box.textContent = "";
+    if (head) {
+      head.textContent = "";
+      var chips = make("div", "chiprow");
+      [
+        ["box", plan.box || "—"],
+        ["found", fmtInt(plan.discovered)],
+        ["already recorded", fmtInt((plan.known || []).length)],
+        ["look like corpus", fmtInt((plan.candidates || []).length)]
+      ].forEach(function (pair) {
+        var c = make("span", "chip");
+        c.appendChild(make("span", "vault-stat-k", pair[0]));
+        c.appendChild(make("span", "vault-stat-v", pair[1]));
+        chips.appendChild(c);
+      });
+      head.appendChild(chips);
+    }
+    var candidates = plan.candidates || [];
+    if (!candidates.length) {
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = plan.discovered
+          ? "Nothing here looks like a corpus. What was found is recorded as observed memory."
+          : "The appliance reported no sources.";
+      }
+      return;
+    }
+    if (empty) empty.hidden = true;
+    candidates.forEach(function (c) {
+      var row = make("div", "vault-cand");
+      var name = make("span", "vault-cand-name", c.filename || c.source_id);
+      row.appendChild(name);
+      var cat = make("span", "badge plain", c.category || "corpus");
+      cat.title = "What this looks like, judged from its shape and name.";
+      row.appendChild(cat);
+      // Recorded is not the same as adopted. A recorded source is in the
+      // registry as Observed and unmanaged; it can still be adopted.
+      var state = make("span", "badge " + (c.recorded ? "ok" : "warn"),
+                       c.recorded ? "recorded" : "not recorded");
+      state.title = c.recorded
+        ? "This source is in the registry as observed. It stays unmanaged until you adopt it."
+        : "This source has not been recorded yet.";
+      row.appendChild(state);
+      row.appendChild(make("span", "vault-inv-bytes", fmtInt(c.bytes)));
+      row.appendChild(make("span", "vault-inv-score", fmtInt(c.chunk_count) + " chunks"));
+      var adopt = make("button", "btn vault-adopt", c.recorded ? "adopt" : "record, then adopt");
+      adopt.title = c.recorded
+        ? "Name this corpus, claim it, and make it managed."
+        : "Record this source first, then name it and claim it.";
+      adopt.type = "button";
+      adopt.addEventListener("click", function () {
+        var corpus = window.prompt(
+          "Name the corpus this source belongs to.\n" +
+          "It becomes managed, which is what makes it evictable and deletable.",
+          vaultState.corpus || "");
+        if (!corpus) return;
+        adopt.disabled = true;
+        var body = { source_id: c.source_id, corpus: corpus, who: "operator" };
+        // An unrecorded source has no registry row to adopt. Record it
+        // first, then adopt it. Recording alone never claims anything.
+        var prep = c.recorded
+          ? Promise.resolve({ ok: true, data: {} })
+          : vaultPost("/mesh/vault/catalog", {
+              box: vaultScanBox(), only: [c.source_id]
+            });
+        prep.then(function (res) {
+          if (!res.ok) {
+            adopt.disabled = false;
+            vaultMsg($("#vault-discover-msg"), res.error, "err");
+            return null;
+          }
+          return vaultPost("/mesh/vault/adopt", body);
+        }).then(function (res) {
+          adopt.disabled = false;
+          if (!res) return;
+          if (!res.ok) {
+            vaultMsg($("#vault-discover-msg"), res.error, "err");
+            return;
+          }
+          vaultMsg($("#vault-discover-msg"),
+            c.filename + " is now managed, in the corpus " + corpus + ".", "ok");
+          vaultLoadSources();
+          vaultScan();
+        });
+      });
+      row.appendChild(adopt);
+      box.appendChild(row);
+    });
+  }
+
+  function vaultScan() {
+    var msg = $("#vault-discover-msg");
+    vaultMsg(msg, "Reading the appliance's inventory...", null);
+    var box = vaultScanBox();
+    var q = "/mesh/vault/discover" + (box ? "?box=" + encodeURIComponent(box) : "");
+    vaultGet(q).then(function (res) {
+      if (!res.ok) {
+        vaultMsg(msg, res.error, "err");
+        return;
+      }
+      vaultState.scan = res.data || {};
+      vaultRenderCandidates(vaultState.scan);
+      var known = (vaultState.scan.known || []).length;
+      vaultMsg(msg, "Found " + fmtInt(vaultState.scan.discovered) +
+        " source(s)" + (known
+          ? ", " + fmtInt(known) + " already recorded."
+          : ". Nothing has been recorded yet."), null);
+    });
+  }
+
+  function vaultCatalog() {
+    var msg = $("#vault-discover-msg");
+    var box = vaultScanBox();
+    vaultMsg(msg, "Recording what was found as observed, unmanaged sources...", null);
+    vaultPost("/mesh/vault/catalog", { box: box }).then(function (res) {
+      if (!res.ok) {
+        vaultMsg(msg, res.error, "err");
+        return;
+      }
+      vaultMsg(msg, "Recorded " + fmtInt(res.data.catalogued) +
+        " source(s) as observed. They stay unmanaged until you adopt them.",
+        "ok");
+      vaultLoadSources();
+      // Re-scan rather than clearing the plan. The candidates are still
+      // there; recording only marks them as recorded.
+      vaultScan();
+    });
+  }
+
+  function vaultCapacity() {
+    var box = vaultScanBox();
+    var q = "/mesh/vault/capacity" + (box ? "?box=" + encodeURIComponent(box) : "");
+    vaultGet(q).then(function (res) {
+      if (!res.ok) return;
+      vaultRenderCapacity(res.data || {});
+    });
+  }
+
+  function vaultRenderPager() {
+    var label = $("#vault-inv-page");
+    var prev = $("#vault-inv-prev");
+    var next = $("#vault-inv-next");
+    var shown = vaultState.sources.length;
+    var from = vaultState.total ? vaultState.offset + 1 : 0;
+    var to = vaultState.offset + shown;
+    if (label) label.textContent = shown
+      ? (from + "–" + to + " of " + fmtInt(vaultState.total))
+      : "—";
+    if (prev) prev.disabled = vaultState.offset <= 0;
+    if (next) next.disabled = vaultState.offset + vaultState.limit >= vaultState.total;
+  }
+
+  function vaultRenderActions() {
+    var wrap = $("#vault-actions");
+    if (!wrap) return;
+    wrap.textContent = "";
+    var corpus = vaultState.corpus;
+    if (!corpus) {
+      wrap.appendChild(make("div", "empty", "Choose a corpus first."));
+      return;
+    }
+
+    // --- plan refresh ---
+    var planBtn = make("button", "btn", "plan refresh");
+    planBtn.title = "Work out what a refresh would do. This changes nothing.";
+    planBtn.addEventListener("click", function () {
+      vaultMsg($("#vault-action-msg"), "Planning…", null);
+      apiWrite("/mesh/vault/refresh", { corpus: corpus, apply: false })
+        .then(function (res) {
+          if (!res.ok) { vaultMsg($("#vault-action-msg"), res.error, "bad"); return; }
+          var d = res.data || {};
+          var plan = d.plan || {};
+          var c = plan.counts || {};
+          vaultMsg($("#vault-action-msg"),
+            "Plan for " + corpus + ": " + fmtInt(c.add) + " to add, " +
+            fmtInt(c.replace) + " to replace, " + fmtInt(c.unchanged) +
+            " unchanged, " + fmtInt(c.missing) + " indexed but not on disk. " +
+            "Nothing was changed.", null);
+        });
+    });
+    wrap.appendChild(planBtn);
+
+    // --- apply refresh ---
+    var applyBtn = make("button", "btn", "apply refresh");
+    applyBtn.title = "Re-index the corpus. Needs the box to be free.";
+    applyBtn.addEventListener("click", function () {
+      vaultArm(applyBtn, "apply refresh", {
+        armedLabel: "yes, apply the refresh",
+        run: function () {
+          vaultMsg($("#vault-action-msg"), "Applying…", null);
+          apiWrite("/mesh/vault/refresh", { corpus: corpus, apply: true })
+            .then(function (res) {
+              if (!res.ok) { vaultMsg($("#vault-action-msg"), res.error, "bad"); return; }
+              var d = res.data || {};
+              vaultMsg($("#vault-action-msg"),
+                "Refresh applied: " + fmtInt(d.files_added) + " added, " +
+                fmtInt(d.files_replaced) + " replaced, " +
+                fmtInt(d.files_unchanged) + " unchanged.", null);
+              vaultLoadStatus();
+              vaultLoadSources();
+            });
+        }
+      });
+    });
+    wrap.appendChild(applyBtn);
+
+    // --- evict corpus ---
+    var evictBtn = make("button", "btn", "evict corpus");
+    evictBtn.title = "Remove this corpus from the vault: its vectors and its documents. Your originals are not touched.";
+    // The eviction is a two-step: the first click fetches the preview and
+    // says what would go; the second click does it. There is no path that
+    // evicts without a preview, because the preview is what carries the
+    // token the apply is checked against.
+    function evictPreview() {
+      vaultGet("/mesh/vault/evict/preview?corpus=" + encodeURIComponent(corpus))
+        .then(function (res) {
+          if (!res.ok) { vaultMsg($("#vault-action-msg"), res.error, "bad"); return; }
+          var plan = res.data || {};
+          vaultState.plan = plan;
+          var owned = plan.owned || {};
+          var observed = plan.observed || {};
+          var unknown = plan.unknown || {};
+          var msg = "Evicting " + corpus + " removes " + fmtInt(owned.count) +
+            " owned source(s) and their vectors. " +
+            fmtInt(observed.count) + " observed source(s) are NOT touched - the mesh did not write them. " +
+            fmtInt(unknown.count) + " untracked source(s) are never deletable. " +
+            "Your local originals are not touched.";
+          vaultMsg($("#vault-action-msg"), msg, null);
+          vaultArm(evictBtn, "evict corpus", {
+            armedLabel: "yes, evict " + corpus,
+            run: function () { vaultEvict(corpus); }
+          });
+        });
+    }
+    function vaultEvict(corpusName) {
+      var plan = vaultState.plan;
+      if (!plan || !plan.token) return;
+      vaultMsg($("#vault-action-msg"), "Evicting…", null);
+      apiWrite("/mesh/vault/evict", {
+        corpus: corpusName, box: plan.box, token: plan.token, confirm: true
+      }).then(function (res) {
+        if (!res.ok) { vaultMsg($("#vault-action-msg"), res.error, "bad"); return; }
+        var d = res.data || {};
+        vaultMsg($("#vault-action-msg"),
+          "Evicted " + fmtInt(d.evicted_count) + " source(s) from " +
+          corpusName + ". The records are kept, marked removed, so a later " +
+          "plan does not bring them back.", null);
+        vaultState.plan = null;
+        vaultLoadStatus();
+        vaultLoadSources();
+      });
+    }
+    evictBtn.addEventListener("click", evictPreview);
+    wrap.appendChild(evictBtn);
+
+    // --- load a corpus ---
+    //
+    // The operator names the corpus and says what is in it. The name is
+    // free: it is their label for their own material, and the mesh has
+    // no list of names it will accept. The TYPE is a separate choice,
+    // because the type is what decides how the passages are shaped -
+    // and only the operator knows what they are loading.
+    var loadBtn = make("button", "btn btn-primary", "load corpus");
+    loadBtn.title = "Load a corpus into the vault. This runs in the background.";
+    loadBtn.addEventListener("click", function () {
+      var bundle = window.prompt(
+        "Load which bundle into " + corpus + "?\n\n" +
+        "A bundle is a manifest JSON plus the files it names. The load runs " +
+        "in the background - a 600-file corpus takes about 45 minutes.",
+        "");
+      if (!bundle) return;
+      // The name. It is not the subject and it is not the box: it is
+      // the corpus's own name, and the operator may call it anything.
+      var name = window.prompt(
+        "What is this corpus called?\n\n" +
+        "Any name. It is yours, and it is how the corpus appears " +
+        "everywhere else.",
+        corpus || "");
+      if (name === null) return;
+      name = name.trim();
+      if (!name) {
+        vaultMsg($("#vault-action-msg"), "A corpus needs a name.", "bad");
+        return;
+      }
+      // The type. This is the choice that decides the chunk shape,
+      // and it is a pick list rather than a free field because the
+      // mesh can only offer the shapes it knows how to produce.
+      var type = window.prompt(
+        "What kind of material is it?\n\n" +
+        vaultTypeHelp(),
+        vaultState.corpusType || "general-text");
+      if (type === null) return;
+      type = type.trim() || "general-text";
+      if (!vaultIsKnownType(type)) {
+        vaultMsg($("#vault-action-msg"),
+          "That is not a content type the mesh knows. " + vaultTypeHelp(),
+          "bad");
+        return;
+      }
+      vaultMsg($("#vault-action-msg"), "Starting the load…", null);
+      apiWrite("/mesh/vault/load", {
+        subject: corpus, corpus: name, bundle: bundle, box: vaultState.box,
+        data_type: type
+      }).then(function (res) {
+        if (!res.ok) { vaultMsg($("#vault-action-msg"), res.error, "bad"); return; }
+        var job = res.data || {};
+        vaultState.job = job;
+        vaultMsg($("#vault-action-msg"),
+          "Load started as job " + (job.job_id || "?") + ". It runs in the " +
+          "background; the page will keep reporting its progress.", null);
+        vaultPollJob(job.job_id);
+      });
+    });
+    wrap.appendChild(loadBtn);
+
+    // --- create subject ---
+    var subjBtn = make("button", "btn", "create subject");
+    subjBtn.title = "Name a new subject. Any name.";
+    subjBtn.addEventListener("click", function () { vaultCreateSubject(); });
+    wrap.appendChild(subjBtn);
+  }
+
+  function vaultPollJob(jobId) {
+    if (!jobId) return;
+    vaultGet("/mesh/vault/job/" + encodeURIComponent(jobId)).then(function (res) {
+      if (!res.ok) return;
+      var job = res.data || {};
+      vaultState.job = job;
+      vaultMsg($("#vault-action-msg"),
+        "Load " + job.job_id + ": " + job.state + " — " +
+        fmtInt(job.succeeded) + " landed, " + fmtInt(job.conflicts) +
+        " already there, " + fmtInt(job.failed) + " failed, of " +
+        fmtInt(job.attempted) + ".", job.state === "failed" ? "bad" : null);
+      if (job.state === "running") {
+        setTimeout(function () { vaultPollJob(jobId); }, 5000);
+      } else {
+        vaultLoadStatus();
+        vaultLoadSources();
+      }
+    });
+  }
+
+  // --- content types ---
+  //
+  // A corpus has two separate things the operator gives it: a NAME,
+  // which is free, and a TYPE, which is a pick from this list.
+  //
+  // The type is what decides how the material is cut into passages.
+  // The mesh cannot guess it - only the operator knows whether their
+  // files are source code, reference pages, or a conversation - so it
+  // is asked, every time.
+  var VAULT_TYPES = [
+    { id: "general-text", label: "General text",
+      hint: "prose, notes, articles - chunked by section" },
+    { id: "code", label: "Code",
+      hint: "source files - chunked per function or class" },
+    { id: "reference-docs", label: "Reference / API docs",
+      hint: "one entry per chunk, with the path" },
+    { id: "records", label: "Structured records",
+      hint: "one record per chunk, with its id" },
+    { id: "cited-documents", label: "Documents with citations",
+      hint: "clause-scoped, with the section number" },
+    { id: "conversations", label: "Conversations",
+      hint: "one turn per chunk, with the speaker" },
+    { id: "custom", label: "Other - my own rules",
+      hint: "the general shape, your naming and patterns" }
+  ];
+
+  function vaultIsKnownType(value) {
+    var v = String(value || "").trim();
+    return VAULT_TYPES.some(function (t) { return t.id === v; });
+  }
+
+  function vaultTypeLabel(value) {
+    var v = String(value || "").trim();
+    for (var i = 0; i < VAULT_TYPES.length; i++) {
+      if (VAULT_TYPES[i].id === v) return VAULT_TYPES[i].label;
+    }
+    return v || "general text";
+  }
+
+  function vaultTypeHelp() {
+    return VAULT_TYPES.map(function (t) {
+      return t.id + " - " + t.label + " (" + t.hint + ")";
+    }).join("\n");
+  }
+
+  function vaultCreateSubject() {
+    var nameNode = $("#vault-subject-name");
+    var corpusNode = $("#vault-subject-corpus");
+    var typeNode = $("#vault-subject-type");
+    var boxNode = $("#vault-subject-box");
+    var name = nameNode ? nameNode.value.trim() : "";
+    var corpus = corpusNode ? corpusNode.value.trim() : "";
+    var type = typeNode ? typeNode.value.trim() : "";
+    var box = boxNode ? boxNode.value.trim() : "";
+    if (!name) {
+      vaultMsg($("#vault-subject-msg"), "A subject needs a name.", "bad");
+      return;
+    }
+    if (type && !vaultIsKnownType(type)) {
+      vaultMsg($("#vault-subject-msg"),
+        "That is not a content type the mesh knows. " + vaultTypeHelp(), "bad");
+      return;
+    }
+    // "corpora" is a list, because a subject may hold several corpora,
+    // and each one may have its own type. The singular "corpus" is
+    // still accepted by the gateway for older callers.
+    var body = { subject: name, box: box };
+    if (corpus) {
+      body.corpora = [{ name: corpus, type: type || "general-text" }];
+    }
+    apiWrite("/mesh/vault/subject", body).then(function (res) {
+      if (!res.ok) { vaultMsg($("#vault-subject-msg"), res.error, "bad"); return; }
+      vaultMsg($("#vault-subject-msg"), "Subject “" + name + "” created.", null);
+      if (nameNode) nameNode.value = "";
+      if (corpusNode) corpusNode.value = "";
+      if (boxNode) boxNode.value = "";
+      vaultLoadStatus();
+    });
+  }
+
+  function vaultAsk() {
+    var q = $("#vault-ask-q");
+    var question = q ? q.value.trim() : "";
+    if (!question) return;
+    var url = "/mesh/vault/attribute?question=" + encodeURIComponent(question);
+    if (vaultState.corpus) url += "&corpus=" + encodeURIComponent(vaultState.corpus);
+    var empty = $("#vault-attrib-empty");
+    vaultGet(url).then(function (res) {
+      var wrap = $("#vault-attrib");
+      if (!wrap) return;
+      wrap.textContent = "";
+      if (!res.ok) {
+        if (empty) { empty.hidden = false; empty.textContent = res.error; }
+        return;
+      }
+      var data = res.data || {};
+      var rows = data.attribution || [];
+      if (!rows.length) {
+        if (empty) { empty.hidden = false; empty.textContent = "Nothing matched that question."; }
+        return;
+      }
+      if (empty) empty.hidden = true;
+      rows.forEach(function (r) {
+        var row = make("div", "vault-inv-row");
+        row.appendChild(make("span", "vault-inv-name", r.source || "—"));
+        row.appendChild(make("span", "badge " + (r.tracked ? "ok" : "warn"),
+                             r.tracked ? "tracked" : "unattributed"));
+        row.appendChild(make("span", "vault-inv-pub", r.publisher || "—"));
+        row.appendChild(make("span", "vault-inv-date", r.published_at || "—"));
+        row.appendChild(make("span", "vault-inv-score",
+                             r.semantic_score === null || r.semantic_score === undefined
+                               ? "—" : Number(r.semantic_score).toFixed(3)));
+        wrap.appendChild(row);
+      });
+    });
+  }
+
+  function wireVaults() {
+    // Fill the content-type picker. It is built from the same list the
+    // load dialog uses, so there is one answer to "what kinds are
+    // there" and not two that can drift apart.
+    var typeSel = $("#vault-subject-type");
+    if (typeSel && !typeSel.options.length) {
+      VAULT_TYPES.forEach(function (t) {
+        var opt = document.createElement("option");
+        opt.value = t.id;
+        opt.textContent = t.label;
+        opt.title = t.hint;
+        typeSel.appendChild(opt);
+      });
+      typeSel.value = "general-text";
+    }
+    var sel = $("#vault-inventory-corpus");
+    if (sel) {
+      sel.addEventListener("change", function () {
+        var c = vaultState.corpora.filter(function (x) { return x.corpus === sel.value; })[0];
+        vaultSelectCorpus(sel.value, c ? c.box : "");
+      });
+    }
+    var create = $("#vault-subject-create");
+    if (create) create.addEventListener("click", function () { vaultCreateSubject(); });
+    var go = $("#vault-ask-go");
+    if (go) go.addEventListener("click", function () { vaultAsk(); });
+    var guide = $("#vault-guide-btn");
+    if (guide) guide.addEventListener("click", function () { openVaultGuide(guide); });
+    var scan = $("#vault-scan-btn");
+    if (scan) scan.addEventListener("click", function () { vaultScan(); });
+    var catalog = $("#vault-catalog-btn");
+    if (catalog) catalog.addEventListener("click", function () { vaultCatalog(); });
+    var prev = $("#vault-inv-prev");
+    if (prev) {
+      prev.addEventListener("click", function () {
+        vaultState.offset = Math.max(0, vaultState.offset - vaultState.limit);
+        vaultLoadSources();
+      });
+    }
+    var next = $("#vault-inv-next");
+    if (next) {
+      next.addEventListener("click", function () {
+        if (vaultState.offset + vaultState.limit < vaultState.total) {
+          vaultState.offset += vaultState.limit;
+          vaultLoadSources();
+        }
+      });
+    }
+    var loaded = false;
+    return {
+      // The tab is loaded the first time it is opened, so the gateway is
+      // not asked for the vault on every page refresh.
+      show: function () {
+        if (loaded) return;
+        loaded = true;
+        vaultLoadStatus();
+        vaultCapacity();
+      }
+    };
+  }
 
   function boot() {
     var html = document.documentElement;
@@ -6362,6 +8003,10 @@ tiiny-route --all</code></pre>
     setText($("#api-endpoint"), API_BASE + "/mesh/ui");
 
     buildThemeControl();
+    // The vault loader is registered before the tabs are built, because
+    // building the tabs restores the remembered one, and opening the
+    // Vaults tab is what starts its load.
+    vaultTab = wireVaults();
     buildTabs();
   buildWeekNav();
     initResvAgentField();

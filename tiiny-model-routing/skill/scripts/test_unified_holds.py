@@ -137,7 +137,7 @@ def test_mesh_alone_refuses_names_holder(_tmp_home, monkeypatch):
     mock_avail = {
         "targets": [
             {
-                "device": "tiiny-ant",
+                "device": "tiiny-a",
                 "reserved_by": "rival-agent",
                 "reserved_for": reserved_for,
             }
@@ -169,7 +169,7 @@ def test_mesh_alone_succeeds_when_reserved_by_us(_tmp_home, monkeypatch):
     mock_avail = {
         "targets": [
             {
-                "device": "tiiny-ant",
+                "device": "tiiny-a",
                 "reserved_by": "own-agent",
                 "reserved_for": now + 3600,
             }
@@ -248,7 +248,7 @@ def test_our_own_mesh_reservation_proceeds(_tmp_home, monkeypatch):
     mock_avail = {
         "targets": [
             {
-                "device": "tiiny-ant",
+                "device": "tiiny-a",
                 "reserved_by": "own-agent",
                 "reserved_for": now + 3600,
             }
@@ -284,7 +284,7 @@ def test_our_own_mesh_and_local_hold_both_match(_tmp_home, monkeypatch):
     mock_avail = {
         "targets": [
             {
-                "device": "tiiny-ant",
+                "device": "tiiny-a",
                 "reserved_by": "own-agent",
                 "reserved_for": now + 3600,
             }
@@ -336,7 +336,7 @@ def test_force_overrides_mesh_reservation(_tmp_home, monkeypatch):
     mock_avail = {
         "targets": [
             {
-                "device": "tiiny-ant",
+                "device": "tiiny-a",
                 "reserved_by": "rival-agent",
                 "reserved_for": time.time() + 3600,
             }
@@ -372,7 +372,7 @@ def test_force_overrides_both_local_and_mesh(_tmp_home, monkeypatch):
     mock_avail = {
         "targets": [
             {
-                "device": "tiiny-ant",
+                "device": "tiiny-a",
                 "reserved_by": "rival-agent",
                 "reserved_for": now + 3600,
             }
@@ -413,7 +413,7 @@ def test_local_lock_wins_when_both_hold(_tmp_home, monkeypatch):
     mock_avail = {
         "targets": [
             {
-                "device": "tiiny-ant",
+                "device": "tiiny-a",
                 "reserved_by": "mesh-rival",
                 "reserved_for": now + 3600,
             }
@@ -451,7 +451,7 @@ def test_mesh_reason_names_holder_and_expiry(_tmp_home, monkeypatch):
     mock_avail = {
         "targets": [
             {
-                "device": "tiiny-ant",
+                "device": "tiiny-a",
                 "reserved_by": "rival-agent",
                 "reserved_for": now + 3600,
             }

@@ -1,3 +1,12 @@
+---
+type: reference
+status: draft
+categories:
+  - "[[reference]]"
+category: reference
+updated: {{date:YYYY-MM-DD}}
+---
+
 # {title}
 
 About something outside the commons. A model, a vendor, a company, a piece of gathered material.

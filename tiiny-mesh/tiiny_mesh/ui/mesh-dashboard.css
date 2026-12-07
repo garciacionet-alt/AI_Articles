@@ -1710,17 +1710,23 @@ input.control[type="password"] {
    fallback toggle elsewhere in the page. */
 .tabbar {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 3px;
   margin-top: 18px;
   padding: 4px;
   background: var(--tm-surface-2, #161b28);
   border: 1px solid var(--tm-border, #212a3c);
   border-radius: 11px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  /* The tabs must all be reachable at a narrow viewport. Two rules do
+     that, and the second one is load-bearing: `fit-content` lets the bar
+     grow to the width the tabs need but no wider than the space it has,
+     so the flex-wrap above puts the overflow on a second row instead of
+     clipping it. `min-content` would collapse the bar to its single
+     widest tab and stack all seven vertically, which is reachable but
+     is not a tab bar. */
+  width: fit-content;
   max-width: 100%;
 }
-.tabbar::-webkit-scrollbar { display: none; }
 
 .tab {
   appearance: none;
@@ -1942,7 +1948,7 @@ input.control[type="password"] {
   display: inline-block;
   background: var(--tm-accent, #5b8cff);
 }
-.wk-lgdot.d-octo { background: #7c5cff; }
+.wk-lgdot.slot-b { background: #7c5cff; }
 
 .week-scroll {
   overflow: auto;
@@ -2033,11 +2039,11 @@ input.control[type="password"] {
   box-shadow: 0 4px 12px rgba(0,0,0,0.5);
   background: var(--tm-surface-2, #161b28) !important;
 }
-.wk-block.d-ant {
+.wk-block.slot-a {
   background: var(--tm-accent-soft, rgba(91, 140, 255, 0.2));
   border-color: rgba(91, 140, 255, 0.5);
 }
-.wk-block.d-octo {
+.wk-block.slot-b {
   background: rgba(124, 92, 255, 0.18);
   border-color: rgba(124, 92, 255, 0.5);
 }
@@ -2050,7 +2056,7 @@ input.control[type="password"] {
 .wk-block.expired { opacity: 0.4; }
 /* A day column is narrow - roughly 50px - so a reservation label cannot
    wrap. Wrapping is what produced the clipped three-line fragments
-   ("ant / cron:true / up-"). Each line is now ONE line that truncates
+   ("device / cron:true / up-"). Each line is now ONE line that truncates
    with an ellipsis, and the full text lives in the tooltip. */
 .wk-bhead { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .wk-brow { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -2595,4 +2601,364 @@ input.control[type="password"] {
   margin-top: 8px;
   font-size: 11px;
   color: var(--tm-muted);
+}
+
+/* ------------------------------------------------------------- vault tab --
+   The Vaults tab. A subject is what a vault RAG system is for, and the
+   name is the operator's. The cards are the corpus inventory; the rows
+   are the sources; the badges say who owns each one, because that is
+   what decides what may be removed. */
+
+.vault-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.vault-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 12px);
+  background: var(--tm-surface-2, #141a29);
+}
+
+.vault-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vault-card-name {
+  font-weight: 620;
+  font-size: var(--tm-step-0, 13px);
+  color: var(--tm-fg, #e9edf7);
+  word-break: break-word;
+  min-width: 0;
+}
+
+.vault-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+
+.vault-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.vault-stat-k {
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--tm-muted, #98a3b8);
+}
+
+.vault-stat-v {
+  font-size: var(--tm-step--1, 12px);
+  color: var(--tm-fg, #e9edf7);
+  overflow-wrap: anywhere;
+}
+
+.vault-note {
+  font-size: var(--tm-step--2, 11px);
+  line-height: 1.45;
+  color: var(--tm-muted, #98a3b8);
+  padding-top: 2px;
+  border-top: 1px solid var(--tm-border, #212a3c);
+}
+
+.vault-new,
+.vault-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 11px;
+}
+
+.vault-input,
+.vault-select {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--tm-border-strong, #333c52);
+  background: var(--tm-surface, #111623);
+  color: var(--tm-fg, #e9edf7);
+  font-size: var(--tm-step--1, 12px);
+  font-family: inherit;
+}
+
+.vault-input.wide { flex: 3 1 260px; }
+
+.vault-input:focus,
+.vault-select:focus {
+  outline: 2px solid var(--tm-accent, #6ea8ff);
+  outline-offset: 1px;
+}
+
+.vault-msg {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--tm-border, #212a3c);
+  background: var(--tm-surface-2, #141a29);
+  font-size: var(--tm-step--1, 12px);
+  line-height: 1.5;
+  color: var(--tm-fg, #e9edf7);
+}
+
+.vault-msg.bad {
+  border-color: color-mix(in oklab, var(--tm-down, #ff6f7d) 42%, transparent);
+  color: var(--tm-down, #ff6f7d);
+}
+
+.vault-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vault-actions .btn.armed {
+  border-color: var(--tm-warn, #f7b955);
+  color: var(--tm-warn, #f7b955);
+  background: color-mix(in oklab, var(--tm-warn, #f7b955) 12%, transparent);
+}
+
+.vault-inv-head { margin-bottom: 4px; }
+
+.vault-inv {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 12px);
+  overflow: hidden;
+}
+
+.vault-inv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) auto auto minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--tm-border, #212a3c);
+  font-size: var(--tm-step--1, 12px);
+}
+
+.vault-inv-row:last-child { border-bottom: none; }
+.vault-inv-row:nth-child(odd) { background: color-mix(in oklab, var(--tm-surface-2, #141a29) 55%, transparent); }
+
+.vault-inv-name {
+  font-weight: 560;
+  color: var(--tm-fg, #e9edf7);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.vault-inv-pub,
+.vault-inv-date {
+  color: var(--tm-muted, #98a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-inv-bytes,
+.vault-inv-score {
+  color: var(--tm-muted, #98a3b8);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.vault-attrib { display: flex; flex-direction: column; margin-top: 9px; }
+
+.vault-attrib .vault-inv-row {
+  grid-template-columns: minmax(0, 2.2fr) auto minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  border: 1px solid var(--tm-border, #212a3c);
+  border-bottom: none;
+  border-radius: 0;
+}
+
+.vault-attrib .vault-inv-row:first-child { border-radius: var(--tm-radius, 12px) var(--tm-radius, 12px) 0 0; }
+.vault-attrib .vault-inv-row:last-child { border-bottom: 1px solid var(--tm-border, #212a3c); border-radius: 0 0 var(--tm-radius, 12px) var(--tm-radius, 12px); }
+
+.vault-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+}
+
+.vault-pager-label {
+  font-size: var(--tm-step--1, 12px);
+  color: var(--tm-muted, #98a3b8);
+  font-variant-numeric: tabular-nums;
+}
+
+.badge.ok {
+  color: var(--tm-ok, #3ddc97);
+  background: color-mix(in oklab, var(--tm-ok, #3ddc97) 14%, transparent);
+  border-color: color-mix(in oklab, var(--tm-ok, #3ddc97) 34%, transparent);
+}
+
+.badge.warn {
+  color: var(--tm-warn, #f7b955);
+  background: color-mix(in oklab, var(--tm-warn, #f7b955) 16%, transparent);
+  border-color: color-mix(in oklab, var(--tm-warn, #f7b955) 38%, transparent);
+}
+
+.badge.bad {
+  color: var(--tm-down, #ff6f7d);
+  background: color-mix(in oklab, var(--tm-down, #ff6f7d) 14%, transparent);
+  border-color: color-mix(in oklab, var(--tm-down, #ff6f7d) 36%, transparent);
+}
+
+.badge.plain {
+  color: var(--tm-muted, #98a3b8);
+  background: color-mix(in oklab, var(--tm-muted, #98a3b8) 12%, transparent);
+  border-color: color-mix(in oklab, var(--tm-muted, #98a3b8) 30%, transparent);
+}
+
+@media (max-width: 720px) {
+  .vault-inv-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .vault-inv-pub, .vault-inv-date, .vault-inv-bytes, .vault-inv-score { display: none; }
+}
+
+/* --------------------------------------------------- vault contents --- */
+/* The strip at the top of the Vaults tab that carries the guide
+   button, the scan bar, the candidates list, and the capacity line. */
+
+.vault-guide {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--tm-border, #232b3d);
+  border-radius: var(--tm-radius, 10px);
+  background:
+    linear-gradient(180deg, var(--tm-accent-soft, rgba(91, 140, 255, .10)), transparent 70%),
+    var(--tm-surface, #111623);
+}
+
+.vault-guide-text {
+  font-size: var(--tm-step--1, 12px);
+  line-height: 1.6;
+  color: var(--tm-fg, #e9edf7);
+}
+
+.vault-guide-btn {
+  margin-left: 8px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--tm-accent, #5b8cff);
+  background: transparent;
+  color: var(--tm-accent, #5b8cff);
+  font: inherit;
+  font-size: var(--tm-step--1, 12px);
+  cursor: pointer;
+}
+
+.vault-guide-btn:hover,
+.vault-guide-btn:focus-visible {
+  background: var(--tm-accent-soft, rgba(91, 140, 255, .12));
+}
+
+.vault-discover-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* The appliance's own budget, in its own words. It is a limit, not a
+   measurement, and saying so is the whole point of the line. */
+.vault-cap {
+  font-size: var(--tm-step--2, 11px);
+  color: var(--tm-muted, #98a3b8);
+  margin-left: auto;
+}
+
+.vault-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.vault-cand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 9px;
+  border: 1px solid var(--tm-border, #232b3d);
+  border-radius: 8px;
+  background: var(--tm-surface, #111623);
+  font-size: var(--tm-step--1, 12px);
+}
+
+.vault-cand-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--tm-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--tm-step--2, 11px);
+}
+
+.vault-adopt {
+  flex: none;
+  padding: 3px 10px;
+  font-size: var(--tm-step--2, 11px);
+}
+
+/* The guide is a longer piece of prose than the section help, so it
+   gets its own width and its own example cards. */
+.guide-dialog {
+  width: min(820px, calc(100vw - 32px));
+}
+
+.guide-intro {
+  margin: 8px 0 0;
+  font-size: var(--tm-step--1, 12px);
+  line-height: 1.65;
+  color: var(--tm-fg, #e9edf7);
+}
+
+.guide-examples h4 {
+  margin: 0 0 3px;
+  font-size: var(--tm-step--1, 12px);
+  color: var(--tm-fg, #e9edf7);
+}
+
+.guide-example {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--tm-border, #232b3d);
+  border-radius: 8px;
+  background: var(--tm-bg, #0b0f18);
+}
+
+.guide-example p {
+  margin: 0 0 4px;
+}
+
+.guide-src {
+  font-size: var(--tm-step--2, 11px);
+  color: var(--tm-muted, #98a3b8);
+}
+
+.guide-files {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-family: var(--tm-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--tm-step--2, 11px);
+  color: var(--tm-muted, #98a3b8);
 }

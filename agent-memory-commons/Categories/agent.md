@@ -1,3 +1,14 @@
+---
+type: reference
+status: maintained
+categories:
+  - "[[categories]]"
+category: categories
+tags:
+  - categories
+description: Per-agent live state. What that agent is working on right now, and the rules it operates under.
+---
+
 # Agent
 
 Per-agent live state. What that agent is working on right now, and the rules it operates under.
@@ -37,3 +48,5 @@ views:
 ```
 
 ## Related
+
+- [`categories`](./categories.md) — the full set, and how to add one.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-lint.py — a read-only health check over the Agent Memory Commons.
+lint.py — a read-only health check over an Agent Memory Commons.
 
 Reports, and never modifies:
 
@@ -14,14 +14,21 @@ Reports, and never modifies:
   8. uncommitted changes          — working tree vs git
 
 Usage:
-    python3 skills/memory-lint/lint.py              # full report
-    python3 skills/memory-lint/lint.py --strict     # warnings become failures
-    python3 skills/memory-lint/lint.py --quiet      # errors only
-    python3 skills/memory-lint/lint.py --json       # machine-readable
+    python3 scripts/lint.py              # full report
+    python3 scripts/lint.py --strict     # warnings become failures
+    python3 scripts/lint.py --quiet      # errors only
+    python3 scripts/lint.py --json       # machine-readable
+    python3 scripts/lint.py --vault DIR  # lint a vault other than this one
 
 Exit code 0 when clean, 1 when errors were found.
 
 Strictly read-only: it opens files for reading and runs `git status`.
+
+The vocabulary it enforces is the STRUCTURAL BASE — the kinds of document
+every commons has. It says nothing about the work you do. If your commons
+needs a kind of document the base does not have, declare it in
+`amc-vocabulary.json` at the vault root rather than losing notes to a
+warning. See `load_vocabulary` below.
 """
 
 import argparse
@@ -31,62 +38,40 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
+from pathlib import Path
 from urllib.parse import unquote
 
-VAULT = os.path.expanduser("~/<vault>/projects")
+# The vault this script lives in: the tree that holds `scripts/lint.py`.
+# A reader who copies the scripts folder into their own vault gets that
+# vault automatically; `--vault` overrides it.
+VAULT = str(Path(__file__).resolve().parent.parent)
 
-# Tooling, dependency trees, raw logs and excluded confidential material —
-# not vault content, and not linted.
-#
-# "skill_library" is a vendored drop of third-party skill packages (the Lark
-# tool set, the PDF templates, and a copy of this linter). Three reasons it
-# is skipped rather than patched:
-#   - it is never committed to git; it is a local convenience copy
-#   - every file in it shares one import mtime — it arrives wholesale
-#   - its relative links are written against the upstream package layout, so
-#     they resolve one level off from where the package sits inside the
-#     vault. "Patching" them means editing a vendored copy that the next
-#     import overwrites.
-# Fixing the 13 dangling links this tree produced was the alternative; it
-# was rejected as editing third-party content that is not ours to fix.
-#
-# "evidence" is the survey's captured source pages — the raw article bodies
-# behind a corpus, one file per publisher article, written by the fetch
-# stage rather than authored here. They are raw captures of THIRD-PARTY
-# pages, so their internal links are the publisher's links and they resolve
-# against the publisher's site, not against the vault. The lint read them as
-# vault links and reported them as dangling: 2026-11-25's securityweek
-# capture and 2026-11-27's Atos capture both carried one. The alternative —
-# editing a captured body so its text stops looking like a link — edits the
-# evidence to satisfy a linter, which is the wrong trade. Captures are
-# skipped; the vault's own documents are not.
+# Tooling, dependency trees and caches — not vault content, and not linted.
 SKIP_DIRS = {
-    ".git", "node_modules", ".venv", "__pycache__", ".obsidian",
-    "restore", "_archive", "generated-media", "Consulting", "TensorMem",
-    "artifacts", "outputs", "storage-downloads", "himalaya", "~",
-    "skill_library", "evidence",
+    ".git", "node_modules", ".venv", "__pycache__",
+    ".obsidian", ".cache", ".trash",
 }
 
-# The wiki's own page types (wiki/schema.md).
+# The optional wiki layer's own page types. A wiki page is a note with a
+# frontmatter schema of its own; the schema file lives in the reader's own
+# `wiki/` folder, and is optional.
 WIKI_TYPES = {"entity", "concept", "source", "meta"}
 
-# The vault-wide type vocabulary. Anything outside this is reported as drift.
+# The structural type vocabulary. Anything outside this is reported as drift.
 #
-# Reconciled 2026-11-24 against the measured usage. The list used to carry
-# seven values no file ever used (`catalog`, `guide`, `mistake`, `pattern`,
-# `context`, `snapshot`, and the format-like `status`/`todo`/`folder-readme`
-# family) while MISSING four that files did use (`measurement`, `handoff`,
-# `project`, `plan`). A closed vocabulary that is wrong in both directions
-# is worse than an open one, because the linter then reports drift on the
-# vault's own files.
+# This is the BASE, not the whole vocabulary. It holds the kinds of
+# document every commons has, and nothing about the work its owner does.
+# A reader extends it - see `load_vocabulary` below - so a commons that
+# needs a kind this list does not have declares it rather than losing
+# notes to a warning.
 #
 # `moved-pointer` stays and is functional: the linter checks its `moved_to`
 # target exists, which is how a retired path stays reachable.
 VAULT_TYPES = {
-    # AMC scope
+    # Commons scope
     "design", "ops", "protocol", "index", "reference", "note", "log",
     "briefing", "work-instruction", "plan", "decision", "measurement",
-    "handoff", "project", "publish-source", "newsletter",
+    "handoff", "project", "publish-source",
     # Wiki scope
     "entity", "concept", "source", "meta", "moc",
     # A stub that points at the real file
@@ -95,11 +80,8 @@ VAULT_TYPES = {
 
 # The status vocabulary: a lifecycle state, never a description. The Bases
 # views sort and group on this field, so a sentence in it makes both views
-# useless. "stale" is the pruning marker - set it and the note lands in the
-# stale.base queue for human review.
-#
-# `retired` (an edition that was built and never shipped) and `ready`
-# (staged and waiting on a human) were already in use and are now declared.
+# useless. "stale" is the pruning marker - set it and the note lands in
+# the stale queue for human review.
 VAULT_STATUSES = {
     "maintained", "active", "draft", "done", "verified", "stale",
     "reference", "archived", "retired", "ready",
@@ -107,13 +89,63 @@ VAULT_STATUSES = {
 
 # The category vocabulary — the axis that crosses folder classes. Each
 # category is a note under Categories/, so `categories.contains(link(...))`
-# resolves. See CONVENTIONS.md §4.
+# resolves.
 VAULT_CATEGORIES = {
-    "categories", "design", "ops", "publish", "reference", "newsletter",
+    "categories", "design", "ops", "publish", "reference",
     "handoff", "project", "agent",
 }
 
-# Frontmatter required on each wiki page type (wiki/schema.md).
+# The reader's own vocabulary, if they declare one. A commons belongs to
+# its owner: they add the kinds of document and the subjects they work on.
+# The declaration is optional - a commons that declares nothing extra is
+# still valid - and it lives in the vault, so it travels with the vault
+# rather than with this script.
+VOCABULARY_FILE = "amc-vocabulary.json"
+
+
+def load_vocabulary(vault=None):
+    """The effective type, status and category vocabulary of a commons.
+
+    Three sources, unioned:
+
+    1. the structural base sets above - the kinds every commons has;
+    2. the owner's declaration in ``<vault>/amc-vocabulary.json``;
+    3. the notes under ``<vault>/Categories`` - a category IS a note, so
+       the note is the declaration.
+
+    The module attributes keep the base sets, so a tool that reads them
+    directly still works; a tool that wants the vocabulary in force calls
+    this.
+    """
+    root = os.path.realpath(os.path.abspath(os.path.expanduser(vault or VAULT)))
+    types = set(VAULT_TYPES)
+    statuses = set(VAULT_STATUSES)
+    categories = set(VAULT_CATEGORIES)
+
+    try:
+        with open(os.path.join(root, VOCABULARY_FILE), encoding="utf-8") as fh:
+            declared = json.load(fh)
+    except (OSError, ValueError):
+        declared = {}
+    if isinstance(declared, dict):
+        for key, target in (("types", types), ("statuses", statuses),
+                            ("categories", categories)):
+            values = declared.get(key)
+            if isinstance(values, list):
+                target.update(str(v).strip() for v in values if str(v).strip())
+
+    try:
+        names = os.listdir(os.path.join(root, "Categories"))
+    except OSError:
+        names = []
+    for name in names:
+        if name.endswith(".md"):
+            categories.add(os.path.splitext(name)[0])
+
+    return types, statuses, categories
+
+# Frontmatter required on each wiki page type. A wiki page follows its own
+# schema, kept in the reader's own `wiki/schema.md` when they use one.
 WIKI_REQUIRED = {
     "entity": ["title", "type", "created", "updated", "tags"],
     "concept": ["title", "type", "created", "updated", "tags"],
@@ -143,11 +175,10 @@ DOC_FILES = {"wiki/schema.md", "wiki/README.md"}
 PUBLISH_DIR = os.environ.get("AMC_PUBLISH_DIR", "")
 
 # A dated import snapshot — extracts kept for reference, not live documents.
-# CONVENTIONS.md §2.4 records it as a known exception, so its files are not
-# held to the live-document frontmatter rule.
+# Its files are not held to the live-document frontmatter rule.
 SNAPSHOT_DIR = os.environ.get("AMC_SNAPSHOT_DIR", "")
 
-# The AMC's own documents: design, ops and publish notes.
+# The commons' own documents: design, ops and publish notes.
 AMC_DIR = os.environ.get("AMC_DIR", "")
 
 
@@ -269,12 +300,12 @@ def main():
     ap.add_argument("--vault", default=VAULT)
     args = ap.parse_args()
 
-    # realpath, not abspath: the vault root is a symlink into iCloud Drive.
-    # os.walk then yields physical paths, and every path we build from them
-    # stays comparable with VAULT. Without this, relative links resolve
-    # against the physical CWD while VAULT still holds the symlink path, the
-    # inbound map gets keys that match nothing, and every markdown-linked page
-    # is wrongly reported as an orphan.
+    # realpath, not abspath: a vault root is often a symlink into a sync
+    # folder. os.walk then yields physical paths, and every path we build
+    # from them stays comparable with VAULT. Without this, relative links
+    # resolve against the physical CWD while VAULT still holds the symlink
+    # path, the inbound map gets keys that match nothing, and every
+    # markdown-linked page is wrongly reported as an orphan.
     VAULT = os.path.realpath(os.path.abspath(os.path.expanduser(args.vault)))
     os.chdir(VAULT)
 
@@ -295,6 +326,10 @@ def main():
     inbound = defaultdict(set)
     page_fm = {}
 
+    # The vocabulary in force for THIS commons: the structural base plus
+    # whatever its owner declared plus the categories they have notes for.
+    vocab_types, vocab_statuses, vocab_categories = load_vocabulary(VAULT)
+
     for p, rel in md_files:
         try:
             raw = open(p, encoding="utf-8", errors="replace").read()
@@ -310,34 +345,35 @@ def main():
         if fm is None:
             if rel.startswith("wiki/"):
                 errors.append(("missing-frontmatter", rel, 1,
-                               "wiki page has no frontmatter (wiki/schema.md requires it)"))
+                               "wiki page has no frontmatter (the wiki schema requires it)"))
             elif SNAPSHOT_DIR and rel.startswith(SNAPSHOT_DIR):
-                # A dated import snapshot, not an AMC class. CONVENTIONS.md
-                # §2.4: "Its files are extracts, not live documents. Read them
-                # for reference; do not treat them as current, and do not add
-                # to them." Adding frontmatter to them would be adding to them.
+                # A dated import snapshot, not a live document. Its files are
+                # extracts, not live documents: read them for reference, do
+                # not treat them as current, and do not add to them. Adding
+                # frontmatter to them would be adding to them.
                 pass
             elif AMC_DIR and rel.startswith(AMC_DIR):
                 warnings.append(("missing-frontmatter", rel, 1,
-                                 "AMC document has no frontmatter"))
+                                 "commons document has no frontmatter"))
         else:
             ftype = fm.get("type", "")
-            if ftype and ftype not in VAULT_TYPES:
+            if ftype and ftype not in vocab_types:
                 warnings.append(("unknown-type", rel, 1,
                                  f"type '{ftype}' is not in the known vocabulary"))
             fstatus = (fm.get("status") or "").strip()
-            if fstatus and fstatus.lower() not in VAULT_STATUSES:
+            if fstatus and fstatus.lower() not in vocab_statuses:
                 warnings.append(("unknown-status", rel, 1,
                                  f"status '{fstatus}' is not a known lifecycle state"))
             # The category axis. A note that carries a `type:` should carry a
-            # `category:` too, and the category must be one of the nine.
-            # Without this the axis drifts the way `type:` did.
+            # `category:` too, and the category must be one this commons
+            # has a note for. Without this the axis drifts the way `type:`
+            # did.
             if ftype and not rel.startswith("Categories/"):
                 cat = (fm.get("category") or "").strip()
                 if not cat:
                     warnings.append(("missing-category", rel, 1,
                                      "note has a type but no category"))
-                elif cat not in VAULT_CATEGORIES:
+                elif cat not in vocab_categories:
                     warnings.append(("unknown-category", rel, 1,
                                      f"category '{cat}' is not in the known vocabulary"))
             if rel.startswith("wiki/") and ftype in WIKI_REQUIRED:
@@ -388,7 +424,7 @@ def main():
                                  f"[[{slug}]] reads as a template example, not a link"))
                 elif slug in index_pending:
                     info.append(("pending-wikilink", rel, lineno,
-                                 f"[[{slug}]] is declared not-yet-created in wiki/index.md"))
+                                 f"[[{slug}]] is declared not-yet-created in the wiki index"))
                 elif i in pend_lines:
                     info.append(("pending-wikilink", rel, lineno,
                                  f"[[{slug}]] is declared pending in this page"))
@@ -412,7 +448,7 @@ def main():
             continue
         if rel.startswith("wiki/"):
             errors.append(("orphan", rel, 1,
-                           "nothing links to this wiki page (wiki/schema.md forbids orphans)"))
+                           "nothing links to this wiki page (the wiki schema forbids orphans)"))
         else:
             info.append(("orphan", rel, 1, "nothing links to this page"))
 

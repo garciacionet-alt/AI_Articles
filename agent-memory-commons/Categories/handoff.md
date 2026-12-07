@@ -1,3 +1,14 @@
+---
+type: reference
+status: maintained
+categories:
+  - "[[categories]]"
+category: categories
+tags:
+  - categories
+description: Cross-agent handoffs and session records. What one agent learned and the next agent needs to know.
+---
+
 # Handoff
 
 Cross-agent handoffs and session records. What one agent learned and the next agent needs to know.
@@ -37,3 +48,5 @@ views:
 ```
 
 ## Related
+
+- [`categories`](./categories.md) — the full set, and how to add one.

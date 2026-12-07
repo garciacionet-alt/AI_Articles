@@ -1,3 +1,12 @@
+---
+type: measurement
+status: draft
+categories:
+  - "[[design]]"
+category: design
+updated: {{date:YYYY-MM-DD}}
+---
+
 # {title}
 
 A measured result. The question, the method, the numbers, and what they change.

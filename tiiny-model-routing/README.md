@@ -440,7 +440,7 @@ routing. The table is a floor, not a ceiling.
 
 ## Where to go next
 
-- [model-catalogue.md](../../../../tiiny-discovery/tiiny-model-catalogue.md) — every model in the store and
+- [model-catalogue.md](../Tiiny/model-catalogue.md) — every model in the store and
   what the device's own descriptions say it is good at.
 - [PATTERN.md](./PATTERN.md) — the routing pattern in full: the failure
   modes, the tier design, and the reference checklist.
