@@ -810,3 +810,97 @@ class TestCorpusAttribution(TestCase):
                 self.assertEqual(record["box_id"], "test-box")
         finally:
             td.cleanup()
+
+
+class TestBlankFileOnLegacyRoute(TestCase):
+    """A file with no content in it is not a failure, on either route.
+
+    The typed route writes a record with a count of zero and sends
+    nothing to the appliance. The legacy route used to send the empty
+    document anyway, and the appliance answered HTTP 400 - which the
+    loader counted as a failed file.
+
+    That made a bundle holding one empty file impossible to finish
+    cleanly: every attempt failed the same way, so the job could never
+    report "done with nothing left over". A retry could never clear it
+    either, because the file stays empty.
+
+    So the legacy route skips a blank file the same way the typed route
+    does: it records the file, with a count of zero, and counts it as
+    loaded rather than failed.
+    """
+
+    def _bundle_with_a_blank_file(self, tmp_dir: Path) -> Path:
+        """A bundle of one good file and one that holds only a newline."""
+        sources = []
+        for name, body in (("good.md", b"# Good\n\nReal content.\n"),
+                           ("blank.md", b"\n")):
+            (tmp_dir / name).write_bytes(body)
+            sources.append({
+                "filename": name,
+                "sha256": hashlib.sha256(body).hexdigest(),
+                "bytes": len(body),
+            })
+        manifest = tmp_dir / "bundle.json"
+        manifest.write_text(json.dumps({
+            "corpus": "test-corpus",
+            "subject": "test-subject",
+            "box_id": "test-box",
+            "sources": sources,
+        }, indent=2))
+        return manifest
+
+    def test_blank_file_is_recorded_and_not_failed(self):
+        td = Path(tempfile.mkdtemp())
+        try:
+            manifest = self._bundle_with_a_blank_file(td)
+            runner = _make_runner(td)
+            # The legacy seam stands in for the appliance. A real
+            # appliance answers an empty document with HTTP 400, and
+            # that is what this test is about - so the seam refuses a
+            # blank file the way the appliance does. If the loader sent
+            # one, the job would fail.
+            seen = []
+
+            def _refuse_blank(base_url, key, filename, content,
+                              source_id=None, timestamp=None):
+                seen.append(filename)
+                if not content.strip():
+                    raise RuntimeError("HTTP 400: Bad Request")
+                return _stub_ingest_noop(
+                    base_url, key, filename, content,
+                    source_id=source_id, timestamp=timestamp,
+                )
+
+            runner._ingest = _refuse_blank
+            result = runner.start(
+                subject="test-subject",
+                corpus="test-corpus",
+                bundle_path=str(manifest),
+                box_id="test-box",
+                route="legacy",
+            )
+            final = runner.wait(result["job_id"], timeout=15)
+
+            self.assertEqual(final["state"], "done")
+            self.assertEqual(final["attempted"], 2)
+            self.assertEqual(final["failed"], 0,
+                             "a blank file is not a failure")
+            self.assertEqual(final["succeeded"], 2)
+            self.assertEqual(final["errors"], [])
+
+            registry = json.loads((td / "registry.json").read_text())
+            records = registry.get("sources") or []
+            self.assertEqual(len(records), 2)
+
+            by_name = {r["filename"]: r for r in records}
+            self.assertIn("blank.md", by_name)
+            self.assertEqual(by_name["blank.md"]["chunk_count"], 0)
+            self.assertEqual(by_name["blank.md"]["state"], "indexed")
+            self.assertTrue(by_name["blank.md"]["source_id"])
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -838,6 +838,39 @@ class LoadRunner:
                             )
                             status_code = 200
                         known_ids[source_id] = {"source_id": source_id}
+                elif route == ROUTE_LEGACY and not content.strip():
+                    # A file with no content in it has no passages to
+                    # store. The legacy route hands the whole file to
+                    # the appliance, and the appliance answers an empty
+                    # document with HTTP 400 - which the loader counts
+                    # as a FAILED file.
+                    #
+                    # So a bundle holding one empty file could never
+                    # finish cleanly: every attempt fails the same way,
+                    # and the job can never be "done with nothing left
+                    # over". A retry could never clear it either,
+                    # because the file stays empty.
+                    #
+                    # The typed route decides this for itself - it
+                    # chunks the file on the mesh, and an empty markdown
+                    # file still has its title - so the legacy route
+                    # must not touch the typed route's behaviour. It
+                    # only stops itself sending a document with nothing
+                    # in it.
+                    #
+                    # The file is recorded, with a count of zero, so the
+                    # corpus's inventory stays honest - and it is not
+                    # counted as a failure, because nothing went wrong.
+                    result = {
+                        "source_id": (source_id
+                                      or vault_upload.source_id_for(
+                                          os.path.basename(filename))),
+                        "filename": filename,
+                        "sha256": entry.get("sha256") or "",
+                        "bytes": entry.get("bytes") or 0,
+                    }
+                    chunk_count = 0
+                    status_code = 200
                 elif self._ingest is not None:
                     result, status_code = self._ingest(
                         self._base_url, self._auth_key,
