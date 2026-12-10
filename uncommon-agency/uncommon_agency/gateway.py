@@ -1,0 +1,2255 @@
+#!/usr/bin/env python3
+"""Uncommon Agency gateway: one OpenAI-compatible endpoint for every target.
+
+This is the piece that makes the whole fleet usable. The panel's own
+gateway serves one device; this serves all of them:
+
+    POST /v1/chat/completions   -> routed by model id
+    GET  /v1/models              -> the merged catalogue, one row per model
+    GET  /v1/models/<id>         -> one model, with its target
+    GET  /mesh/targets           -> every target, its health and its models
+    POST /mesh/lifecycle         -> download / start / stop, on a Tiiny
+
+Model ids are namespaced as "target/model" so two boxes that both serve
+"Qwen/Qwen3.6-35B-A3B" stay distinguishable. A bare model id resolves
+through the mesh's priority order.
+
+Standard library only, like the panel it sits beside.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import unquote_plus
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import mesh as M  # noqa: E402
+from . import mesh_amc  # noqa: E402
+from . import openrouter  # noqa: E402
+from . import minimax_quota  # noqa: E402
+from . import activity  # noqa: E402
+from . import reservations as RESV  # noqa: E402
+from . import vault  # noqa: E402
+from . import config_paths  # noqa: E402
+
+#: The live activity monitor. One per gateway process; the sampler
+#: thread fills it and the read routes serve from it. Created below,
+#: once _load_mesh exists.
+ACTIVITY: "activity.ActivityMonitor"
+
+CONFIG = config_paths.env("TIINY_MESH_CONFIG", str(M.DEFAULT_CONFIG))
+PORT = int(config_paths.env("TIINY_MESH_PORT", "8767"))
+# The key file is overridable so a copy of this project does not share -
+# or create - the live gateway's key.
+KEY_FILE = config_paths.env(
+    "TIINY_MESH_KEY_FILE", str(config_paths.path("gateway_key")))
+LOG_FILE = config_paths.env("TIINY_MESH_LOG", str(config_paths.path("gateway.log")))
+
+def _fingerprint(key: str) -> str:
+    """A short, non-reversible tag for a key.
+
+    The log is a world-readable file. Printing the key into it would put
+    a bearer token on disk in the clear, so the log gets a fingerprint
+    instead - enough to tell two keys apart, useless to anyone who finds
+    the file.
+    """
+    import hashlib
+    return hashlib.sha256(key.encode()).hexdigest()[:8]
+
+def _key():
+    """The gateway's own key, so other apps can be given one."""
+    try:
+        with open(KEY_FILE) as fh:
+            k = fh.read().strip()
+        if k:
+            return k
+    except OSError:
+        pass
+    k = uuid.uuid4().hex
+    try:
+        os.makedirs(os.path.dirname(KEY_FILE), exist_ok=True)
+        with open(KEY_FILE, "w") as fh:
+            fh.write(k)
+        os.chmod(KEY_FILE, 0o600)
+    except OSError:
+        pass
+    return k
+
+def _background_path(m) -> str:
+    """The user's own graphic for the dashboard background, if any."""
+    for src in (m.raw.get("ui") or {}).get("background_image"), \
+               (m.raw.get("theme") or {}).get("background_image"):
+        if src:
+            return str(src)
+    return ""
+
+def _sync_hermes_fallback(provider: str, model: str) -> bool:
+    """Sync Hermes agent delegation.fallback_providers in ~/.hermes/config.yaml."""
+    try:
+        import re
+        cfg_path = Path.home() / ".hermes" / "config.yaml"
+        if not cfg_path.exists():
+            return False
+        content = cfg_path.read_text(encoding="utf-8")
+        pattern = r"fallback_providers:\s*\n(\s*-\s*provider:\s*[\w:-]+\s*\n\s*model:\s*[\w./-]+)"
+        replacement = f"fallback_providers:\n    - provider: {provider}\n      model: {model}"
+        if re.search(pattern, content):
+            new_content = re.sub(pattern, replacement, content, count=1)
+            tmp = cfg_path.with_suffix(".tmp")
+            tmp.write_text(new_content, encoding="utf-8")
+            os.replace(tmp, cfg_path)
+            return True
+    except Exception:
+        pass
+    return False
+
+def _ui_payload(m) -> dict:
+    """Everything the dashboard needs, in one read.
+
+    Read-only and unauthenticated: it is a loopback service and the data
+    is a catalogue, not a credential. The policy WRITE is authenticated.
+    """
+    import time as _time
+    rows = m.catalogue()
+    by_target: dict = {}
+    for r in rows:
+        by_target.setdefault(r["target"], []).append(r)
+
+    targets = []
+    act_by_target: dict = {}
+    if ACTIVITY:
+        try:
+            for entry in ACTIVITY.snapshot(include_history=False).get("targets") or []:
+                act_by_target[entry.get("target")] = entry
+        except Exception:
+            act_by_target = {}
+    for t in m.targets:
+        h = M.health(t)
+        trows = by_target.get(t.id, [])
+        resident = [r["model_id"] for r in trows if r.get("status") == "running"]
+        npu_pct = None
+        npu_total = None
+        if t.kind == "tiiny":
+            st, payload, _ = M._request(t.admin("/api/v1/npu/status"), t.key(), timeout=20)
+            if isinstance(payload, dict):
+                for dev in payload.get("devices") or []:
+                    npu_total = dev.get("mem_total_mb") or npu_total
+                    used = dev.get("mem_used_mb")
+                    if used and npu_total:
+                        npu_pct = round(used * 100.0 / npu_total, 1)
+        act = act_by_target.get(t.id) or {}
+        targets.append({
+            "id": t.id,
+            "kind": t.kind,
+            "health": "up" if h["ok"] else "down",
+            "http": h["http"],
+            "ms": h["ms"],
+            "capabilities": t.capabilities,
+            "priority": t.priority,
+            "models_served": len([r for r in trows if r.get("routable")]),
+            "models_total": len(trows),
+            # What the target ITSELF offers. For a cloud target with a
+            # routing allow-list this is the provider's real list, not
+            # the handful the operator allowed - otherwise the card
+            # reads "1 of 1 models" while OpenRouter serves hundreds.
+            "provider_count": len((m.provider_catalogue(t.id) or {}).get("models") or []),
+            "npu_used_percent": npu_pct,
+            "npu_total_mb": npu_total,
+            # live load, from the activity sampler
+            "npu_load_percent": act.get("util_percent"),
+            "npu_state": act.get("state"),
+            "active_requests": act.get("active_requests"),
+            "resident": resident,
+            "note": t.note,
+        })
+
+    caps = {}
+    for cap in ("chat", "embedding", "tts", "asr", "image_gen", "rerank",
+                "vision", "ocr", "music_gen", "video_gen"):
+        available = [r["mesh_id"] for r in rows if cap in (r.get("capabilities") or [])]
+        if available:
+            caps[cap] = {"available": available, "used_by": cap}
+
+    ui = m.raw.get("ui") or {}
+    theme = m.raw.get("theme") or {}
+    bg = ui.get("background_image") or theme.get("background_image")
+    accent = ui.get("accent") or theme.get("accent")
+
+    return {
+        "generated": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+        "theme": {
+            "background_image": bg,
+            "background_url": ("http://127.0.0.1:%d/ui/background" % PORT) if bg else None,
+            "accent": accent,
+        },
+        "policy": {cap: m.policy_for(cap) for cap in
+                   ("chat", "embedding", "tts", "asr", "image_gen")},
+        "targets": targets,
+        "pools": m.pools().get("pools", []),
+        "capabilities": caps,
+        "totals": {
+            "targets": len(m.targets),
+            "up": len([t for t in targets if t["health"] == "up"]),
+            "models": len(rows),
+            "chat_routable": len(m.chat_catalogue()),
+            # how many capabilities have a PRIMARY set - a capability with
+            # only a secondary is a fallback, not a route
+            "capabilities_routed": len([
+                c for c in m.policy if (m.policy.get(c) or {}).get("primary")]),
+            "capabilities_with_fallback": len([
+                c for c in m.policy if (m.policy.get(c) or {}).get("secondary")]),
+        },
+        "amc": mesh_amc.collect({"amc": m.raw.get("amc", {})}),
+        "openrouter_credits": openrouter.credits(),
+        "minimax_quota": minimax_quota.quota(),
+        # Who holds which Tiiny, and for how much longer. Same question
+        # the availability endpoint answers, folded into the snapshot so
+        # the dashboard has it without a second round trip.
+        "reservations": _reservations_view(m, act_by_target),
+        "cloud_fallback": {
+            "current": "openrouter" if "openrouter" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "minimax" if "minimax" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "other",
+            "model": ((m.policy.get("chat") or {}).get("secondary") or "").strip(),
+        },
+    }
+
+#: GET paths that need no key. Read-only, loopback-only, and carrying no
+#: credential: the dashboard page, its data, and the background image.
+_PUBLIC_READS = {"/", "/ui", "/mesh/ui", "/ui/data", "/ui/background",
+                 "/mesh/background", "/mesh/health", "/mesh/targets",
+                 "/targets", "/mesh/catalogue", "/catalogue", "/mesh/models", "/models", "/mesh/policy",
+                 "/mesh/config", "/mesh/openrouter/credits", "/mesh/credits",
+                 "/mesh/amc", "/mesh/readme", "/readme", "/mesh/fallback",
+                 "/mesh/minimax/quota", "/mesh/minimax", "/mesh/pools", "/pools",
+                 "/mesh/activity", "/activity", "/mesh/find", "/find",
+                 "/mesh/storage", "/storage"}
+
+def _load_mesh():
+    return M.Mesh.load(CONFIG)
+
+# The monitor needs _load_mesh, so it is built here rather than at the
+# top of the file.
+ACTIVITY = activity.ActivityMonitor(_load_mesh)
+
+def _parse_multipart(raw: bytes, ctype: str, encoding: str | None) -> dict:
+    """Pull the fields out of a multipart/form-data body.
+
+    The ASR endpoint takes an audio file, so the gateway has to be able
+    to read a multipart body. This is deliberately minimal: it returns
+    the text fields and the first file part, so a caller can re-encode
+    the request upstream.
+    """
+    import email.parser
+    import email.policy
+
+    header = f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n"
+    if encoding and encoding.lower() == "gzip":
+        import gzip
+        try:
+            raw = gzip.decompress(raw)
+        except Exception:
+            pass
+    msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(
+        header.encode() + raw)
+    out: dict = {"files": {}}
+    if not msg.is_multipart():
+        return out
+    for part in msg.iter_parts():
+        disp = part.get("Content-Disposition", "")
+        name = part.get_param("name", header="content-disposition")
+        filename = part.get_filename()
+        payload = part.get_payload(decode=True) or b""
+        if filename:
+            out["files"][name] = {"filename": filename,
+                                  "content_type": part.get_content_type(),
+                                  "data": payload}
+        else:
+            out[name] = payload.decode("utf-8", "replace")
+    return out
+
+def _multipart_rebuild(fields: dict) -> tuple[bytes, str]:
+    """Re-encode a parsed multipart body for an upstream target."""
+    import email.generator
+    import email.parser
+    import email.policy
+
+    boundary = "----meshboundary7f3a2c"
+    parts = []
+    for key, value in fields.items():
+        if key == "files":
+            for name, spec in (value or {}).items():
+                parts.append(
+                    f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; '
+                    f'filename="{spec["filename"]}"\r\n'
+                    f'Content-Type: {spec["content_type"]}\r\n\r\n'.encode()
+                    + spec["data"] + b"\r\n")
+        else:
+            parts.append(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n'
+                .encode() + str(value).encode() + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+def _post_raw(url: str, bearer: str, body: bytes, ctype: str, timeout: int = 60):
+    """POST a body that is not JSON - a multipart upload, for instance."""
+    headers = {"Accept": "application/json"}
+    if bearer:
+        headers["Authorization"] = "Bearer " + bearer
+    if ctype:
+        headers["Content-Type"] = ctype
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        if url.startswith("https") and M._SSL is not None:
+            resp_ctx = urllib.request.urlopen(req, timeout=timeout, context=M._SSL)
+        else:
+            resp_ctx = urllib.request.urlopen(req, timeout=timeout)
+        with resp_ctx as resp:
+            raw = resp.read()
+            status = resp.status
+            ctype_out = resp.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        status = e.code
+        ctype_out = e.headers.get("Content-Type", "")
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}", {}
+    if "json" in (ctype_out or ""):
+        try:
+            return status, json.loads(raw.decode()), {}
+        except Exception:
+            return status, raw.decode("utf-8", "replace"), {}
+    return status, raw, {}
+
+# --------------------------------------------------------------------------
+# Reservations — who has which Tiiny
+# --------------------------------------------------------------------------
+
+def _caller_agent(handler) -> str:
+    """The agent identity behind a request.
+
+    The mesh key says "this is a trusted client". It does not say who that
+    client is. The agent name does, and it arrives as a header, because the
+    router plugin sets it on every request it makes.
+
+    Identity is not authentication: anybody holding the mesh key can claim
+    any name. That is fine here. The reservation protects a box from
+    accidental collisions between cooperating agents, not from an adversary.
+    """
+    name = handler.headers.get("X-Tiiny-Agent") or ""
+    if not name:
+        # A query parameter is the fallback for clients that cannot set
+        # headers (a curl in a terminal, a browser test).
+        q = handler.path.split("?", 1)[1] if "?" in handler.path else ""
+        for part in q.split("&"):
+            if part.startswith("agent="):
+                name = unquote_plus(part[len("agent="):])
+                break
+    return name.strip()
+
+def _reservations_view(m, act_by_target) -> dict:
+    """Who holds which Tiiny, and for how much longer.
+
+    A reservation is a claim on a box. Live occupancy says whether the
+    box is actually working. They are different questions, and an agent
+    needs both before it dispatches work, so they belong on one card.
+
+    Only Tiiny boxes appear: the mesh also routes to local servers and
+    to cloud APIs, and calling those "reservable" would promise
+    exclusivity they cannot honour.
+    """
+    live = RESV.active()
+    by_device = {}
+    for entry in live:
+        # Only a window that covers now holds the box; a scheduled one
+        # is a plan, and it belongs on the calendar, not on this card.
+        if not _reservation_holds_now(entry):
+            continue
+        for device in RESV.entry_devices(entry):
+            if device:
+                by_device[device] = entry
+
+    rows = []
+    for target in m.targets:
+        if target.kind != "tiiny":
+            continue
+        device = target.id
+        reservation = by_device.get(device)
+        act = act_by_target.get(device) or {}
+        requests = int(act.get("active_requests") or 0)
+        row = {
+            "device": device,
+            "state": "free",
+            "reserved_by": None,
+            "reserved_for": 0,
+            "purpose": None,
+            "busy": False,
+            "active_requests": requests,
+            "util_percent": act.get("util_percent"),
+        }
+        if reservation:
+            row["state"] = "reserved"
+            row["reserved_by"] = reservation.get("owner")
+            row["reserved_for"] = reservation.get("expires_in", 0)
+            row["purpose"] = reservation.get("purpose") or ""
+            row["reservation_id"] = reservation.get("id")
+        if act.get("busy") or requests:
+            row["busy"] = True
+            if row["state"] == "free":
+                row["state"] = "busy"
+        rows.append(row)
+
+    return {"targets": rows, "reservations": live}
+
+def _reservation_holds_now(entry) -> bool:
+    """Does this reservation's window cover the present moment?
+
+    A reservation scheduled for next week claims that window but does not
+    hold the box today, so it must not make the box read as reserved now.
+    The reservations module owns the rule; this is the fallback for a
+    record whose shape predates it.
+    """
+    fn = getattr(RESV, "holds_now", None)
+    if fn is not None:
+        try:
+            return bool(fn(entry))
+        except Exception:
+            pass
+    start = entry.get("starts_at")
+    if start is None:
+        start = entry.get("created")
+    try:
+        start = float(start)
+        end = float(entry.get("expires") or 0)
+    except (TypeError, ValueError):
+        return False
+    now = time.time()
+    return start <= now < end
+
+def _parse_starts_at(value):
+    """A scheduled start: epoch seconds, or a local ISO-8601 timestamp.
+
+    The calendar is read in the operator's own wall clock, so a
+    human-written "2026-12-03 03:00" means their 3am, not UTC.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S",
+                "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return time.mktime(time.strptime(text, fmt))
+        except ValueError:
+            continue
+    return None
+
+def _availability(m) -> dict:
+    """Per-Tiiny state: reserved by whom, or busy, or free.
+
+    Three different questions, answered from three places:
+
+      * **reserved** - the mesh's own reservation file. A claim on the right
+        to use the box, whether or not it is computing right now.
+      * **busy** - the device's own ``occupants`` array, sampled by
+        ``activity.py``. Proof that something is actually running.
+      * **free** - neither.
+
+    Only Tiiny boxes are listed. The mesh also routes to local servers on
+    the Mac and to cloud APIs; neither is an exclusive finite resource, and
+    calling them "free" would imply a reservation they cannot honour.
+    """
+    holds = {}
+    try:
+        from . import mesh_watchdog
+
+        holds = mesh_watchdog.list_holds()
+    except Exception:
+        holds = {}
+
+    live_reservations = RESV.active()
+    by_device = {}
+    for entry in live_reservations:
+        # A reservation scheduled for a future window does not hold the
+        # box yet. It claims the window; it does not take the box now.
+        if not _reservation_holds_now(entry):
+            continue
+        for device in RESV.entry_devices(entry):
+            if device:
+                by_device[device] = entry
+
+    # Live occupancy, as far as the sampler knows it. The monitor returns
+    # {"targets": [ {...per box...} ]}, so it is indexed by device.
+    occupancy = {}
+    try:
+        snapshot = ACTIVITY.snapshot() if ACTIVITY else {}
+        for entry in (snapshot or {}).get("targets") or []:
+            device = entry.get("target") or entry.get("device")
+            if device:
+                occupancy[device] = entry
+    except Exception:
+        occupancy = {}
+
+    out = []
+    for target in m.targets:
+        if target.kind != "tiiny":
+            continue
+        device = target.id
+        reservation = by_device.get(device)
+        hold = holds.get(device)
+        row = {
+            "device": device,
+            "address": target.admin_url or target.base_url,
+            "state": "free",
+            "reserved_by": None,
+            "reserved_for": 0,
+            "purpose": None,
+            "held_models": list((hold or {}).get("models") or []),
+            "busy": False,
+            "active_requests": 0,
+        }
+        if reservation:
+            row["state"] = "reserved"
+            row["reserved_by"] = reservation.get("owner")
+            row["reserved_for"] = reservation.get("expires_in", 0)
+            row["purpose"] = reservation.get("purpose") or ""
+            row["reservation_id"] = reservation.get("id")
+        # Live occupancy can make a reserved box "busy" as well.
+        live = occupancy.get(device) or {}
+        requests = int(live.get("active_requests") or 0)
+        util = live.get("util_percent")
+        row["util_percent"] = util
+        row["active_requests"] = requests
+        if live.get("busy") or requests:
+            row["busy"] = True
+            if row["state"] == "free":
+                row["state"] = "busy"
+        out.append(row)
+
+    return {
+        "targets": out,
+        "reservations": live_reservations,
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+# ------------------------------------------------------------------ The Vault
+#
+# The Vault is a knowledge base that runs ON a Tiiny box. A Tiiny
+# operator names their own subjects and corpora, and the mesh routes
+# queries to the right box and the right corpus. An agent working on
+# a task should consult the vault before it guesses.
+#
+# The gateway is where the Vault belongs because the gateway is where the
+# reservation record is. A refresh embeds a corpus on a box, which loads
+# the embedding model and can evict whatever a coding session had
+# resident. So the refresh path asks the reservation store first, and the
+# mesh answers, because the mesh owns that record.
+
+def _vault_client():
+    """A Vault client for the configured boxes, or None.
+
+    None means "this install has no vault", which is a normal state and
+    not an error: a mesh with no vault still routes inference.
+    """
+    try:
+        client = vault.VaultClient(config=vault.load_vault_config(CONFIG))
+    except Exception:  # noqa: BLE001
+        return None
+    return client if client.enabled else None
+
+def _vault_hold(box_id: str) -> dict | None:
+    """Who holds this box, if anybody.
+
+    Reported on a read and on a failure alike: a slow box and a held box
+    are usually the same box, and a caller that only sees "timed out"
+    cannot tell a busy appliance from a broken one.
+    """
+    if not box_id:
+        return None
+    try:
+        hold = RESV.for_device(box_id)
+    except Exception:  # noqa: BLE001
+        return None
+    if not hold:
+        return None
+    return {
+        "owner": hold.get("owner"),
+        "purpose": hold.get("purpose"),
+        "reserved_for": hold.get("expires_in"),
+        "note": "another agent holds this box; the read went ahead "
+                "because one embedded question does not evict a "
+                "resident model",
+    }
+
+def _vault_reservation_conflict(box_id: str, agent: str) -> dict | None:
+    """Is this box held by somebody else?
+
+    The answer comes from the reservation store, which aggregates the
+    mesh's own reservations and the controller's lock files. A hold by the
+    caller is not a conflict; a hold by anybody else is.
+    """
+    try:
+        hold = RESV.for_device(box_id)
+    except Exception:  # noqa: BLE001
+        return None
+    if not hold:
+        return None
+    owner = str(hold.get("owner") or "")
+    if agent and owner and owner == agent:
+        return None
+    remaining = int(hold.get("expires_in") or 0)
+    return {
+        "error": f"{box_id} is reserved by {owner or 'another agent'} "
+                 f"for {remaining}s",
+        "reserved_by": owner,
+        "reserved_for": remaining,
+        "purpose": hold.get("purpose"),
+        "hint": "wait for the hold to end, or use the other box",
+    }
+
+#: The load runner, one per gateway process. A load is a background
+#: job, and the runner is what keeps track of it.
+_LOAD_RUNNERS = {}
+
+#: The routes a corpus load may take.
+#:
+#: "typed" is the mesh's own: the mesh chunks the passages and writes
+#: them with /kb/add-batch, so a corpus has one shape of passage
+#: whether it was loaded from a bundle or refreshed on the box.
+#: "legacy" hands the file to the appliance and lets the appliance
+#: chunk it, which is how a corpus stays a file source on the
+#: appliance.
+#:
+#: The list is here rather than imported from the loader because the
+#: loader is imported lazily: a mesh without the loader still starts,
+#: and the route answers with a clear error instead of the gateway
+#: refusing to boot. A route the gateway cannot name is a route it
+#: cannot validate, and an unvalidated route is a route that reaches
+#: the appliance as something the mesh never checked.
+LOAD_ROUTES = ("typed", "legacy")
+
+def _catalog_box_url(box) -> str:
+    """The appliance's reachable HTTP root.
+
+    The KB service answers on the box's own HTTP port. It is not the
+    loopback port the SSH transport uses - that port is bound to
+    127.0.0.1 on the appliance and refuses a connection from the mesh.
+    """
+    return f"http://{box.host}"
+
+def _catalog_client(box, client) -> tuple[str, str]:
+    """The base URL and the bearer for ONE box.
+
+    Each box carries its own key. A reader holding one box's key and
+    pointed at another box's address gets a 401 that looks like a
+    broken vault rather than a mismatched credential, so the two are
+    resolved together and never separately.
+    """
+    key = vault.auth_key(box.cli_config or client.cli_config)
+    return _catalog_box_url(box), key
+
+def _discover_plan(client, box, corpus: str = "", subject: str = "") -> dict:
+    """Read a box's inventory and say what the catalogue would do.
+
+    Nothing is written. The plan is a description, and the operator
+    decides whether to make it real.
+    """
+    try:
+        from . import vault_catalog
+    except ImportError as exc:
+        raise RuntimeError(
+            f"vault cataloguing is not available in this install: {exc}") from exc
+    base_url, key = _catalog_client(box, client)
+    sources = vault_catalog.fetch_sources(base_url, key, timeout=90)
+    plan = vault_catalog.discover(sources, box.id, corpus=corpus, subject=subject)
+    known = {r.get("source_id") for r in
+             vault.vault_sources.list_sources(client.registry())}
+    plan = vault_catalog.partition(plan, known)
+    plan["box"] = box.id
+    plan["catalogued"] = len(known)
+    plan["candidates_count"] = len(plan["candidates"])
+    # The records themselves are an internal detail: the browser does
+    # not need 260 records to show the operator what it would catalogue.
+    plan.pop("records", None)
+    return plan
+
+def _catalog_write(client, box, corpus: str = "", subject: str = "",
+                   only: list | None = None) -> dict:
+    """Catalogue a box's contents into the registry.
+
+    Every record written is observed and unmanaged. The catalogue
+    describes; it never takes custody.
+
+    ``only`` narrows the write to specific source ids. It exists so
+    the operator can record ONE source and then adopt it, without
+    sweeping the whole appliance into the registry first.
+    """
+    try:
+        from . import vault_catalog
+    except ImportError as exc:
+        raise RuntimeError(
+            f"vault cataloguing is not available in this install: {exc}") from exc
+    base_url, key = _catalog_client(box, client)
+    sources = vault_catalog.fetch_sources(base_url, key, timeout=90)
+    plan = vault_catalog.discover(sources, box.id, corpus=corpus, subject=subject)
+    registry = client.registry()
+    known = {r.get("source_id") for r in
+             vault.vault_sources.list_sources(registry)}
+    plan = vault_catalog.partition(plan, known)
+    wanted = {str(s) for s in (only or []) if str(s)}
+    written = 0
+    for record in plan["records"]:
+        if wanted and record.get("source_id") not in wanted:
+            continue
+        vault.vault_sources.catalog_source(
+            record, registry=registry,
+            path=vault.vault_sources.registry_path(), allow_live=True)
+        written += 1
+    return {
+        "ok": True,
+        "box": box.id,
+        "discovered": plan["discovered"],
+        "catalogued": written,
+        "already_known": len(plan["known"]),
+        "candidates": plan["candidates"],
+        "candidates_count": len(plan["candidates"]),
+    }
+
+def _capacity_report(client, box) -> dict:
+    """How much room is left on an appliance, as the appliance reports it."""
+    try:
+        from . import vault_catalog
+    except ImportError as exc:
+        raise RuntimeError(
+            f"vault cataloguing is not available in this install: {exc}") from exc
+    base_url, key = _catalog_client(box, client)
+    health = vault_catalog.fetch_health(base_url, key, timeout=45)
+    report = vault_catalog.capacity(health)
+    report["box"] = box.id
+    return report
+
+def _norm_path(raw: str) -> str:
+    """The request path, with the query and any trailing slash removed.
+
+    The root is the one exception. Stripping the slash from "/" leaves
+    an empty string, and an empty string is not a path - it is the
+    absence of one. Every route in the allowlist and every route in
+    this file is written with a leading slash, so the root has to keep
+    its own: otherwise the one path every caller tries first is the one
+    path that matches nothing.
+    """
+    path = raw.split("?")[0]
+    if path == "/":
+        return "/"
+    return path.rstrip("/")
+
+def _resolve_box(client, box_id: str = "", corpus: str = ""):
+    """Find the box a request means.
+
+    A request may carry a box id, a corpus name, or neither. The
+    distinction matters: a box id names a machine, and a corpus name
+    names a collection of files that lives on one of them.
+
+    The two used to be resolved by the same call, which meant asking
+    for the box named "tiiny-b" went through a corpus matcher and
+    landed on whichever box had a corpus whose name merely contained
+    that text. An id is now matched exactly.
+    """
+    if client is None:
+        return None
+    want = str(box_id or "").strip()
+    if want:
+        box = client.box_by_id(want)
+        if box is not None:
+            return box
+        # A corpus name is still accepted here: an operator who typed
+        # the corpus they meant gets the box that holds it.
+        return client.box_for_corpus(want)
+    if corpus:
+        box = client.box_for_corpus(corpus)
+        if box is not None:
+            return box
+    return client.default_box()
+
+def _load_runner(client, box_id: str = ""):
+    """The load runner for one box, or an error when the loader is absent.
+
+    The import is deferred so a mesh without the loader still starts:
+    the route answers with a clear error instead of the gateway refusing
+    to boot.
+
+    The runner is built per BOX, not per mesh, because each box has its
+    own bearer and its own address. A runner holding one box's key and
+    pointed at another box's address fails in a way that looks like a
+    broken vault rather than a mismatched credential, so the box is
+    resolved first and the key is that box's own.
+    """
+    global _LOAD_RUNNERS
+    if client is None:
+        raise RuntimeError("no vault configured")
+    box = _resolve_box(client, box_id)
+    if box is None:
+        raise RuntimeError("no Tiiny box with a vault is configured")
+    cached = _LOAD_RUNNERS.get(box.id)
+    if cached is not None:
+        return cached
+    try:
+        from . import vault_load
+    except ImportError as exc:
+        raise RuntimeError(
+            f"corpus loading is not available in this install: {exc}") from exc
+    # The gateway names the routes itself, because the loader is
+    # imported lazily. The two lists have to agree, and the check is
+    # here so a disagreement is found when the loader is used rather
+    # than in production.
+    vault_load.assert_routes_match(LOAD_ROUTES)
+    # The KB service answers on the box's own HTTP port. It is not the
+    # loopback port the SSH transport uses - that port is bound to
+    # 127.0.0.1 on the appliance and refuses a connection from the mesh.
+    base_url = f"http://{box.host}"
+    key = vault.auth_key(box.cli_config or client.cli_config)
+    runner = vault_load.LoadRunner(
+        base_url=base_url,
+        auth_key=key,
+        registry_path=client.registry_path,
+        allow_live=True,
+    )
+    _LOAD_RUNNERS[box.id] = runner
+    return runner
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):  # keep the console readable
+        if config_paths.env("TIINY_MESH_QUIET"):
+            return
+        sys.stderr.write("%s - %s\n" % (self.address_string(), format % args))
+
+    # ---------------------------------------------------------------- utils
+    def _send(self, code, payload, ctype="application/json", headers=None):
+        if isinstance(payload, (bytes, bytearray)):
+            self._send_binary(code, bytes(payload),
+                              ctype if ctype != "application/json" else "application/octet-stream",
+                              headers)
+            return
+        if isinstance(payload, (dict, list)):
+            body = json.dumps(payload).encode()
+        else:
+            body = str(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_one_request(self):
+        """Never drop a connection on an exception.
+
+        The default handler closes the socket without a response when a
+        handler raises, which looks to the client like a network fault
+        rather than a bug. Answer with a 500 and the traceback instead.
+        """
+        try:
+            super().handle_one_request()
+        except Exception:
+            import traceback
+            detail = traceback.format_exc()
+            try:
+                self._send(500, {"error": "gateway handler failed",
+                                 "detail": detail[-1500:]})
+            except Exception:
+                pass
+
+    def _send_binary(self, code, body: bytes, ctype="application/octet-stream", headers=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _drain_body(self):
+        """Read and discard the request body.
+
+        The connection is HTTP/1.1 and therefore keep-alive. A handler that
+        answers without reading the body leaves those bytes in the socket,
+        and the next request on that connection is parsed starting from
+        them - the server sees a method line like
+        '{"capability":"tts"}GET' and answers 501. One rejected write then
+        breaks every later request the browser makes, which reads as an
+        authentication fault rather than a framing one.
+
+        So every early return reads the body first.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            length = 0
+        if length > 0:
+            try:
+                self.rfile.read(length)
+            except Exception:
+                pass
+
+    def _body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if not length:
+            return {}
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        raw = self.rfile.read(length)
+        if "multipart/form-data" in ctype:
+            return _parse_multipart(raw, ctype, self.headers.get("Content-Encoding"))
+        try:
+            return json.loads(raw.decode())
+        except Exception:
+            return {}
+
+    def _raw_body(self):
+        """The request body and its content type, for passthrough."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if not length:
+            return b"", ""
+        return self.rfile.read(length), (self.headers.get("Content-Type") or "")
+
+    def _query(self) -> dict:
+        """The query parameters of this request, as a plain dict.
+
+        The mesh reads its own query string rather than pulling in a
+        parser, and it URL-decodes the values because a search phrase
+        arrives with spaces in it.
+        """
+        out: dict = {}
+        if "?" not in self.path:
+            return out
+        query = self.path.split("?", 1)[1]
+        for pair in query.split("&"):
+            if not pair:
+                continue
+            name, _, value = pair.partition("=")
+            out[unquote_plus(name)] = unquote_plus(value)
+        return out
+
+    def _authorised(self) -> bool:
+        """Loopback only, and a key if one has been issued.
+
+        The key may arrive three ways: the Authorization header (what an
+        API client sends), the X-Mesh-Key header, or a `key` query
+        parameter or cookie (what a page in a browser can use, because a
+        fetch() from the page cannot set a header on a navigation).
+        """
+        host = self.client_address[0]
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            return False
+        want = config_paths.env("TIINY_MESH_KEY") or _key()
+        if not want:
+            return True
+        given = self.headers.get("Authorization") or ""
+        if given == f"Bearer {want}" or self.headers.get("X-Mesh-Key") == want:
+            return True
+        query = ""
+        if "?" in self.path:
+            query = self.path.split("?", 1)[1]
+        for pair in query.split("&"):
+            name, _, value = pair.partition("=")
+            if name == "key" and value == want:
+                return True
+        cookie = self.headers.get("Cookie") or ""
+        for part in cookie.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == "mesh_key" and value == want:
+                return True
+        return False
+
+# -------------------------------------------------------------------------- GET
+    def do_GET(self):
+        path = _norm_path(self.path)
+        # The dashboard page and its data are readable without a key: this
+        # is a loopback service and the data is a catalogue, not a
+        # credential. A browser cannot put a bearer header on a
+        # navigation, so requiring one would make the page unusable.
+        # Everything that CHANGES state still requires the key.
+        if path not in _PUBLIC_READS and not self._authorised():
+            self._send(401, {"error": "unauthorised"})
+            return
+        m = _load_mesh()
+
+        if path in ("/", "/v1/models", "/models"):
+            data = []
+            for r in m.available():
+                data.append({
+                    "id": r["mesh_id"],
+                    "object": "model",
+                    "created": int(time.time()),
+                    "owned_by": r["target"],
+                    # the fields a client that only knows OpenAI asks for
+                    "target": r["target"],
+                    "model_id": r["model_id"],
+                    "status": r.get("status"),
+                    "npu_usage": r.get("npu_usage"),
+                    "context_window": r.get("context_window"),
+                })
+            self._send(200, {"object": "list", "data": data})
+            return
+
+        if path.startswith("/v1/models/"):
+            want = path[len("/v1/models/"):]
+            row = m.by_mesh_id(want)
+            if row is None:
+                self._send(404, {"error": f"no model {want}"})
+                return
+            self._send(200, row)
+            return
+
+        if path in ("/mesh/targets", "/targets"):
+            out = []
+            for t in m.targets:
+                h = M.health(t)
+                out.append({
+                    "id": t.id,
+                    "kind": h["kind"],
+                    "health": "up" if h["ok"] else "down",
+                    "http": h["http"],
+                    "ms": h["ms"],
+                    "models_served": h["models"],
+                    "note": t.note,
+                })
+            self._send(200, {"targets": out})
+            return
+
+        if path in ("/mesh/ui", "/ui/data"):
+            self._send(200, _ui_payload(m))
+            return
+
+        if path in ("/mesh/config", "/mesh/config/targets"):
+            self._send(200, {
+                "targets": m.raw.get("targets") or {},
+                "defaults": m.defaults,
+                "policy": m.policy,
+            })
+            return
+
+        if path in ("/mesh/policy", "/mesh/config/policy"):
+            caps = sorted(set(list(m.policy.keys()) + list(m.defaults.keys())))
+            self._send(200, {
+                "policy": m.policy,
+                "resolved": {c: m.policy_for(c) for c in caps},
+                "capabilities": caps,
+            })
+            return
+
+        if path in ("/ui", "/ui/"):
+            page = Path(__file__).resolve().parent / "ui" / "index.html"
+            if not page.exists():
+                self._send(404, {"error": "no dashboard at " + str(page)})
+                return
+            # The dashboard is a live view and carries its own CSS and JS
+            # inline, so a cached copy is a copy of an OLD dashboard. Say
+            # so, or the browser keeps serving yesterday's buttons.
+            self._send(200, page.read_bytes(), "text/html; charset=utf-8",
+                       {"Cache-Control": "no-store, max-age=0",
+                        "Pragma": "no-cache",
+                        "Expires": "0"})
+            return
+
+        if path in ("/ui/background", "/mesh/background"):
+            image = _background_path(m)
+            if not image or not Path(image).expanduser().exists():
+                self._send(404, {"error": "no background image configured"})
+                return
+            try:
+                data = Path(image).expanduser().read_bytes()
+            except OSError as e:
+                self._send(404, {"error": f"cannot read the background: {e}"})
+                return
+            ctype = "image/png"
+            if data[:2] == b"\xff\xd8":
+                ctype = "image/jpeg"
+            elif data[:4] == b"RIFF":
+                ctype = "image/webp"
+            elif data[:6] in (b"GIF87a", b"GIF89a"):
+                ctype = "image/gif"
+            self._send(200, data, ctype)
+            return
+
+        if path in ("/mesh/health", "/health"):
+            self._send(200, {"ok": True, "targets": len(m.targets),
+                              "models": len(m.available())})
+            return
+
+        if path == "/mesh/vault/status":
+            # What the Vault holds, per box, and how current it is.
+            # Not a public read: the answer carries the box addresses, and
+            # the Vault is not a catalogue.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            try:
+                self._send(200, client.status(manifest=vault.read_manifest()))
+            except Exception as exc:  # noqa: BLE001
+                self._send(502, {"error": str(exc)})
+            return
+
+        if path == "/mesh/vault/sources":
+            # The source inventory for one corpus on one box, paged.
+            # The registry is the authority on what the mesh owns, so
+            # ownership is computed here rather than in the browser.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            q = self._query()
+            box_id = str(q.get("box") or "").strip()
+            corpus = str(q.get("corpus") or "").strip()
+            subject = str(q.get("subject") or "").strip()
+            try:
+                offset = max(0, int(q.get("offset") or 0))
+                limit = min(500, max(1, int(q.get("limit") or 50)))
+            except (TypeError, ValueError):
+                offset, limit = 0, 50
+            registry = client.registry()
+            if subject and not corpus:
+                spec = client.subject(subject)
+                if spec is not None and spec.corpora:
+                    # A subject's corpora are declarations, so the label
+                    # is what the caller named - not a key and not a
+                    # type.
+                    corpus = spec.corpora[0].get("name") or ""
+            if not box_id and corpus:
+                box = client.box_for_corpus(corpus)
+                box_id = box.id if box else ""
+            if not box_id:
+                box = client.default_box()
+                box_id = box.id if box else ""
+            if not box_id:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            records = vault.vault_sources.sources_for_corpus(box_id, corpus, registry)
+            window = records[offset:offset + limit]
+            self._send(200, {
+                "box": box_id,
+                "corpus": corpus,
+                "offset": offset,
+                "limit": limit,
+                "total": len(records),
+                # Custody is the count that matters for a decision:
+                # only managed sources may be evicted or deleted.
+                # Provenance is reported too, because it is a different
+                # fact and the two must not be confused.
+                "managed": sum(1 for r in records
+                               if vault.vault_sources.is_managed(r)),
+                "unmanaged": sum(1 for r in records
+                                 if not vault.vault_sources.is_managed(r)),
+                "owned": sum(1 for r in records if r.get("by") == "bridge"),
+                "observed": sum(1 for r in records if r.get("by") != "bridge"),
+                "sources": window,
+            })
+            return
+
+        if path.startswith("/mesh/vault/job/"):
+            # The progress of a load job.
+            job_id = path.rsplit("/", 1)[-1]
+            # A job lives on the runner of the box it was started for, and
+            # the box is not known from the job id alone. Every runner is
+            # asked, because a caller that only has a job id still needs
+            # to be able to ask how it is doing.
+            job = None
+            for runner in list(_LOAD_RUNNERS.values()):
+                job = runner.job(job_id)
+                if job is not None:
+                    break
+            if job is None:
+                self._send(404, {"error": f"no job {job_id}"})
+                return
+            self._send(200, job)
+            return
+
+        if path == "/mesh/vault/evict/preview":
+            # What an eviction WOULD remove. Reads only, and writes
+            # nothing: the operator confirms this, and then the apply
+            # route checks that the corpus has not changed underneath.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            q = self._query()
+            box_id = str(q.get("box") or "").strip()
+            corpus = str(q.get("corpus") or "").strip()
+            if not corpus:
+                self._send(400, {"error": "corpus is required"})
+                return
+            if not box_id:
+                box = client.box_for_corpus(corpus)
+                box_id = box.id if box else ""
+            if not box_id:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            try:
+                plan = vault.vault_sources.evict_plan(box_id, corpus, client.registry())
+            except Exception as exc:  # noqa: BLE001
+                self._send(502, {"error": str(exc)})
+                return
+            plan["box_hold"] = _vault_hold(box_id)
+            self._send(200, plan)
+            return
+
+        if path == "/mesh/vault/discover":
+            # Catalogue what is already in an appliance's vault (D7).
+            #
+            # The published solution ships an EMPTY registry, because
+            # we are not assuming that everybody wants the same corpus.
+            # But an appliance's vault is rarely empty when the mesh
+            # arrives: it holds whatever was there before, including
+            # the TiinyOS chat agent's own memories.
+            #
+            # This route is a DRY RUN by default. It reads the
+            # appliance's inventory, classifies every source, and says
+            # what it would catalogue and what it would offer - without
+            # writing a single record. The operator sees the catalogue
+            # before it exists. A POST to /mesh/vault/catalog is what
+            # makes it real.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            q = self._query()
+            box_id = str(q.get("box") or "").strip()
+            box = _resolve_box(client, box_id)
+            if box is None:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            corpus = str(q.get("corpus") or "").strip()
+            subject = str(q.get("subject") or "").strip()
+            try:
+                plan = _discover_plan(client, box, corpus=corpus, subject=subject)
+            except Exception as exc:  # noqa: BLE001
+                self._send(502, {"error": str(exc)})
+                return
+            self._send(200, plan)
+            return
+
+        if path == "/mesh/vault/capacity":
+            # How much room is left on an appliance.
+            #
+            # The appliance reports its own budget, and that is the only
+            # honest source: the mesh cannot measure the disk without
+            # root, and a solution that needed root would not be
+            # installable by the people meant to use it.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            q = self._query()
+            box_id = str(q.get("box") or "").strip()
+            box = _resolve_box(client, box_id)
+            if box is None:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            try:
+                report = _capacity_report(client, box)
+            except Exception as exc:  # noqa: BLE001
+                self._send(502, {"error": str(exc)})
+                return
+            self._send(200, report)
+            return
+
+        if path == "/mesh/vault/attribute":
+            # Which sources an answer came from, and whether each is
+            # tracked. A hit with no registry record is reported
+            # unattributed, never guessed.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            q = self._query()
+            question = str(q.get("question") or "").strip()
+            if not question:
+                self._send(400, {"error": "question is required"})
+                return
+            corpus = str(q.get("corpus") or "").strip()
+            try:
+                top_k = min(50, max(1, int(q.get("top_k") or 10)))
+            except (TypeError, ValueError):
+                top_k = 10
+            try:
+                result = client.retrieve(question, top_k=top_k, corpus=corpus)
+            except vault.VaultError as exc:
+                self._send(502, {"error": str(exc)})
+                return
+            registry = client.registry()
+            box_id = result.get("box") or ""
+            rows = []
+            for entry in result.get("results") or []:
+                name = entry.get("source") or ""
+                record = vault.vault_sources.find_by_filename(box_id, name, registry)
+                rows.append({
+                    "source": name,
+                    "tracked": record is not None,
+                    "by": (record or {}).get("by"),
+                    "state": (record or {}).get("state"),
+                    "publisher": (record or {}).get("publisher"),
+                    "source_url": (record or {}).get("source_url"),
+                    "published_at": (record or {}).get("published_at"),
+                    "semantic_score": entry.get("semantic_score"),
+                })
+            result["attribution"] = rows
+            result["unattributed"] = sum(1 for r in rows if not r["tracked"])
+            self._send(200, result)
+            return
+
+        if path in ("/mesh/models", "/models"):
+            # The PROVIDER view: every model a target offers, with the
+            # routing allow-list taken out of the way. The panel asks
+            # for one target at a time, because OpenRouter's list is
+            # hundreds of models long.
+            q = self._query()
+            tid = (q.get("target") or "").strip()
+            if not tid:
+                self._send(400, {"error": "target is required: /mesh/models?target=<id>"})
+                return
+            state = m.provider_catalogue(tid)
+            self._send(200 if state.get("ok") else 404, state)
+            return
+
+        if path in ("/mesh/catalogue", "/catalogue"):
+            rows = m.catalogue()
+            by_target = {}
+            for r in rows:
+                by_target.setdefault(r["target"], []).append(r)
+            self._send(200, {
+                "object": "list",
+                "total": len(rows),
+                "chat_routable": len(m.chat_catalogue()),
+                "targets": [{
+                    "id": t.id,
+                    "kind": t.kind,
+                    "priority": t.priority,
+                    "capabilities": t.capabilities,
+                    "models": by_target.get(t.id, []),
+                } for t in m.targets],
+            })
+            return
+
+        if path in ("/mesh/storage", "/storage"):
+            self._send(200, m.storage())
+            return
+
+        if path.startswith("/mesh/storage/"):
+            target_id = path.split("/")[3]
+            self._send(200, m.storage(target_id))
+            return
+
+        if path in ("/mesh/find", "/find"):
+            q = self._query()
+            query = (q.get("q") or q.get("query") or "").strip()
+            if not query:
+                self._send(400, {"error": "find needs a query: /mesh/find?q=..."})
+                return
+            try:
+                limit = int(q.get("limit") or 8)
+            except ValueError:
+                limit = 8
+            self._send(200, m.find(query, q.get("type") or "", limit))
+            return
+
+        # read-only admin proxies: NPU headroom, device status, the store
+        if path.startswith("/mesh/npu/") or path.startswith("/mesh/status/") \
+                or path.startswith("/mesh/store/") or path.startswith("/mesh/running/"):
+            kind, target_id = path.split("/")[2], path.split("/")[3]
+            target = m.by_id.get(target_id)
+            if target is None:
+                self._send(404, {"error": f"no target {target_id}"})
+                return
+            routes = {
+                "npu": "/api/v1/npu/status",
+                "status": "/api/v1/sys/status",
+                "store": "/api/v1/models/online_models",
+                "running": "/api/v1/models/running",
+            }
+            if kind not in routes:
+                self._send(404, {"error": f"no proxy {kind}"})
+                return
+            st, payload, _ = M._request(target.admin(routes[kind]), target.key(),
+                                        timeout=30)
+            self._send(st or 502, payload if payload is not None else
+                       {"error": "target unreachable"})
+            return
+
+        if path in ("/mesh/openrouter/credits", "/mesh/credits"):
+            from . import openrouter
+            force = "refresh=1" in (self.path.split("?", 1) + [""])[1]
+            self._send(200, openrouter.credits(force=force))
+            return
+
+        if path in ("/mesh/minimax/quota", "/mesh/minimax"):
+            from . import minimax_quota
+            force = "refresh=1" in (self.path.split("?", 1) + [""])[1]
+            self._send(200, minimax_quota.quota(force=force))
+            return
+
+        if path == "/mesh/amc":
+            from . import mesh_amc
+            force = "refresh=1" in (self.path.split("?", 1) + [""])[1]
+            self._send(200, mesh_amc.collect({"amc": m.raw.get("amc", {}), "force": force}))
+            return
+
+        if path in ("/mesh/readme", "/readme"):
+            from . import mdrender
+            readme_path = Path(__file__).resolve().parent / "README.md"
+            if not readme_path.exists():
+                self._send(404, {"error": "README.md not found"})
+                return
+            html = mdrender.render_markdown(readme_path.read_text(encoding="utf-8"), title="Uncommon Agency Documentation")
+            self._send(200, html.encode("utf-8"), ctype="text/html; charset=utf-8")
+            return
+
+        if path == "/mesh/fallback":
+            chat_sec = ((m.policy.get("chat") or {}).get("secondary") or "").strip()
+            current = "openrouter" if "openrouter" in chat_sec else "minimax" if "minimax" in chat_sec else "other"
+            self._send(200, {
+                "ok": True,
+                "current": current,
+                "model": chat_sec,
+                "options": {
+                    "openrouter": "openrouter/google/gemini-3.8-flash",
+                    "minimax": "minimax/MiniMax-M3.1-Flash",
+                },
+            })
+            return
+
+        if path in ("/mesh/pools", "/pools"):
+            self._send(200, m.pools())
+            return
+
+        if path in ("/mesh/reservations", "/reservations"):
+            # Who holds which Tiiny, and for how much longer.
+            self._send(200, {"reservations": RESV.active(),
+                              "agent": _caller_agent(self)})
+            return
+
+        if path in ("/mesh/availability", "/availability"):
+            # Per-box state: reserved, busy, or free. The answer an agent
+            # asks before it dispatches work to a device.
+            payload = _availability(m)
+            payload["agent"] = _caller_agent(self)
+            self._send(200, payload)
+            return
+
+        if path in ("/mesh/activity", "/activity"):
+            # Live "is this box working right now" telemetry. Served from
+            # the sampler's rolling history, so the panel can draw a
+            # sparkline without polling the appliances itself.
+            snap = ACTIVITY.snapshot() if ACTIVITY else {"targets": []}
+            if path == "/mesh/activity" and self.path.find("history=0") != -1:
+                for entry in snap.get("targets") or []:
+                    entry.pop("history", None)
+            self._send(200, snap)
+            return
+        self._send(404, {"error": "not found", "path": path})
+
+    # ----------------------------------------------------------------- POST
+    def do_POST(self):
+        if not self._authorised():
+            self._drain_body()
+            self._send(401, {"error": "unauthorised"})
+            return
+        path = _norm_path(self.path)
+        m = _load_mesh()
+        # Who is asking - see do_GET. The agent header decides whether a
+        # reserved Tiiny may be used for this request.
+        m.agent = _caller_agent(self)
+
+        # ---------------------------------------------------------- the Vault
+        #
+        # The read path and the write path have different rules, and the
+        # difference is deliberate.
+        #
+        # A READ embeds one question. The embedding model is 2% of the NPU
+        # and co-resides with the generalist, so the blast radius is
+        # small - and refusing the read would take the tool away in
+        # exactly the situation an agent needs it, which is while
+        # somebody else is coding on that box. So a read proceeds and
+        # REPORTS the hold, so the caller can see who has the box.
+        #
+        # A WRITE embeds a whole corpus - minutes of NPU time on a box
+        # that is somebody's workspace. That is guaranteed interference,
+        # not a risk of it, so a write refuses and says who holds the box
+        # and for how long.
+        if path in ("/mesh/vault/retrieve", "/mesh/vault/query"):
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            question = str(b.get("question") or "").strip()
+            if not question:
+                self._send(400, {"error": "question is required"})
+                return
+            # Name the box before the call: a failure has to be able to
+            # say who holds it, and after a timeout there is no result
+            # to take the box name from.
+            corpus = str(b.get("corpus") or "").strip()
+            target_box = client.box_for_corpus(corpus) or client.default_box()
+            box_id = target_box.id if target_box else ""
+            try:
+                if path.endswith("/retrieve"):
+                    try:
+                        top_k = int(b.get("top_k") or 5)
+                    except (TypeError, ValueError):
+                        top_k = 5
+                    floor = b.get("floor")
+                    # A caller that asks for the slow path gets the slow
+                    # path. Silently ignoring the flag would mean the
+                    # operator cannot tell which behaviour they got.
+                    fast = b.get("fast_mode")
+                    if fast is not None:
+                        fast = bool(fast)
+                    result = client.retrieve(
+                        question, top_k=top_k, corpus=corpus,
+                        floor=float(floor) if floor is not None else None,
+                        fast_mode=fast)
+                else:
+                    result = client.query(question)
+            except vault.VaultError as exc:
+                failure = {"error": str(exc)}
+                hold = _vault_hold(box_id)
+                if hold:
+                    failure["box_hold"] = hold
+                self._send(502, failure)
+                return
+            # Report who holds the box, so the agent knows what it is
+            # reading on top of.
+            hold = _vault_hold(result.get("box") or "")
+            if hold:
+                result["box_hold"] = hold
+            self._send(200, result)
+            return
+
+        if path == "/mesh/vault/refresh":
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            corpus = str(b.get("corpus") or "").strip()
+            if not corpus:
+                self._send(400, {"error": "corpus is required"})
+                return
+            directory = str(b.get("directory") or "").strip()
+            apply = bool(b.get("apply"))
+            box = client.box_for_corpus(corpus) or client.default_box()
+            if box is None:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            # Planning is free and writes nothing, so a plan is always
+            # allowed. APPLYING embeds a corpus on a box that is somebody's
+            # workspace, so it needs both the request and the box to be
+            # free: an explicit apply, and no other agent holding the box.
+            if apply:
+                conflict = _vault_reservation_conflict(box.id, m.agent)
+                if conflict:
+                    # 409: the request was understood, and the world says no.
+                    self._send(409, conflict)
+                    return
+            try:
+                result = client.refresh(box, corpus, directory,
+                                         apply=apply,
+                                         prune=bool(b.get("prune")))
+            except vault.VaultError as exc:
+                self._send(502, {"error": str(exc)})
+                return
+            self._send(200, result)
+            return
+
+        if path == "/mesh/fallback":
+            b = self._body()
+            target_choice = str(b.get("target") or "").strip().lower()
+            options = {
+                "openrouter": ("openrouter/google/gemini-3.8-flash", "openrouter", "google/gemini-3.8-flash"),
+                "minimax": ("minimax/MiniMax-M3.1-Flash", "minimax", "MiniMax-M3"),
+            }
+            if target_choice not in options:
+                self._send(400, {"error": f"target must be one of: {list(options.keys())}"})
+                return
+            mesh_secondary, hermes_prov, hermes_mod = options[target_choice]
+            res = m.set_policy("chat", secondary=mesh_secondary)
+            if not res.get("ok"):
+                self._send(500, res)
+                return
+            synced = _sync_hermes_fallback(hermes_prov, hermes_mod)
+            self._send(200, {
+                "ok": True,
+                "current": target_choice,
+                "model": mesh_secondary,
+                "hermes_synced": synced,
+                "hermes_fallback": {"provider": hermes_prov, "model": hermes_mod},
+            })
+            return
+
+        if path in ("/mesh/policy", "/mesh/config/policy"):
+            b = self._body()
+            capability = str(b.get("capability") or "").strip()
+            if not capability:
+                self._send(400, {"error": "capability is required"})
+                return
+            # absent -> None (leave that slot alone); "" -> clear it
+            primary = b["primary"] if "primary" in b else None
+            secondary = b["secondary"] if "secondary" in b else None
+            primary = None if primary is None else str(primary).strip()
+            secondary = None if secondary is None else str(secondary).strip()
+            result = m.set_policy(capability, primary, secondary)
+            self._send(200 if result.get("ok") else 400, result)
+            return
+
+        if path in ("/mesh/config", "/mesh/config/policy/targets"):
+            b = self._body()
+            saved = m.save_config(b)
+            self._send(200 if saved.get("ok") else 400, saved)
+            return
+
+        if path in ("/ui/background", "/mesh/background"):
+            body, ctype = self._raw_body()
+            if not body:
+                self._send(400, {"error": "no image bytes in the request"})
+                return
+            if len(body) > 12 * 1024 * 1024:
+                self._send(413, {"error": "the image is larger than 12 MB"})
+                return
+            kind = (ctype or "").lower()
+            if not any(k in kind for k in ("image/png", "image/jpeg", "image/webp",
+                                           "image/gif")):
+                self._send(415, {"error": "send a png, jpeg, webp or gif"})
+                return
+            ext = {"image/png": ".png", "image/jpeg": ".jpg",
+                   "image/webp": ".webp", "image/gif": ".gif"}.get(kind, ".img")
+            saved = m.set_background(body, ext)
+            self._send(200 if saved.get("ok") else 400, saved)
+            return
+
+        if path in ("/v1/embeddings", "/embeddings"):
+            b = self._body()
+            want = b.get("model") or ""
+            target, upstream, how = m.resolve_capability("embedding", want)
+            if target is None:
+                self._send(404, {"error": "no target serves embeddings",
+                                 "hint": "GET /mesh/catalogue lists every model"})
+                return
+            b["model"] = upstream
+            st, payload, _ = M._request(
+                target.base_url.rstrip("/") + "/embeddings",
+                target.key(), method="POST", body=b, timeout=120)
+            if isinstance(payload, dict):
+                payload.setdefault("mesh_target", target.id)
+                payload["mesh_route"] = {"target": target.id, "requested": want,
+                                         "served": upstream, "how": how}
+                # the dimension is part of the contract: a RAG index breaks
+                # if the route shifts underneath it
+                dim = None
+                try:
+                    dim = len(payload["data"][0]["embedding"])
+                except Exception:
+                    dim = M.embed_dimension(upstream) if hasattr(M, "embed_dimension") else None
+                if dim:
+                    payload["mesh_route"]["dimension"] = dim
+            self._send(st or 502, payload)
+            return
+
+        if path in ("/v1/audio/speech", "/audio/speech"):
+            b = self._body()
+            want = b.get("model") or ""
+            target, upstream, how = m.resolve_capability("tts", want)
+            if target is None:
+                self._send(404, {"error": "no target serves text-to-speech"})
+                return
+            b["model"] = upstream
+            # A Tiiny TTS model does not accept an OpenAI-style voice name.
+            # "default" becomes a voice the model actually has.
+            if M.CAP is not None:
+                b["voice"] = M.CAP.resolve_voice(upstream, b.get("voice", ""))
+            result, borrow = m.call_with_borrow(
+                target, upstream,
+                lambda: M._request(
+                    target.base_url.rstrip("/") + "/audio/speech",
+                    target.key(), method="POST", body=b, timeout=180))
+            if result is None:
+                self._send(502, borrow or {"error": "could not load the model"})
+                return
+            st, payload, headers = result
+            if isinstance(payload, (bytes, bytearray)):
+                self._send_binary(st or 200, bytes(payload), "audio/wav")
+                return
+            if isinstance(payload, dict):
+                payload.setdefault("mesh_target", target.id)
+                payload["mesh_route"] = {"target": target.id, "requested": want,
+                                         "served": upstream, "how": how,
+                                         "borrowed": bool(borrow)}
+            self._send(st or 502, payload)
+            return
+
+        if path in ("/v1/audio/transcriptions", "/audio/transcriptions"):
+            fields = self._body()
+            want = fields.get("model") or ""
+            target, upstream, how = m.resolve_capability("asr", want)
+            if target is None:
+                self._send(404, {"error": "no target serves transcription"})
+                return
+            fields["model"] = upstream
+            body, ctype = _multipart_rebuild(fields)
+            result, borrow = m.call_with_borrow(
+                target, upstream,
+                lambda: _post_raw(
+                    target.base_url.rstrip("/") + "/audio/transcriptions",
+                    target.key(), body, ctype, timeout=180))
+            if result is None:
+                self._send(502, borrow or {"error": "could not load the model"})
+                return
+            st, payload, _ = result
+            if isinstance(payload, dict):
+                payload.setdefault("mesh_target", target.id)
+                payload["mesh_route"] = {"target": target.id, "requested": want,
+                                         "served": upstream, "how": how}
+            self._send(st or 502, payload)
+            return
+
+        if path in ("/v1/images/generations", "/images/generations"):
+            b = self._body()
+            want = b.get("model") or ""
+            target, upstream, how = m.resolve_capability("image_gen", want)
+            if target is None:
+                self._send(404, {"error": "no target serves image generation"})
+                return
+            b["model"] = upstream
+            result, borrow = m.call_with_borrow(
+                target, upstream,
+                lambda: M._request(
+                    target.base_url.rstrip("/") + "/images/generations",
+                    target.key(), method="POST", body=b, timeout=300))
+            if result is None:
+                self._send(502, borrow or {"error": "could not load the model"})
+                return
+            st, payload, _ = result
+            if isinstance(payload, dict):
+                payload.setdefault("mesh_target", target.id)
+                payload["mesh_route"] = {"target": target.id, "requested": want,
+                                         "served": upstream, "how": how}
+            self._send(st or 502, payload)
+            return
+
+        if path == "/mesh/policy":
+            b = self._body()
+            capability = b.get("capability")
+            if not capability:
+                self._send(400, {"error": "capability is required"})
+                return
+            result = m.set_policy(capability,
+                                   primary=b.get("primary", ""),
+                                   secondary=b.get("secondary", ""))
+            self._send(200 if result.get("ok") else 400, result)
+            return
+
+        if path == "/mesh/lifecycle":
+            b = self._body()
+            action = b.get("action")
+            model = b.get("model")
+            target = b.get("target")
+            if action == "boot":
+                if not target:
+                    self._send(400, {"error": "target is required"})
+                    return
+                self._send(200, m.boot_target(target))
+                return
+            if not (action and model and target):
+                self._send(400, {"error": "action, model and target are required"})
+                return
+            if action not in ("download", "start", "stop"):
+                self._send(400, {"error": f"unknown action {action}"})
+                return
+            self._send(200, m.lifecycle(target, model, action))
+            return
+
+        if path in ("/mesh/reservations", "/reservations"):
+            b = self._body()
+            agent = str(b.get("agent") or "").strip() or _caller_agent(self)
+            devices = b.get("devices")
+            if not devices:
+                one = b.get("device")
+                devices = [one] if one else []
+            if isinstance(devices, str):
+                devices = [devices]
+            devices = [str(d).strip() for d in devices if str(d).strip()]
+
+            # Only Tiiny boxes can be reserved. A cloud endpoint or a local
+            # server is not an exclusive finite resource, and promising
+            # exclusivity the mesh cannot deliver would be a lie the agent
+            # then makes decisions on.
+            known = {t.id for t in m.targets if t.kind == "tiiny"}
+            unknown = [d for d in devices if d not in known]
+            if unknown:
+                self._send(400, {"error": "not a reservable Tiiny box",
+                                 "unknown": unknown,
+                                 "reservable": sorted(known)})
+                return
+            if not devices:
+                self._send(400, {"error": "no device given",
+                                 "reservable": sorted(known)})
+                return
+
+            try:
+                ttl = int(b.get("ttl") or b.get("seconds") or 900)
+            except (TypeError, ValueError):
+                ttl = 900
+            starts_at = _parse_starts_at(b.get("starts_at") or b.get("start"))
+            reservation, error = RESV.reserve(
+                devices, agent, ttl=ttl,
+                purpose=str(b.get("purpose") or b.get("task") or ""),
+                models=list(b.get("models") or []),
+                starts_at=starts_at)
+            if reservation is None:
+                self._send(409, {"error": error})
+                return
+            self._send(201, {"reservation": reservation})
+            return
+
+        if path in ("/v1/chat/completions", "/chat/completions"):
+            b = self._body()
+            want = b.get("model") or ""
+            result = m.chat(want, b, timeout=300)
+            if not result.get("ok"):
+                status = result.get("status") or 502
+                payload = result.get("payload")
+                if payload is None:
+                    payload = {"error": result.get("error", "request failed"),
+                               "detail": result.get("detail")}
+                    status = 502 if status is None else status
+                self._send(status, payload)
+                return
+            self._send(result["status"], result["payload"])
+            return
+
+        if path == "/mesh/vault/subject":
+            # Create a subject, or update the one with that name. Any
+            # name is allowed: there is no list of known subjects and no
+            # allow-list, because the operator names a subject after
+            # whatever their work is about.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            name = str(b.get("subject") or b.get("name") or "").strip()
+            if not name:
+                self._send(400, {"error": "subject is required"})
+                return
+            corpora = b.get("corpora")
+            if corpora is None:
+                # The singular form. A dashboard that posts "corpus"
+                # instead of "corpora" is not making a mistake the
+                # operator has to notice: the corpus still gets
+                # created, and it still gets its type.
+                corpora = b.get("corpus")
+            if isinstance(corpora, str):
+                corpora = [corpora]
+            if corpora is None:
+                corpora = []
+            box_id = str(b.get("box") or "").strip()
+            try:
+                expiry = int(b.get("expiry_days") or 90)
+            except (TypeError, ValueError):
+                expiry = 90
+            try:
+                spec = client.create_subject(
+                    name, box=box_id, corpora=corpora,
+                    expiry_days=expiry, config_path=CONFIG)
+            except vault.VaultError as exc:
+                self._send(400, {"error": str(exc)})
+                return
+            self._send(200, {"ok": True, "subject": spec.as_dict(),
+                              "subjects": [s.as_dict() for s in client.subjects()]})
+            return
+
+        if path == "/mesh/vault/evict":
+            # Evict a corpus: the vectors AND the documents. This is how
+            # a user changes what a vault is for.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            corpus = str(b.get("corpus") or "").strip()
+            box_id = str(b.get("box") or "").strip()
+            token = str(b.get("token") or "").strip()
+            if not corpus:
+                self._send(400, {"error": "corpus is required"})
+                return
+            if not token:
+                self._send(400, {"error": "token is required: take it from "
+                                         "the eviction preview"})
+                return
+            if not b.get("confirm"):
+                self._send(400, {"error": "confirm is required: eviction "
+                                         "removes documents and their "
+                                         "vectors"})
+                return
+            if not box_id:
+                box = client.box_for_corpus(corpus)
+                box_id = box.id if box else ""
+            if not box_id:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            # Eviction writes to a box that is somebody's workspace, so
+            # it needs the box to be free, the same way a refresh does.
+            conflict = _vault_reservation_conflict(box_id, m.agent)
+            if conflict:
+                self._send(409, conflict)
+                return
+            try:
+                result = vault.vault_sources.evict_apply(
+                    box_id, corpus, token,
+                    include_observed=bool(b.get("include_observed")),
+                    registry=client.registry(),
+                    path=vault.vault_sources.registry_path(),
+                    allow_live=True)
+            except Exception as exc:  # noqa: BLE001
+                self._send(409, {"error": str(exc)})
+                return
+            self._send(200, result)
+            return
+
+        if path == "/mesh/vault/catalog":
+            # Make the catalogue real: write a registry record for every
+            # source the appliance holds that the registry does not
+            # already know.
+            #
+            # Every record it writes is observed and unmanaged. This
+            # route cannot delete anything, cannot evict anything, and
+            # cannot claim anything - it describes, and describing is
+            # not taking custody.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            box_id = str(b.get("box") or "").strip()
+            corpus = str(b.get("corpus") or "").strip()
+            subject = str(b.get("subject") or "").strip()
+            box = _resolve_box(client, box_id)
+            if box is None:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            only = b.get("only") or []
+            if isinstance(only, str):
+                only = [only]
+            try:
+                result = _catalog_write(client, box, corpus=corpus,
+                                         subject=subject, only=only)
+            except Exception as exc:  # noqa: BLE001
+                self._send(502, {"error": str(exc)})
+                return
+            self._send(200, result)
+            return
+
+        if path == "/mesh/vault/adopt":
+            # Adopt a corpus candidate: name the corpus it belongs to,
+            # categorise it, and CLAIM it (D6).
+            #
+            # This is the only action in the catalogue flow that changes
+            # custody, and it is explicit - the operator saw the
+            # candidate and chose it.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            source_id = str(b.get("source_id") or "").strip()
+            if not source_id:
+                self._send(400, {"error": "source_id is required"})
+                return
+            corpus = str(b.get("corpus") or "").strip()
+            subject = str(b.get("subject") or "").strip()
+            who = str(b.get("who") or "").strip()
+            registry = client.registry()
+            # One write, three effects. Naming the corpus is part of
+            # adopting it: a candidate adopted without a corpus would be
+            # managed but homeless, and a managed source with nowhere
+            # to live is a source the mesh cannot evict by corpus.
+            ok, reason = vault.vault_sources.adopt_source(
+                source_id, corpus=corpus, subject=subject, who=who,
+                registry=registry,
+                path=vault.vault_sources.registry_path(), allow_live=True)
+            if not ok:
+                self._send(404, {"error": reason})
+                return
+            record = vault.vault_sources.find_by_source_id(source_id, registry)
+            self._send(200, {"ok": True, "source_id": source_id,
+                             "corpus": (record or {}).get("corpus", ""),
+                             "managed": True})
+            return
+
+        if path == "/mesh/vault/release":
+            # Give up custody of a source. It stays in the registry and
+            # it stays catalogued, but the mesh will not remove it.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            source_id = str(b.get("source_id") or "").strip()
+            if not source_id:
+                self._send(400, {"error": "source_id is required"})
+                return
+            registry = client.registry()
+            ok, reason = vault.vault_sources.release_source(
+                source_id, registry=registry,
+                path=vault.vault_sources.registry_path(), allow_live=True)
+            if not ok:
+                self._send(404, {"error": reason})
+                return
+            self._send(200, {"ok": True, "source_id": source_id,
+                             "managed": False})
+            return
+
+        if path == "/mesh/vault/load":
+            # Start a load job. The job runs in the BACKGROUND: a
+            # 600-file corpus takes about 46 minutes, and a browser
+            # request cannot hold that open.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            bundle = str(b.get("bundle") or "").strip()
+            subject = str(b.get("subject") or "").strip()
+            corpus = str(b.get("corpus") or "").strip()
+            box_id = str(b.get("box") or "").strip()
+            data_type = str(b.get("data_type") or b.get("type") or "").strip()
+            # The route is the mesh's own choice by default: the mesh
+            # owns the chunk shape. A caller may still ask for the
+            # legacy upload route for a corpus that must stay a file
+            # source on the appliance.
+            route = str(b.get("route") or "").strip()
+            if route and route not in LOAD_ROUTES:
+                self._send(400, {
+                    "error": f"unknown load route: {route}",
+                    "routes": list(LOAD_ROUTES),
+                })
+                return
+            if not bundle:
+                self._send(400, {"error": "bundle is required"})
+                return
+            if not subject:
+                self._send(400, {"error": "subject is required"})
+                return
+            if not corpus:
+                corpus = subject
+            # The corpus name is the operator's, verbatim. It is not
+            # checked against a list, because there is no list: a
+            # corpus is named after whatever the operator's work is
+            # about, and the mesh has no opinion about what that is.
+            try:
+                corpus = vault.vault_sources.normalize_corpus_name(corpus)
+            except ValueError as exc:
+                self._send(400, {"error": str(exc)})
+                return
+            if data_type and data_type not in vault.DATA_TYPES:
+                self._send(400, {
+                    "error": f"unknown data type: {data_type}",
+                    "types": list(vault.DATA_TYPES),
+                })
+                return
+            # Resolve the box ONCE. The job then carries the appliance
+            # that was actually chosen, and every record it writes says
+            # which appliance holds it. A record that carries what the
+            # caller typed cannot answer that question.
+            #
+            # A "box" that is neither a configured box nor a known
+            # corpus is refused rather than quietly answered with the
+            # default box. Silently loading onto the wrong appliance is
+            # the one outcome worse than an error.
+            if box_id and client.box_by_id(box_id) is None \
+                    and client.box_for_corpus(box_id) is None:
+                self._send(400, {
+                    "error": f"no box or corpus named {box_id}",
+                    "boxes": [b.id for b in client.boxes()],
+                })
+                return
+            box = _resolve_box(client, box_id, corpus=corpus)
+            if box is None:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            resolved_box = box.id
+            try:
+                runner = _load_runner(client, resolved_box)
+            except Exception as exc:  # noqa: BLE001
+                self._send(503, {"error": str(exc)})
+                return
+            try:
+                job = runner.start(subject, corpus, bundle,
+                                   box_id=resolved_box,
+                                   data_type=data_type,
+                                   corpus_key=vault.corpus_key(corpus),
+                                   route=route)
+            except Exception as exc:  # noqa: BLE001
+                self._send(400, {"error": str(exc)})
+                return
+            self._send(202, job)
+            return
+        self._send(404, {"error": "not found", "path": path})
+
+    def do_DELETE(self):
+        if not self._authorised():
+            self._drain_body()
+            self._send(401, {"error": "unauthorised"})
+            return
+        path = _norm_path(self.path)
+        m = _load_mesh()
+        if path in ("/ui/background", "/mesh/background"):
+            self._send(200, m.clear_background())
+            return
+        if path.startswith("/mesh/reservations/") or path.startswith("/reservations/"):
+            rid = path.rsplit("/", 1)[-1]
+            agent = _caller_agent(self)
+            force = "force=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
+            ok, message = RESV.release(rid, agent, force=force)
+            self._send(200 if ok else 409, {"ok": ok, "message": message})
+            return
+        self._send(404, {"error": "not found", "path": path})
+
+def _restore_worker():
+    """Re-load the models the appliances should keep resident.
+
+    A Tiiny unloads everything on reboot. The gateway starts at login and
+    the boxes may still be coming up, so this waits, retries, and then
+    loads what is missing. It runs in a thread so the gateway serves
+    immediately rather than blocking on a sleeping appliance.
+    """
+    for attempt in range(6):
+        try:
+            m = _load_mesh()
+            wanted = [t for t in m.targets if getattr(t, "keep_resident", None)]
+            if not wanted:
+                return
+            results = m.restore()
+            pending = [r for r in results if r.get("action") == "start" and not r.get("ok")]
+            if not pending:
+                for r in results:
+                    sys.stderr.write(
+                        f"[restore] {r['target']} {r['model']}: {r['action']}\n")
+                for r in results:
+                    if r.get("action") == "start":
+                        status = m.wait_resident(r["target"], r["model"], wait_s=120)
+                        sys.stderr.write(
+                            f"[restore] {r['target']} {r['model']} -> {status}\n")
+                return
+            sys.stderr.write(
+                f"[restore] attempt {attempt + 1}: {len(pending)} target(s) not up yet\n")
+        except Exception as e:
+            sys.stderr.write(f"[restore] attempt {attempt + 1} failed: {e}\n")
+        time.sleep(20)
+
+def _credits_worker():
+    """Background refresh of OpenRouter credits.
+
+    Every five minutes, not every day: a balance that is a day old is
+    the same as no balance at all.
+    """
+    from . import openrouter
+    while True:
+        try:
+            res = openrouter.credits(force=True)
+            if res.get("ok"):
+                sys.stderr.write(f"[credits] refreshed OpenRouter credits ({res.get('scope')})\n")
+        except Exception as e:
+            sys.stderr.write(f"[credits] refresh failed: {e}\n")
+        time.sleep(300)
+
+def _minimax_quota_worker():
+    """Background periodic monitor of MiniMax Token Plan quota."""
+    from . import minimax_quota
+    while True:
+        try:
+            q = minimax_quota.quota(force=True)
+            if q.get("ok"):
+                if q.get("is_exhausted"):
+                    m = _load_mesh()
+                    sec = ((m.policy.get("chat") or {}).get("secondary") or "").strip()
+                    if "openrouter" not in sec:
+                        sys.stderr.write(
+                            "[quota:minimax] quota exhausted -> auto-switching fallback to OpenRouter Gemini\n")
+                        m.set_policy("chat", secondary="openrouter/google/gemini-3.8-flash")
+                        _sync_hermes_fallback("openrouter", "google/gemini-3.8-flash")
+                else:
+                    sys.stderr.write(
+                        f"[quota:minimax] healthy (weekly: {q.get('weekly_remaining_percent')}%, "
+                        f"5h: {q.get('interval_remaining_percent')}%)\n")
+        except Exception as e:
+            sys.stderr.write(f"[quota:minimax] poll error: {e}\n")
+        time.sleep(300)
+
+def main():
+    if not os.path.exists(CONFIG):
+        sys.stderr.write(f"no mesh config at {CONFIG}\n")
+        return 2
+    key = _key()
+    m = _load_mesh()
+    # The port may already be taken - a second gateway is a common
+    # mistake and a traceback does not say so.
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError as e:
+        if e.errno == 48:
+            sys.stderr.write(
+                f"port {PORT} is already in use - is a gateway already running?\n"
+                f"  TIINY_MESH_PORT=<other> picks a different one\n")
+            return 1
+        raise
+    sys.stderr.write(f"Uncommon Agency gateway on http://127.0.0.1:{PORT}\n")
+    sys.stderr.write(f"  targets: {len(m.targets)}   chat-routable models: {len(m.available())}\n")
+    sys.stderr.write(f"  key fingerprint: {_fingerprint(key)}   (in {KEY_FILE})\n")
+    sys.stderr.write("  point an app at this URL with that key.\n")
+
+    # The auto-loader is opt-out. During a delegated coding run the
+    # manager decides what stays resident, and a loader that puts the
+    # appliances back to their default models will evict the specialist
+    # mid-batch. Set "auto_restore": false in the config to switch it off;
+    # the default is unchanged for every other use.
+    auto_restore = m.raw.get("auto_restore", True)
+    restore_targets = [t.id for t in m.targets if getattr(t, "keep_resident", None)]
+    if not auto_restore:
+        restore_targets = []
+        sys.stderr.write("[restore] disabled by config (auto_restore=false)\n")
+    if restore_targets:
+        sys.stderr.write(f"  restoring resident models on: {', '.join(restore_targets)}\n")
+        threading.Thread(target=_restore_worker, daemon=True).start()
+
+    threading.Thread(target=_credits_worker, daemon=True).start()
+    threading.Thread(target=_minimax_quota_worker, daemon=True).start()
+    # The activity sampler: polls each appliance's NPU telemetry on a
+    # timer so the panel can show whether a box is working right now.
+    # A failure here must never take the gateway down, so it lives in
+    # its own thread and swallows its own errors.
+    threading.Thread(target=ACTIVITY.run_forever, daemon=True).start()
+
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
