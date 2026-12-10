@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agency-commons"
-version = "0.3.0"
+version = "0.5.0"
 description = "An OpenAI-compatible gateway across local and cloud AI, with a control panel, cross-agent reservations, and a governed pool of agency."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -29,13 +29,13 @@ Homepage = "https://github.com/garciacionet-alt/AI_Articles/tree/main/agency-com
 Source = "https://github.com/garciacionet-alt/AI_Articles"
 
 [project.scripts]
-agency-commons = "agent_commons.cli:main"
-agency-commons-doctor = "agent_commons.tiiny_mesh_doctor:main"
-agency-commons-reserve = "agent_commons.tiiny_reserve:main"
+agency-commons = "agency_commons.cli:main"
+agency-commons-doctor = "agency_commons.tiiny_mesh_doctor:main"
+agency-commons-reserve = "agency_commons.tiiny_reserve:main"
 
 [tool.setuptools]
-packages = ["agent_commons"]
+packages = ["agency_commons"]
 include-package-data = true
 
 [tool.setuptools.package-data]
-agent_commons = ["*.json", "ui/*"]
+agency_commons = ["*.json", "ui/*"]

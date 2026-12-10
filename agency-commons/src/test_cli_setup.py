@@ -26,7 +26,7 @@ from pathlib import Path
 
 
 def _package_root() -> str:
-    """The directory that holds the agent_commons package.
+    """The directory that holds the agency_commons package.
 
     The two layouts nest it differently: in the source tree the package
     sits beside this file, and in the published tree it sits one level
@@ -35,14 +35,14 @@ def _package_root() -> str:
     """
     here = Path(__file__).resolve().parent
     for candidate in (here, *here.parents):
-        if (candidate / "agent_commons" / "__init__.py").exists():
+        if (candidate / "agency_commons" / "__init__.py").exists():
             return str(candidate)
     return str(here)
 
 
 def _run_wizard(inputs: str, cfg_path: str) -> subprocess.CompletedProcess:
     proc = subprocess.run(
-        ["python3", "-m", "agent_commons.cli", "--setup", "--config", cfg_path],
+        ["python3", "-m", "agency_commons.cli", "--setup", "--config", cfg_path],
         input=inputs,
         text=True,
         capture_output=True,
@@ -157,7 +157,7 @@ def test_setup_wizard_writes_a_config_that_validates():
     try:
         _run_wizard("1\nbox-a\n192.0.2.50\n\n1\nsome/model\nA_KEY\n", cfg_tmp)
         proc = subprocess.run(
-            ["python3", "-m", "agent_commons.cli", "--config", cfg_tmp, "--check"],
+            ["python3", "-m", "agency_commons.cli", "--config", cfg_tmp, "--check"],
             text=True, capture_output=True, cwd=_package_root())
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "targets:" in proc.stdout

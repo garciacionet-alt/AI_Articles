@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""tiiny-reserve — reserve a Tiiny box, or ask what is free.
+"""agency-commons-reserve — reserve a Tiiny box, or ask what is free.
 
 The mesh is the authority on reservations. This talks to it over HTTP, so
 the answer is the same answer every agent gets.
 
-    tiiny-reserve --list                    what is free, and who has what
-    tiiny-reserve --any --for 20m           take a free box for 20 minutes
-    tiiny-reserve --device tiiny-a ...    take a named box
-    tiiny-reserve --release <id>            give a box back early
-    tiiny-reserve --release <id> --force    take it back from whoever holds it
+    agency-commons-reserve --list                    what is free, and who has what
+    agency-commons-reserve --any --for 20m           take a free box for 20 minutes
+    agency-commons-reserve --device tiiny-a ...    take a named box
+    agency-commons-reserve --release <id>            give a box back early
+    agency-commons-reserve --release <id> --force    take it back from whoever holds it
 
 The agent name comes from --agent, or the TIINY_AGENT environment variable,
 or the hostname. It identifies who is asking; it is not a credential. The
@@ -160,7 +160,7 @@ def do_reserve(args, agent: str) -> int:
     print(f"  id: {reservation.get('id')}")
     if reservation.get("purpose"):
         print(f"  for: {reservation.get('purpose')}")
-    print(f"  release: tiiny-reserve --release {reservation.get('id')}")
+    print(f"  release: agency-commons-reserve --release {reservation.get('id')}")
     return 0
 
 def do_release(args, agent: str) -> int:
@@ -178,7 +178,7 @@ def do_release(args, agent: str) -> int:
     return 0
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="tiiny-reserve")
+    parser = argparse.ArgumentParser(prog="agency-commons-reserve")
     parser.add_argument("--list", action="store_true",
                         help="show what is free and who holds what")
     parser.add_argument("--any", action="store_true",

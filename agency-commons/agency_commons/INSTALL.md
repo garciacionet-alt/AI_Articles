@@ -6,7 +6,7 @@ on the target machine.
 
 | Project | Wheel | Console commands |
 |---|---|---|
-| Agency Commons | `agency_commons-0.3.0-py3-none-any.whl` | `agency-commons`, `agency-commons-doctor`, `agency-commons-reserve` |
+| Agency Commons | `agency_commons-0.5.0-py3-none-any.whl` | `agency-commons`, `agency-commons-doctor`, `agency-commons-reserve` |
 | Tiiny Agent Router | `tiiny_mesh_router-2.2.0-py3-none-any.whl` | `tiiny-route`, `tiiny-ctl` |
 
 ## Requirements
@@ -26,7 +26,7 @@ The gateway itself needs nothing else.
 ```sh
 python3 -m venv ~/.venvs/agency-commons
 source ~/.venvs/agency-commons/bin/activate
-pip install agency_commons-0.3.0-py3-none-any.whl tiiny_mesh_router-2.2.0-py3-none-any.whl
+pip install agency_commons-0.5.0-py3-none-any.whl tiiny_mesh_router-2.2.0-py3-none-any.whl
 ```
 
 ## Linux
@@ -37,7 +37,7 @@ The same commands. On Debian or Ubuntu:
 sudo apt install python3-venv
 python3 -m venv ~/.venvs/agency-commons
 source ~/.venvs/agency-commons/bin/activate
-pip install agency_commons-0.3.0-py3-none-any.whl tiiny_mesh_router-2.2.0-py3-none-any.whl
+pip install agency_commons-0.5.0-py3-none-any.whl tiiny_mesh_router-2.2.0-py3-none-any.whl
 ```
 
 If your distribution ships an externally-managed Python, use a venv as

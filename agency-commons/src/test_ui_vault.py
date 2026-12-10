@@ -39,7 +39,7 @@ def _configured_subjects():
     import json
 
     for name in ("config.example.json",
-                 os.path.join("agent_commons", "config.example.json")):
+                 os.path.join("agency_commons", "config.example.json")):
         path = os.path.join(HERE, name)
         if not os.path.exists(path):
             continue

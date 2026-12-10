@@ -65,9 +65,9 @@ agency-commons/
 │   ├── test_ui_help.py          # Control Panel help text test
 │   ├── test_plugin_sync.py      # The plugin the agent loads is the plugin a person edits
 │   └── conftest.py              # Keeps pytest from importing the script files
-└── agent_commons/               # The same code as an installable package
+└── agency_commons/              # The same code as an installable package
     ├── __init__.py
-    ├── __main__.py              # python3 -m agent_commons
+    ├── __main__.py              # python3 -m agency_commons
     ├── cli.py                   # The console entry point
     └── …                        # The modules above, laid out as a package
 ```
@@ -305,7 +305,7 @@ The vault is a knowledge base that runs **on** the appliance, reached over SSH. 
 - **Load (`vault_load.py`):** the guarded asynchronous path that puts a corpus on an appliance. The typed-load rule is that one declared corpus type keeps one chunk shape, and a repeat load is refused rather than duplicated.
 - **Attribution (`GET /mesh/vault/attribute`):** which sources an answer came from, and whether each is tracked. A hit with no registry record is reported unattributed, never guessed.
 - **Eviction (`GET /mesh/vault/evict/preview`, `POST /mesh/vault/evict`):** preview is what would be removed; the POST is the removal. Records marked `removed` are excluded from corpus listings but retained, so a second apply is a no-op rather than a run of errors against sources that are already gone.
-- **MCP (`mcp_server.py`):** the same vault exposed to a coding agent as three stdio tools — `vault_retrieve`, `vault_query`, `vault_status`. It is launched as `python3 -m agent_commons --mcp` and talks to the gateway over HTTP.
+- **MCP (`mcp_server.py`):** the same vault exposed to a coding agent as three stdio tools — `vault_retrieve`, `vault_query`, `vault_status`. It is launched as `python3 -m agency_commons --mcp` and talks to the gateway over HTTP.
 
 ### 3.10 Configuration Resolver (`config_paths.py`)
 One module answers "where does the configuration live" for the whole product. It holds the current directory name, the legacy one, the environment alias map in both directions, and the resolution rules described in §2. Every module that needs a path calls it, so the gateway and the CLI cannot disagree about the directory.

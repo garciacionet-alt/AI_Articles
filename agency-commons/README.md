@@ -148,9 +148,9 @@ and never moves or deletes either. To start from the example:
 
 ```bash
 mkdir -p ~/.hermes/agent-commons
-python3 -c "import agent_commons, pathlib; \
+python3 -c "import agency_commons, pathlib; \
   pathlib.Path('~/.hermes/agent-commons/config.json').expanduser().write_text(
-      pathlib.Path(agent_commons.__file__).parent.joinpath('config.example.json').read_text())"
+      pathlib.Path(agency_commons.__file__).parent.joinpath('config.example.json').read_text())"
 $EDITOR ~/.hermes/agent-commons/config.json
 agency-commons --check
 agency-commons
