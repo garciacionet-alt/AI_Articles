@@ -41,6 +41,7 @@ import reservations as RESV  # noqa: E402
 import vault  # noqa: E402
 import config_paths  # noqa: E402
 import ledger  # noqa: E402
+import lan_keys  # noqa: E402
 
 #: The live activity monitor. One per gateway process; the sampler
 #: thread fills it and the read routes serve from it. Created below,
@@ -54,6 +55,8 @@ PORT = int(config_paths.env("TIINY_MESH_PORT", "8767"))
 KEY_FILE = config_paths.env(
     "TIINY_MESH_KEY_FILE", str(config_paths.path("gateway_key")))
 LOG_FILE = config_paths.env("TIINY_MESH_LOG", str(config_paths.path("gateway.log")))
+
+import lan_keys
 
 def _fingerprint(key: str) -> str:
     """A short, non-reversible tag for a key.
@@ -235,7 +238,11 @@ def _ui_payload(m) -> dict:
         "generated": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
         "theme": {
             "background_image": bg,
-            "background_url": ("http://127.0.0.1:%d/ui/background" % PORT) if bg else None,
+            # Relative, so the page fetches it from whatever host the page was
+    # served from - a gateway on the LAN serves the panel to a laptop,
+    # and a hardcoded loopback address would ask the laptop to fetch
+    # its own background from itself.
+    "background_url": "/ui/background" if bg else None,
             "accent": accent,
         },
         "policy": {cap: m.policy_for(cap) for cap in
@@ -291,6 +298,73 @@ _PUBLIC_READS = {"/", "/ui", "/mesh/ui", "/ui/data", "/ui/background",
                  "/mesh/minimax/quota", "/mesh/minimax", "/mesh/pools", "/pools",
                  "/mesh/activity", "/activity", "/mesh/find", "/find",
                  "/mesh/storage", "/storage"}
+
+def _bind_host() -> str:
+    """Where the gateway listens. Loopback unless it is told otherwise.
+
+    The bind is opt-in on purpose. A gateway that answers on the network
+    is a gateway on the network, and the thing that makes that safe is
+    the key on every read - so the two are set together or not at all.
+    """
+    return (config_paths.env("TIINY_MESH_BIND") or "127.0.0.1").strip() or "127.0.0.1"
+
+
+#: The address the gateway listens on, and whether that is beyond
+#: loopback. Beyond loopback means "on the network", and on the network
+#: nothing is a public read.
+BIND_HOST = _bind_host()
+EXPOSED = BIND_HOST not in ("127.0.0.1", "::1", "localhost")
+
+
+def _lan_address() -> str:
+    """This machine's address on the LAN.
+
+    The trick is a UDP socket that connects and never sends: the
+    kernel picks the route it would take, and the local end tells us
+    which address that is. No packet leaves the machine.
+    """
+    import socket as _socket
+    try:
+        probe = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        try:
+            probe.connect(("192.0.2.255", 1))
+            return probe.getsockname()[0]
+        finally:
+            probe.close()
+    except OSError:
+        return ""
+
+
+def _advertise_mdns() -> None:
+    """Advertise the panel on the LAN under a name a person can type.
+
+    mDNS is DISCOVERY only. It says where the service is; the key still
+    decides who may use it, and nothing changes about that. The name is
+    unregistered and the address is this machine's own, so the URL works
+    from any machine on the LAN with no setup, and it survives the
+    machine's address changing - which a hardcoded DNS record does not.
+
+    The port stays in the URL: dropping it needs a privileged bind, and
+    on macOS that needs root.
+    """
+    import subprocess as _subprocess
+    if sys.platform != "darwin":
+        return
+    address = _lan_address()
+    if not address:
+        return
+    try:
+        _subprocess.Popen(
+            ["dns-sd", "-P", "Uncommon Agency", "_http._tcp", "local",
+             str(PORT), "uncommonagency.local", address],
+            stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
+            start_new_session=True)
+        sys.stderr.write(
+            "  advertised on the LAN as http://uncommonagency.local:%d/\n"
+            % PORT)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("  mDNS advertisement failed: %s\n" % exc)
+
 
 def _load_mesh():
     return M.Mesh.load(CONFIG)
@@ -938,6 +1012,28 @@ def _load_runner(client, box_id: str = ""):
     _LOAD_RUNNERS[box.id] = runner
     return runner
 
+class GatewayServer(ThreadingHTTPServer):
+    """The gateway's listener.
+
+    The listen backlog is the default five, and the default is too
+    small for this: the panel fires three requests at once on every
+    poll, and every device on the network is polling. Five queued
+    connections is three devices' worth, and the ones that do not fit
+    are reset by the kernel - which the browser reports as a network
+    error rather than as a gateway that was busy.
+
+    So the backlog is sized for the fleet rather than for one panel.
+    """
+
+    #: Enough queued connections for every device to poll at once, with
+    #: room to spare.
+    request_queue_size = 128
+
+    #: And the sockets do not linger: a connection the browser has
+    #: finished with should not hold a thread for two minutes.
+    allow_reuse_address = True
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1053,46 +1149,127 @@ class Handler(BaseHTTPRequestHandler):
             out[unquote_plus(name)] = unquote_plus(value)
         return out
 
-    def _authorised(self) -> bool:
-        """Loopback only, and a key if one has been issued.
+    def _presented_key(self) -> str:
+        """The key this request carries, if any.
 
         The key may arrive three ways: the Authorization header (what an
         API client sends), the X-Mesh-Key header, or a `key` query
         parameter or cookie (what a page in a browser can use, because a
         fetch() from the page cannot set a header on a navigation).
         """
-        host = self.client_address[0]
-        if host not in ("127.0.0.1", "::1", "localhost"):
-            return False
-        want = config_paths.env("TIINY_MESH_KEY") or _key()
-        if not want:
-            return True
         given = self.headers.get("Authorization") or ""
-        if given == f"Bearer {want}" or self.headers.get("X-Mesh-Key") == want:
-            return True
+        if given.startswith("Bearer "):
+            return given[len("Bearer "):].strip()
+        if self.headers.get("X-Mesh-Key"):
+            return self.headers["X-Mesh-Key"].strip()
         query = ""
         if "?" in self.path:
             query = self.path.split("?", 1)[1]
         for pair in query.split("&"):
             name, _, value = pair.partition("=")
-            if name == "key" and value == want:
-                return True
+            if name == "key":
+                return unquote_plus(value)
         cookie = self.headers.get("Cookie") or ""
         for part in cookie.split(";"):
             name, _, value = part.strip().partition("=")
-            if name == "mesh_key" and value == want:
-                return True
-        return False
+            if name == "mesh_key":
+                return unquote_plus(value)
+        return ""
+
+    def _identity(self) -> dict:
+        """Who is asking, and what may they do.
+
+        The scopes are independent: `read` and `route` do not imply one
+        another, so a device can use the capacity without seeing who
+        else is spending it, and can watch without being able to spend.
+        """
+        host = self.client_address[0]
+        if not EXPOSED and host not in ("127.0.0.1", "::1", "localhost"):
+            # On a loopback bind, only loopback may talk to the gateway
+            # at all. On a LAN bind the key is the gate instead, and
+            # the key travels with the request wherever it comes from.
+            return {"ok": False, "device": "", "scopes": [], "why": "loopback only"}
+        key = self._presented_key()
+        if not key:
+            # A mesh with no key at all has no secret to protect, and a
+            # loopback install with no key is an ordinary thing to be -
+            # so the request is authorised without one.
+            #
+            # On a LAN bind it is not. A gateway on the network with no
+            # key is an open gateway, and "there is nothing to check"
+            # is not the same thing as "everything is permitted".
+            try:
+                empty = not lan_keys.any_key(_key())
+            except lan_keys.StoreCorrupt as exc:
+                sys.stderr.write("[lan] the key store is broken: %s\n" % exc)
+                return {"ok": False, "device": "", "scopes": [],
+                        "why": "the key store is broken: %s" % exc}
+            if not EXPOSED and empty:
+                return {"ok": True, "device": "none",
+                        "scopes": list(lan_keys.SCOPES), "master": True}
+            return {"ok": False, "device": "", "scopes": [], "why": "no key"}
+        try:
+            who = lan_keys.verify(key, host, _key())
+        except lan_keys.StoreCorrupt as exc:
+            # A store that cannot be read is not a set of unknown keys.
+            # Saying "unknown key" here would send whoever is looking
+            # for the fault in the wrong direction: the file is broken,
+            # and every key in the mesh is fine.
+            sys.stderr.write("[lan] the key store is broken: %s\n" % exc)
+            return {"ok": False, "device": "", "scopes": [],
+                    "why": "the key store is broken: %s" % exc}
+        if not who.get("device"):
+            return {"ok": False, "device": "", "scopes": [], "why": "unknown key"}
+        return {"ok": True, "device": who.get("device", ""),
+                "scopes": who.get("scopes") or [],
+                "master": bool(who.get("master"))}
+
+    def _authorised(self, scope: str = "read") -> bool:
+        """May this request happen, and may this device do it?
+
+        `scope` is one of "read", "route", or "master". The first two are
+        what a device key may hold; "master" is the actions that change
+        the mesh itself - loading a model, taking a reservation - and no
+        device key gets those.
+        """
+        who = self._identity()
+        if not who.get("ok"):
+            lan_keys.audit("denied", who.get("device", ""), _norm_path(self.path),
+                           False, who.get("why", ""), self.client_address[0])
+            return False
+        if scope == "master":
+            if not who.get("master"):
+                lan_keys.audit("denied", who.get("device", ""),
+                               _norm_path(self.path), False,
+                               "wants the master key", self.client_address[0])
+                return False
+        elif scope and scope not in who.get("scopes", []):
+            lan_keys.audit("denied", who.get("device", ""),
+                           _norm_path(self.path), False,
+                           "wants %s" % scope, self.client_address[0])
+            return False
+        return True
 
 # -------------------------------------------------------------------------- GET
     def do_GET(self):
         path = _norm_path(self.path)
-        # The dashboard page and its data are readable without a key: this
-        # is a loopback service and the data is a catalogue, not a
+        # The dashboard page and its data are readable without a key:
+        # this is a loopback service and the data is a catalogue, not a
         # credential. A browser cannot put a bearer header on a
         # navigation, so requiring one would make the page unusable.
         # Everything that CHANGES state still requires the key.
-        if path not in _PUBLIC_READS and not self._authorised():
+        #
+        # On a LAN bind that reasoning stops being true. The public set
+        # carries the reservation view - which names the owner of each
+        # box - and the ledger History, which says who spent what. A
+        # panel that names those to anyone on the wire is not a
+        # read-only view; it is an inventory. So beyond loopback there
+        # is no public read at all: the key comes with the request, and
+        # the page takes it in its URL and strips it from the address
+        # bar.
+        allowed = self._authorised("read") if EXPOSED else (
+            path in _PUBLIC_READS or self._authorised("read"))
+        if not allowed:
             self._send(401, {"error": "unauthorised"})
             return
         m = _load_mesh()
@@ -1586,11 +1763,15 @@ class Handler(BaseHTTPRequestHandler):
 
     # ----------------------------------------------------------------- POST
     def do_POST(self):
-        if not self._authorised():
+        path = _norm_path(self.path)
+        # A model request is a route. Everything else a POST can do
+        # changes the mesh - loading a corpus, taking a reservation,
+        # editing the policy - and those are the master key's alone.
+        scope = "route" if path.startswith("/v1/") else "master"
+        if not self._authorised(scope):
             self._drain_body()
             self._send(401, {"error": "unauthorised"})
             return
-        path = _norm_path(self.path)
         m = _load_mesh()
         # Who is asking - see do_GET. The agent header decides whether a
         # reserved Tiiny may be used for this request.
@@ -2249,7 +2430,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found", "path": path})
 
     def do_DELETE(self):
-        if not self._authorised():
+        if not self._authorised("master"):
             self._drain_body()
             self._send(401, {"error": "unauthorised"})
             return
@@ -2353,7 +2534,7 @@ def main():
     # The port may already be taken - a second gateway is a common
     # mistake and a traceback does not say so.
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        srv = GatewayServer((BIND_HOST, PORT), Handler)
     except OSError as e:
         if e.errno == 48:
             sys.stderr.write(
@@ -2361,7 +2542,17 @@ def main():
                 f"  TIINY_MESH_PORT=<other> picks a different one\n")
             return 1
         raise
-    sys.stderr.write(f"Uncommon Agency gateway on http://127.0.0.1:{PORT}\n")
+    if EXPOSED:
+        sys.stderr.write(
+            f"Uncommon Agency gateway on http://{BIND_HOST}:{PORT}\n"
+            "  BOUND TO THE NETWORK: every read needs the key, and the "
+            "page takes it in its URL.\n"
+            "  the key is in the URL as ?key=... - and it is stripped from "
+            "the address bar once the page has it.\n")
+    else:
+        sys.stderr.write(f"Uncommon Agency gateway on http://127.0.0.1:{PORT}\n")
+    if EXPOSED:
+        _advertise_mdns()
     sys.stderr.write(f"  targets: {len(m.targets)}   chat-routable models: {len(m.available())}\n")
     sys.stderr.write(f"  key fingerprint: {_fingerprint(key)}   (in {KEY_FILE})\n")
     sys.stderr.write("  point an app at this URL with that key.\n")

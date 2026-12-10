@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from . import config_paths
-import ledger
+from . import ledger
 
 
 @pytest.fixture()

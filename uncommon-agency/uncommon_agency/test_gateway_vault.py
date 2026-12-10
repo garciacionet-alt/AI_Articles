@@ -60,6 +60,11 @@ def _serve(monkeypatch, client):
     monkeypatch.setattr(gateway, "_load_mesh", lambda: _StubMesh())
     # No key, so the loopback request is authorised without one.
     monkeypatch.setattr(gateway, "_key", lambda: "")
+    # And no device keys either - otherwise this test would depend on
+    # whether the machine it runs on happens to have issued some, which
+    # is not a thing a test should care about.
+    monkeypatch.setattr(gateway.lan_keys, "load",
+                        lambda: {"devices": []})
     monkeypatch.setattr(gateway, "_vault_hold", lambda box_id: None)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), gateway.Handler)
@@ -216,6 +221,8 @@ def _serve_load(monkeypatch, runner):
     monkeypatch.setattr(gateway, "_vault_client", lambda: _LoadClient())
     monkeypatch.setattr(gateway, "_load_mesh", lambda: _StubMesh())
     monkeypatch.setattr(gateway, "_key", lambda: "")
+    monkeypatch.setattr(gateway.lan_keys, "load",
+                        lambda: {"devices": []})
     monkeypatch.setattr(gateway, "_vault_hold", lambda box_id: None)
     monkeypatch.setattr(gateway, "_load_runner", lambda client, box_id: runner)
 

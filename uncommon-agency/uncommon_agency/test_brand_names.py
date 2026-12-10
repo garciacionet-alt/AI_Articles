@@ -87,6 +87,43 @@ def _find(*candidates: str) -> Path:
     raise AssertionError(f"none of these exist: {candidates}")
 
 
+def _pyproject() -> "Path | None":
+    """The pyproject.toml, if this layout has one.
+
+    It does not always. A reader who has installed the package has the
+    distribution's METADATA, not the file that produced it - and a guard
+    that insists on the file fails in the reader's hands while passing
+    in the author's, which is the wrong way round.
+
+    So the file is optional, and the installed metadata is used when
+    there is no file.
+    """
+    for candidate in ("pyproject.toml", "../pyproject.toml"):
+        path = HERE / candidate
+        if path.exists():
+            return path
+    return None
+
+
+def _installed_metadata():
+    """The installed distribution's metadata, when there is one.
+
+    ``importlib.metadata`` reads what the reader actually installed -
+    the name, the version and the console scripts the package installed
+    - which is the thing the guard is actually about. In the author's
+    checkout there is no installed distribution, and the pyproject is
+    the same information.
+    """
+    try:
+        from importlib import metadata
+    except ImportError:
+        return None
+    try:
+        return metadata.distribution("uncommon-agency")
+    except Exception:
+        return None
+
+
 def _hardware_only(snippet: str) -> bool:
     """True when the only old name in the line is the hardware's.
 
@@ -118,7 +155,25 @@ def test_the_package_cli_does_not_print_the_old_name():
 
 def test_the_distribution_metadata_is_the_new_name():
     """name, console scripts and the published homepage all moved."""
-    pyproject = _find("pyproject.toml", "../pyproject.toml")
+    installed = _installed_metadata()
+    if installed is not None:
+        # The reader's own installation: the name it reports, and the
+        # homepage and source it ships.
+        lines = [str(installed.metadata.get("Name", "")),
+                 str(installed.metadata.get("Home-page", "")),
+                 str(installed.metadata.get("Project-URL", ""))]
+        for stripped in lines:
+            if any(allowed in stripped for allowed in ALLOWED):
+                continue
+            if OLD_NAME.search(stripped):
+                raise AssertionError(
+                    f"the installed distribution still says the old name: {stripped[:90]}")
+        return
+
+    pyproject = _pyproject()
+    assert pyproject is not None, (
+        "neither a pyproject.toml nor an installed distribution is "
+        "available, so there is nothing to check")
     for line in pyproject.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if not (stripped.startswith("name =")
@@ -177,8 +232,23 @@ def test_the_console_scripts_point_at_the_shipped_package():
     module would still install, still build, and would fail only when
     somebody ran it - which is nobody, until somebody does.
     """
-    pyproject = _find("pyproject.toml", "../pyproject.toml").read_text(
-        encoding="utf-8")
+    installed = _installed_metadata()
+    if installed is not None:
+        # The console scripts the reader actually got.
+        package = "uncommon_agency"
+        for entry_point in installed.entry_points:
+            if entry_point.group != "console_scripts":
+                continue
+            assert entry_point.value.startswith(package + "."), (
+                f"the {entry_point.name} script points at {entry_point.value}, "
+                f"which is not inside {package}")
+        return
+
+    pyproject = _pyproject()
+    assert pyproject is not None, (
+        "neither a pyproject.toml nor an installed distribution is "
+        "available, so there is nothing to check")
+    pyproject = pyproject.read_text(encoding="utf-8")
     found = re.search(r"packages\s*=\s*\[(.*?)\]", pyproject, re.S)
     assert found, "pyproject.toml has no packages list"
     names = re.findall(r'"([^"]+)"', found.group(1))
@@ -199,12 +269,27 @@ def test_the_package_version_matches_the_distribution():
     distribution said 0.3.0 - and the wheel shipped the wrong number
     until somebody read the file.
     """
-    pyproject = _find("pyproject.toml", "../pyproject.toml").read_text(
-        encoding="utf-8")
     init = _find("uncommon_agency/__init__.py", "__init__.py").read_text(
         encoding="utf-8")
-    declared = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.M)
     shipped = re.search(r'^__version__\s*=\s*"([^"]+)"', init, re.M)
+    assert shipped, "the package does not declare a version"
+
+    installed = _installed_metadata()
+    if installed is not None:
+        # The version the reader's installer recorded, against the one
+        # the package says.
+        declared = installed.version
+        assert declared == shipped.group(1), (
+            f"the installed distribution says {declared} and the package "
+            f"says {shipped.group(1)}")
+        return
+
+    pyproject = _pyproject()
+    assert pyproject is not None, (
+        "neither a pyproject.toml nor an installed distribution is "
+        "available, so there is nothing to check")
+    pyproject = pyproject.read_text(encoding="utf-8")
+    declared = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.M)
     assert declared and shipped, "the version is not declared in both places"
     assert declared.group(1) == shipped.group(1), (
         f"pyproject.toml says {declared.group(1)} and the package says "

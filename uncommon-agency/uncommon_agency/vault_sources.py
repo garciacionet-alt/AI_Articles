@@ -1185,7 +1185,7 @@ def evict_apply(box_id: str, corpus: str, token: str,
     implementation talks to the box over the real SSH transport, using
     the box's own :attr:`~BoxSpec.cli_config` for the bearer key.
     """
-    from vault import VaultError
+    from .vault import VaultError
 
     # Step 1: re-derive the plan
     reg = registry if registry is not None else read_registry()
@@ -1244,7 +1244,7 @@ def evict_apply(box_id: str, corpus: str, token: str,
     if deleter is None:
         # Default deleter: real SSH transport via vault.py.
         # We need a BoxSpec; resolve from mesh config.
-        from vault import (
+        from .vault import (
             VaultClient, BoxSpec, load_vault_config,
             auth_key, ssh_transport,
         )

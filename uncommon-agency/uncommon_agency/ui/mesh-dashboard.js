@@ -575,17 +575,10 @@
     return row;
   }
 
-  /* ------------------------------------------------------------- storage -- */
-  // The disk split, per appliance.
-  //
-  // The device reports its own categories, and this arranges that report
-  // the way an operator asks the question: how much of the box is model
-  // weights, how much is the Vault's service, how much is everything
-  // else, and how much is free. The device's "Other Dockers" category is
-  // where the Vault's service keeps its store, so that slice is the
-  // Vault; "Agent" and "System" are what is left, and they are what an
-  // operator cannot reclaim without knowing what they are.
-  var STORAGE = {};
+  // The appliance's own disk accounting, read from the appliance's own
+  // storage route. The slices are named by the appliance's categories -
+  // see diskSlices below.
+var STORAGE = {};
 
   // The appliance's own disk accounting, under the appliance's own
   // names.
@@ -700,7 +693,7 @@
   }
 
   function fetchStorage() {
-    fetch(API_BASE + "/mesh/storage", { cache: "no-store", headers: { Accept: "application/json" } })
+    fetch(API_BASE + "/mesh/storage", { cache: "no-store", headers: authHeaders() })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         STORAGE = data || {};
@@ -1577,7 +1570,18 @@
      and travels as a bearer header. It can also be handed over in the
      page URL as ?key=..., which is then taken out of the address bar. */
 
+  // The key is kept in MEMORY first and in localStorage second.
+  //
+  // localStorage is a convenience - it keeps the key across visits - and
+  // it is not available everywhere: a browser that blocks storage for a
+  // page that is not https, or a private window, refuses it silently and
+  // the panel then has no key at all. A page that has just been handed
+  // a key in its URL must work with it, whatever the browser feels like
+  // about storing it.
+  var KEY_IN_MEMORY = "";
+
   function readKey() {
+    if (KEY_IN_MEMORY) return KEY_IN_MEMORY;
     try {
       return localStorage.getItem(KEY_KEY) || "";
     } catch (e) {
@@ -1586,11 +1590,12 @@
   }
 
   function writeKey(value) {
+    KEY_IN_MEMORY = value || "";
     try {
       if (value) localStorage.setItem(KEY_KEY, value);
       else localStorage.removeItem(KEY_KEY);
     } catch (e) {
-      /* private mode - the key simply will not persist */
+      /* private mode - the key still works, it just will not persist */
     }
   }
 
@@ -1652,7 +1657,15 @@
 
   function backgroundSrc(path) {
     if (!path) return "";
-    return path + (bgBust ? "?v=" + bgBust : "");
+    // The background image is an <img> or a CSS background, and neither
+    // can put a bearer header on a request. The key travels in the
+    // query, which is the same way the page takes it in the first
+    // place - and on a LAN bind the gateway requires it.
+    var q = [];
+    if (bgBust) q.push("v=" + bgBust);
+    var key = readKey();
+    if (key) q.push("key=" + encodeURIComponent(key));
+    return path + (q.length ? "?" + q.join("&") : "");
   }
 
   function paintBackground(path) {
@@ -1985,7 +1998,11 @@
     var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, REQUEST_TIMEOUT_MS) : null;
 
-    var opts = { cache: "no-store", headers: { Accept: "application/json" } };
+    // The key goes on this call like every other one. A panel that
+    // fetches without it gets a 401 on a gateway bound to the network,
+    // and the page then renders empty while the gateway is right there -
+    // which reads as a broken panel rather than a missing credential.
+    var opts = { cache: "no-store", headers: authHeaders() };
     if (ctrl) opts.signal = ctrl.signal;
 
     fetch(API_BASE + "/mesh/ui", opts)
@@ -2042,7 +2059,7 @@
      by a slow /mesh/ui (which probes every appliance and can take
      seconds on a cold start). */
   function fetchActivity() {
-    fetch(API_BASE + "/mesh/activity", { cache: "no-store", headers: { Accept: "application/json" } })
+    fetch(API_BASE + "/mesh/activity", { cache: "no-store", headers: authHeaders() })
       .then(function (res) {
         if (!res.ok) throw new Error("HTTP " + res.status);
         return res.json();
@@ -2171,7 +2188,7 @@
         btn.disabled = false;
         setText(btn, label);
       };
-      fetch(API_BASE + "/mesh/openrouter/credits?refresh=1", { cache: "no-store" })
+      fetch(API_BASE + "/mesh/openrouter/credits?refresh=1", { cache: "no-store", headers: authHeaders() })
         .then(function (r) {
           if (!r.ok) throw new Error("the gateway answered HTTP " + r.status);
           return r.json();
@@ -2266,7 +2283,7 @@
     btn.addEventListener("click", function () {
       btn.disabled = true;
       setText(btn, "Refreshing...");
-      fetch(API_BASE + "/mesh/minimax/quota?refresh=1", { cache: "no-store" })
+      fetch(API_BASE + "/mesh/minimax/quota?refresh=1", { cache: "no-store", headers: authHeaders() })
         .then(function (r) { return r.json(); })
         .then(function (data) {
           renderMiniMaxQuota(data);
