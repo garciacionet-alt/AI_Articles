@@ -25,7 +25,7 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/garciacionet-alt/AI_Articles/tree/main/tiiny-mesh"
+Homepage = "https://github.com/garciacionet-alt/AI_Articles/tree/main/agency-commons"
 Source = "https://github.com/garciacionet-alt/AI_Articles"
 
 [project.scripts]

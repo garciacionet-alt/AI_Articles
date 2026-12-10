@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 # We must point sys.path so ``devices`` and ``mesh`` resolve.
-PROJECT_DIR = Path(__file__).resolve().parent  # TiinyMesh/
+PROJECT_DIR = Path(__file__).resolve().parent  # the project directory
 
 sys.path.insert(0, str(PROJECT_DIR))
 

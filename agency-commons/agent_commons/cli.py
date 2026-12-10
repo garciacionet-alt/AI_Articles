@@ -31,14 +31,14 @@ def _check(config: str | None) -> int:
     """Validate the config and print what it resolves to."""
     path = Path(config).expanduser() if config else _config_path()
     if not path.exists():
-        print(f"tiiny-mesh: no config at {path}")
+        print(f"agency-commons: no config at {path}")
         print(f"copy {_example_path()} to {path} and edit it")
         return 1
     try:
         with open(path) as fh:
             cfg = json.load(fh)
     except json.JSONDecodeError as exc:
-        print(f"tiiny-mesh: {path} is not valid JSON: {exc}")
+        print(f"agency-commons: {path} is not valid JSON: {exc}")
         return 1
 
     raw = cfg.get("targets") or {}
@@ -163,7 +163,7 @@ def _setup_wizard(config_arg: str | None) -> int:
     targets = cfg.setdefault("targets", {})
 
     print("=" * 62)
-    print(" TiinyMesh setup")
+    print(" Agency Commons setup")
     print("=" * 62)
     print(f"Config file: {path}")
     print("Every question has a 'none' answer. A mesh can be one appliance,")
@@ -364,7 +364,7 @@ def _setup_wizard(config_arg: str | None) -> int:
             defaults.pop(capability, None)
 
     cfg["_comment"] = [
-        "TiinyMesh configuration, written by `tiiny-mesh --setup`.",
+        "Agency Commons configuration, written by `agency-commons --setup`.",
         "",
         "A TARGET is an id, a base URL, an optional credential, and a kind:",
         "",
@@ -391,7 +391,7 @@ def _setup_wizard(config_arg: str | None) -> int:
         "",
         "Check what this resolves to with:",
         "",
-        "    tiiny-mesh --check",
+        "    agency-commons --check",
     ]
 
     with open(path, "w", encoding="utf-8") as fh:
@@ -420,12 +420,12 @@ def _setup_wizard(config_arg: str | None) -> int:
             print(f"    {name}=...")
         print("    The file the mesh reads is ~/.hermes/.env by default")
         print("    (TIINY_MESH_ENV points somewhere else).")
-    print("\nRun `tiiny-mesh --check` to see what the config resolves to.")
+    print("\nRun `agency-commons --check` to see what the config resolves to.")
     return 0
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        prog="tiiny-mesh",
+        prog="agency-commons",
         description="OpenAI-compatible gateway across your Tiiny appliances, "
                     "local inference servers and cloud models.",
     )
