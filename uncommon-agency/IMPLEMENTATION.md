@@ -203,7 +203,7 @@ not name a model. The embedding dimension is part of the contract: a RAG index
 built against 1024-dim vectors breaks silently if the route shifts to a
 384-dim model, so every embedding response carries its dimension.
 
-**The `vault` block configures Agency RAG.** A *subject* is what a vault RAG
+**The `vault` block configures the RAG module.** A *subject* is what a vault RAG
 system is for, and its name is yours to choose — there is no list of known
 subjects, and a config with no `subjects` key at all still works: each box's
 corpus list is read as one subject per corpus, named after the corpus.
@@ -296,7 +296,7 @@ Answers "which model can do this job, and what would it cost to run it?" by sear
 - **Eviction candidates are resident models only.** Stopping a merely *downloaded* model frees no NPU share, so only `running` models can be evicted, and the smallest non-generalist is preferred so the fallback stays resident as long as possible.
 - **Read-only by construction.** The finder discovers and prices; it never downloads, stops, or makes a model resident.
 
-### 3.9 Agency RAG — the Vault (`vault.py`, `vault_*.py`, `mcp_server.py`)
+### 3.9 The RAG module — the Vault (`vault.py`, `vault_*.py`, `mcp_server.py`)
 The vault is a knowledge base that runs **on** the appliance, reached over SSH. The gateway is the client; the worker runs on the box.
 
 - **Source registry (`vault_sources.py`):** what the mesh holds, and who may remove it. The registry is what makes a source trackable — who put it there, and whether it may be removed. Every record it writes is observed and unmanaged.

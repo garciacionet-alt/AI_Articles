@@ -19,7 +19,7 @@ Standard library only. Python 3.9+.
 | **Capability Routing** | Omit the model name and requests route to configured defaults (e.g. embeddings to a 1024-dim `bge-m3`, TTS to local speech, image gen to local DiT). |
 | **Automated Model Borrowing** | A Tiiny appliance serves only what is resident. When a request asks for a downloaded model, Uncommon Agency snapshots current residency, loads the specialist, serves the request, and restores the prior state. |
 | **OpenRouter Target & Credits** | Exposes OpenRouter models (`openrouter/<slug>`). Polls account credit balances (`/api/v1/credits` via management key) with automatic fallback to per-key cap/usage monitoring (`/api/v1/key`). |
-| **Agency RAG — the Vault** | A knowledge base that runs on the appliance: corpora (OWASP cheat sheets, DevDocs, OSV), typed loads, retrieval, and subject→source attribution. The source registry records who put each document there and who may remove it. |
+| **RAG — the Vault** | A knowledge base that runs on the appliance: corpora (OWASP cheat sheets, DevDocs, OSV), typed loads, retrieval, and subject→source attribution. The source registry records who put each document there and who may remove it. |
 | **AMC Health Witnessing** | Probes host-side Agent Memory Commons subsystems (Engraphis SQLite memory, Obsidian vault indexing, and iDrive sandbox storage) without consuming appliance NPU cycles. |
 | **MiniMax Quota & Auto-Switch** | Polls MiniMax Token Plan quota (`/v1/token_plan/remains` 5h & weekly windows). Proactively auto-switches to OpenRouter when quota is exhausted (<10%), and auto-recovers when the reset timer elapses. |
 | **Transparent 429 Failover** | Intercepts HTTP 429 rate-limit errors and transparently retries completions through the cloud secondary (OpenRouter Gemini) without failing client requests. |
@@ -47,16 +47,16 @@ Home and away fail differently, which is why the distinction earns a name. Home 
 
 | Module | Does |
 |---|---|
-| **Agency Router** | Target discovery, home/away preference, failover, model selection. |
-| **Agency Manager** | Holds and reservations, rate limits, entitlements, seat state. |
-| **Agency RAG** | The vault: corpora, typed loads, retrieval, subject→source attribution. |
-| **Agency Observability** | The agency ledger: requests, latency, spend, per-target health. |
-| **Agency Memory** | Pluggable memory backend, with Engraphis as the reference adapter. Reserved as its own distribution (`uncommon-agency-memory`), because memory already ships as a Hermes Agent Skill — a different distribution shape with its own lifecycle. |
-| **Agency Configuration** | Targets, keys, and the one resolver that decides where configuration lives. |
+| **Router** | Target discovery, home/away preference, failover, model selection. |
+| **Manager** | Holds and reservations, rate limits, entitlements, seat state. |
+| **RAG** | The vault: corpora, typed loads, retrieval, subject→source attribution. |
+| **Observability** | The agency ledger: requests, latency, spend, per-target health, and tokens per source. A month of history, kept as one append-only file per day. Traffic that sent no agent header is bucketed as **unattributed** rather than charged to whoever happens to be asking. |
+| **Memory** | Pluggable memory backend, with Engraphis as the reference adapter. Reserved as its own distribution (`uncommon-agency-memory`), because memory already ships as a Hermes Agent Skill — a different distribution shape with its own lifecycle. |
+| **Configuration** | Targets, keys, and the one resolver that decides where configuration lives. |
 
 One distribution for v1. `uncommon-agency` ships all of them together: one version to bump, one artifact to publish, one install. The module names above are the product's vocabulary for its parts; the file names inside the package are the implementation's, and several of those still carry their older names in this release.
 
-**Names in the wild.** Two unrelated products share vocabulary with this one, and a reader who knows either will assume an overlap that is not there. `agent-commons` (v0.5.0, Apache-2.0) is a *coordination* control plane for coding agents — leases, a relay, agent identity. This is an *inference* control plane: where agency is exercised, and who may exercise it. Separately, `agency` is an agent-integrated framework at v1.6.3. Neither is this product, and the distribution name carries "Commons" to stay clear of both.
+**Names in the wild.** Two unrelated products share vocabulary with this one, and a reader who knows either will assume an overlap that is not there. `agent-commons` (v0.5.0, Apache-2.0) is a *coordination* control plane for coding agents — leases, a relay, agent identity. This is an *inference* control plane: where agency is exercised, and who may exercise it. Separately, `agency` is an agent-integrated framework at v1.6.3. Neither is this product, and the distribution name keeps the word "agency" only because that is what the thing is for.
 
 ---
 
@@ -230,6 +230,7 @@ GET  /mesh/health              health summary
 GET  /mesh/pools               NPU capacity per appliance target, never summed
 GET  /mesh/npu/<target>        NPU memory headroom and utilization
 GET  /mesh/activity            per-target idle/busy/offline, live load, reservations
+GET  /mesh/ledger              a month of requests, tokens, and who asked (days=1..31)
 GET  /mesh/storage             per-target disk capacity (total, used, remaining, breakdown)
 GET  /mesh/storage/<target>    one target's disk capacity and breakdown
 GET  /mesh/find?q=<terms>     specialty-model discovery and placement pricing
@@ -244,7 +245,7 @@ GET  /mesh/fallback            current cloud fallback status
 POST /mesh/fallback            toggle fallback between openrouter and minimax
 GET  /mesh/readme              styled HTML view of documentation
 
-# Agency RAG — the Vault
+# RAG — the Vault
 GET  /mesh/vault/status        what the vault holds, per box, and how current it is
 GET  /mesh/vault/sources       the source registry: what is held, who may remove it
 GET  /mesh/vault/discover      dry run: what an appliance already holds, classified

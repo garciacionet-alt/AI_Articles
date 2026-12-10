@@ -40,6 +40,7 @@ import activity  # noqa: E402
 import reservations as RESV  # noqa: E402
 import vault  # noqa: E402
 import config_paths  # noqa: E402
+import ledger  # noqa: E402
 
 #: The live activity monitor. One per gateway process; the sampler
 #: thread fills it and the read routes serve from it. Created below,
@@ -353,6 +354,53 @@ def _caller_agent(handler) -> str:
                 name = unquote_plus(part[len("agent="):])
                 break
     return name.strip()
+
+
+def _record_usage(m, agent: str, requested: str, result: dict) -> None:
+    """Put one request's tokens in the ledger.
+
+    Three pieces of information live in three different places: the
+    upstream response carries the token counts, the mesh knows which
+    target served the request, and the caller knows who asked. This is
+    where they meet.
+
+    A response with no usage block is not an error - some upstreams do
+    not send one - it is a request whose cost is unknown. It is
+    recorded without token counts rather than with zero counts, because
+    zero would be a lie: it would say the request used no tokens,
+    which is not the same as saying nothing is known about it.
+    """
+    payload = result.get("payload")
+    if not isinstance(payload, dict):
+        return
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        usage = None
+    target_id = result.get("target") or ""
+    source = "unknown"
+    target = getattr(m, "by_id", {}).get(target_id)
+    if target is not None:
+        if getattr(target, "kind", "") == "tiiny":
+            source = "tiiny"
+        elif getattr(target, "is_local", None) and target.is_local():
+            source = "local"
+        else:
+            source = "cloud"
+    row = {
+        "agent": agent,
+        "source": source,
+        "target": target_id,
+        "model": payload.get("model") or requested,
+        "requested_model": requested,
+        "status": result.get("status"),
+        "counted": usage is not None,
+    }
+    if usage:
+        row["prompt"] = usage.get("prompt_tokens")
+        row["completion"] = usage.get("completion_tokens")
+        row["total"] = usage.get("total_tokens")
+    ledger.record(row)
+
 
 def _reservations_view(m, act_by_target) -> dict:
     """Who holds which Tiiny, and for how much longer.
@@ -989,6 +1037,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(401, {"error": "unauthorised"})
             return
         m = _load_mesh()
+
+        if path in ("/mesh/ledger", "/ledger"):
+            # The Week tab's data: a month of requests, tokens, and who
+            # asked for them. This route is deliberately NOT in the
+            # public set - the ledger is accounting, not a catalogue,
+            # and it says who spent what.
+            try:
+                days = int(self._query().get("days", "7"))
+            except (TypeError, ValueError):
+                days = 7
+            days = max(1, min(days, ledger.RETENTION_DAYS))
+            self._send(200, ledger.summarize(days))
+            return
 
         if path in ("/", "/v1/models", "/models"):
             data = []
@@ -1830,7 +1891,12 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/v1/chat/completions", "/chat/completions"):
             b = self._body()
             want = b.get("model") or ""
+            # The identity is read before the request, because the
+            # ledger entry is about who asked, and a request that fails
+            # still cost something.
+            agent = _caller_agent(self)
             result = m.chat(want, b, timeout=300)
+            _record_usage(m, agent, want, result)
             if not result.get("ok"):
                 status = result.get("status") or 502
                 payload = result.get("payload")
