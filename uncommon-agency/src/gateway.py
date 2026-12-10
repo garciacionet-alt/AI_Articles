@@ -113,6 +113,52 @@ def _sync_hermes_fallback(provider: str, model: str) -> bool:
         pass
     return False
 
+_VAULT_MEASURE_CACHE: tuple = (0.0, {})
+
+
+def _vault_measure() -> dict:
+    """The mesh's own measure of what each appliance holds.
+
+    This is the MESH's measure, not the appliance's store. The registry
+    knows the sources the mesh owns, the chunks they produced and the
+    bytes of the documents themselves. It does NOT know the bytes the
+    appliance spends on the store: the chunks' text and their vectors are
+    the appliance's business, and so are the rows a purge deleted and
+    compaction has not yet reclaimed. So the panel reports these as what
+    they are - the corpus's shape - and tells the reader that the
+    appliance's own store is counted inside its "System" category.
+
+    Cached for a minute: the panel polls this payload, and the registry
+    is thousands of rows on disk.
+    """
+    global _VAULT_MEASURE_CACHE
+    now = time.time()
+    if _VAULT_MEASURE_CACHE[0] and now - _VAULT_MEASURE_CACHE[0] < 60:
+        return _VAULT_MEASURE_CACHE[1]
+    out: dict = {}
+    try:
+        client = _vault_client()
+        records = client.registry().get("sources") or {}
+        if isinstance(records, dict):
+            records = list(records.values())
+        for rec in records:
+            box = rec.get("box_id") or ""
+            if not box:
+                continue
+            row = out.setdefault(box, {"sources": 0, "chunks": 0,
+                                       "bytes": 0, "removed": 0})
+            if rec.get("state") == "removed":
+                row["removed"] += 1
+                continue
+            row["sources"] += 1
+            row["chunks"] += int(rec.get("chunk_count") or 0)
+            row["bytes"] += int(rec.get("bytes") or 0)
+    except Exception:
+        out = {}
+    _VAULT_MEASURE_CACHE = (now, out)
+    return out
+
+
 def _ui_payload(m) -> dict:
     """Everything the dashboard needs, in one read.
 
@@ -222,6 +268,13 @@ def _ui_payload(m) -> dict:
         # authenticated request to see what their fleet spent would
         # simply not see it.
         "ledger": ledger.summarize(30),
+        # What the mesh knows about each appliance's corpus - the
+        # sources it owns, the chunks they made, and the bytes of the
+        # documents. The appliance's own store is bigger than this and
+        # is counted by the appliance inside its "System" category; the
+        # panel says which is which rather than presenting one as the
+        # other.
+        "vault": _vault_measure(),
         "cloud_fallback": {
             "current": "openrouter" if "openrouter" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "minimax" if "minimax" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "other",
             "model": ((m.policy.get("chat") or {}).get("secondary") or "").strip(),

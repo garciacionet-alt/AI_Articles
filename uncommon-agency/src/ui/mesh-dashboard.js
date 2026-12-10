@@ -587,6 +587,18 @@
   // operator cannot reclaim without knowing what they are.
   var STORAGE = {};
 
+  // The appliance's own disk accounting, under the appliance's own
+  // names.
+  //
+  // The first version of this donut called the appliance's "Other
+  // Dockers" category "the Vault" and folded "System" into "Other".
+  // That was wrong in both directions. "Other Dockers" is the OTHER
+  // CONTAINERS - the model runtimes and the appliance's own images -
+  // and it is the same size on a box holding 7,149 corpus sources as on
+  // one holding 261, which is exactly why it read as the Vault's share
+  // and was not. The corpus store is counted by the appliance inside
+  // "System", because it lives in the appliance's own data directory
+  // and not in a container image.
   function diskSlices(rec) {
     if (!rec || !rec.ok) return null;
     var byName = {};
@@ -595,10 +607,36 @@
     });
     return [
       { name: "Model weights", bytes: byName.LLM || 0, color: "var(--tm-accent)" },
-      { name: "Vault", bytes: byName["Other Dockers"] || 0, color: "var(--tm-ok)" },
-      { name: "Other", bytes: (byName.Agent || 0) + (byName.System || 0), color: "var(--tm-warn)" },
+      { name: "Apps", bytes: byName.Agent || 0, color: "var(--tm-ok)" },
+      { name: "Containers", bytes: byName["Other Dockers"] || 0, color: "var(--tm-warn)" },
+      { name: "System", bytes: byName.System || 0, color: "var(--tm-muted, #98a3b8)" },
       { name: "Free", bytes: rec.remaining_bytes || 0, color: "var(--tm-surface-3)" }
     ];
+  }
+
+  // What the mesh knows about the corpus on this appliance: the sources
+  // it owns, the chunks they produced, and the bytes of the documents.
+  // The appliance's own store of them - the chunks' text, their
+  // vectors, and the rows a purge deleted and compaction has not
+  // reclaimed - is counted by the appliance inside "System" above.
+  var VAULT_MEASURE = {};
+
+  function renderVaultLine(card) {
+    if (!card || !card.vault) return;
+    card.vault.textContent = "";
+    if (!card.entry) return;
+    var m = VAULT_MEASURE[card.entry.target];
+    if (!m) return;
+    var line = make("div", "vault-line");
+    line.appendChild(make("span", "vl-name", "Vault corpus"));
+    line.appendChild(make("span", "vl-detail",
+      m.sources + " sources \u00b7 " + m.chunks + " chunks \u00b7 " +
+      fmtBytes(m.bytes) + " of documents"));
+    card.vault.appendChild(line);
+    card.vault.appendChild(make("div", "vault-note",
+      "the appliance\u2019s own store of these \u2014 the chunks\u2019 text, their " +
+      "vectors, and anything a purge has not compacted \u2014 is counted in " +
+      "System above"));
   }
 
   function fmtBytes(bytes) {
@@ -704,13 +742,16 @@
     var reserve = make("div", "act-reserve");
     card.appendChild(reserve);
 
-    // the disk: a donut and the four numbers beside it
+    // the disk: a donut, the numbers beside it, and what the mesh
+    // knows about the corpus
     var disk = make("div", "act-disk");
     card.appendChild(disk);
+    var vault = make("div", "act-vault");
+    card.appendChild(vault);
 
     return {
       el: card, dot: dot, badge: badge, pct: pct, fill: fill, spark: spark,
-      detail: detail, tasks: tasks, reserve: reserve, disk: disk,
+      detail: detail, tasks: tasks, reserve: reserve, disk: disk, vault: vault,
       entry: null, lastState: null, lastHist: null
     };
   }
@@ -804,6 +845,7 @@
     }
 
     renderDisk(card);
+    renderVaultLine(card);
 
     card.tasks.textContent = "";
     var taskList = entry.tasks || [];
@@ -3260,6 +3302,9 @@
    // the panel. The gateway caches the summary for ten seconds, so
    // this costs nothing the poll was not already paying.
    fetchHistory(data);
+   // What the mesh knows about each corpus, in the same read.
+   VAULT_MEASURE = data.vault || {};
+   activityCards.forEach(function (card) { renderVaultLine(card); });
     // A manual refresh wins over the polled reading until the poll is
     // newer than it. Otherwise the refresh appears to do nothing.
     var polled = data.openrouter_credits;

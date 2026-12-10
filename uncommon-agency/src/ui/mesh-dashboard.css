@@ -3119,3 +3119,38 @@ input.control[type="password"] {
   font-size: var(--tm-step--1);
   color: var(--tm-muted, #98a3b8);
 }
+
+/* What the mesh knows about the corpus, under the disk donut. The
+   donut is the appliance's own accounting; this is the mesh's, and the
+   two are different questions - the appliance's store of the corpus
+   holds the chunks' text and their vectors and the rows a purge has
+   not compacted, none of which the registry knows. */
+.act-vault {
+  margin-top: 8px;
+  border-top: 1px solid var(--tm-border);
+  padding-top: 7px;
+}
+
+.vault-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--tm-step--1);
+}
+
+.vault-line .vl-name {
+  font-weight: 620;
+  color: var(--tm-fg);
+}
+
+.vault-line .vl-detail {
+  color: var(--tm-muted, #98a3b8);
+  font-variant-numeric: tabular-nums;
+}
+
+.vault-note {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+  margin-top: 3px;
+  line-height: 1.45;
+}
