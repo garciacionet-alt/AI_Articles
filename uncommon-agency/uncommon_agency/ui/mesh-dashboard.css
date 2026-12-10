@@ -2962,3 +2962,160 @@ input.control[type="password"] {
   font-size: var(--tm-step--2, 11px);
   color: var(--tm-muted, #98a3b8);
 }
+
+/* The disk donut: four slices, the way an operator asks the question.
+   A donut rather than a bar because the question is a share - "how much
+   of this box is models" - and a bar answers "how much" instead. */
+.act-disk {
+  margin-top: 10px;
+}
+
+.donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.donut {
+  width: 78px;
+  height: 78px;
+  flex: none;
+}
+
+.donut-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+}
+
+.donut-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.donut-legend .swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.donut-legend .dl-name {
+  flex: 1;
+}
+
+.donut-legend .dl-val {
+  color: var(--tm-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The history: a month of what the mesh was asked to do. */
+.hist-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tm-gap);
+  margin-bottom: 14px;
+}
+
+.hist-stat {
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius-sm);
+  padding: 7px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 104px;
+}
+
+.hist-stat .hs-label {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hist-stat .hs-value {
+  font-size: var(--tm-step-1);
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+
+.hist-stat.warn .hs-value {
+  color: var(--tm-warn, #f7b955);
+}
+
+.hist-days {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 62px;
+  margin-bottom: 16px;
+}
+
+.hist-day {
+  flex: 1;
+  min-width: 2px;
+  background: var(--tm-accent);
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+}
+
+.hist-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--tm-gap);
+}
+
+.hist-col h3 {
+  margin: 0 0 6px;
+  font-size: var(--tm-step--1);
+  font-weight: 620;
+  color: var(--tm-muted, #98a3b8);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hist-list {
+  display: grid;
+  gap: 3px;
+}
+
+.hist-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--tm-step--1);
+  padding: 2px 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--tm-border) 55%, transparent);
+}
+
+.hist-line .hl-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hist-line .hl-val {
+  color: var(--tm-muted, #98a3b8);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hist-line.warn .hl-name {
+  color: var(--tm-warn, #f7b955);
+}
+
+.hist-line.open .hl-name {
+  color: var(--tm-ok, #3ddc97);
+}
+
+.hist-none {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+}

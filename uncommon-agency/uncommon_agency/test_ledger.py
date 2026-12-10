@@ -29,6 +29,10 @@ def home(tmp_path, monkeypatch):
     directory = tmp_path / "ledger"
     monkeypatch.setattr(ledger, "ledger_dir", lambda: directory)
     monkeypatch.setattr(ledger, "_LAST_PRUNE", 0.0)
+    # The summary is cached for ten seconds, because the panel polls it.
+    # A test that writes rows and then reads the summary has to clear
+    # that cache, or it reads the previous test's numbers.
+    ledger._SUMMARY_CACHE.clear()
     return directory
 
 
@@ -147,6 +151,78 @@ def test_the_ledger_lives_beside_the_configuration():
 
 def test_the_retention_window_is_a_month():
     assert ledger.RETENTION_DAYS == 31
+
+
+def test_a_reservation_window_opens_and_closes(home):
+    """An acquisition and a release are one window, not two events."""
+    now = time.time()
+    ledger.record_reservation({}, "acquired", agent="friendly",
+                              devices=["tiiny-a"], purpose="a task",
+                              reservation_id="r1", starts_at=now,
+                              expires_at=now + 900)
+    windows = ledger.reservations(7)
+    assert len(windows) == 1
+    assert windows[0]["id"] == "r1"
+    assert windows[0]["agent"] == "friendly"
+    assert windows[0]["devices"] == ["tiiny-a"]
+    assert windows[0]["open"] is True
+    assert windows[0]["released"] is False
+
+    ledger.record_reservation({}, "released", agent="friendly",
+                              reservation_id="r1")
+    windows = ledger.reservations(7)
+    assert len(windows) == 1, "a release does not make a second window"
+    assert windows[0]["released"] is True
+    assert windows[0]["open"] is False
+
+
+def test_a_window_that_simply_expired_is_closed(home):
+    """Nobody releases a window that elapsed; the mesh stops honouring it
+    when it expires, whether or not anybody said so."""
+    now = time.time()
+    ledger.record_reservation({}, "acquired", agent="friendly",
+                              devices=["tiiny-oct"], reservation_id="r2",
+                              starts_at=now - 3600, expires_at=now - 1800)
+    windows = ledger.reservations(7)
+    assert windows[0]["released"] is False
+    assert windows[0]["open"] is False, "an expired window is not open"
+    assert windows[0]["end"] == now - 1800
+
+
+def test_the_summary_carries_the_reservation_windows(home):
+    now = time.time()
+    ledger.record_reservation({}, "acquired", agent="pax",
+                              devices=["tiiny-a"], reservation_id="r3",
+                              starts_at=now, expires_at=now + 900)
+    summary = ledger.summarize(7)
+    assert len(summary["reservations"]) == 1
+    assert summary["reservations"][0]["id"] == "r3"
+
+
+def test_a_reservation_is_not_counted_as_a_request(home):
+    """The ledger holds two kinds of row. Only one of them was a
+    request, and counting both would overstate what the mesh served."""
+    ledger.record(_entry(agent="friendly", total=10))
+    ledger.record_reservation({}, "acquired", agent="friendly",
+                              devices=["tiiny-a"], reservation_id="r9")
+    summary = ledger.summarize(7)
+    assert summary["totals"]["requests"] == 1, "one request, not two"
+    assert summary["totals"]["counted"] == 1
+    assert summary["totals"]["total"] == 10
+    # and a reservation has no source, so it must not file itself under
+    # one either
+    sources = {row["name"]: row["requests"] for row in summary["by_source"]}
+    assert "unknown" not in sources, sources
+
+
+def test_token_rows_are_not_reservations(home):
+    """The two kinds of row share one file; they must not blur."""
+    ledger.record(_entry(agent="friendly", total=10))
+    ledger.record_reservation({}, "acquired", agent="friendly",
+                              devices=["tiiny-a"], reservation_id="r4")
+    assert len(ledger.reservations(7)) == 1
+    assert ledger.summarize(7)["entries"] == 2
+    assert ledger.summarize(7)["totals"]["total"] == 10
 
 
 def test_the_day_file_is_the_local_day(home):

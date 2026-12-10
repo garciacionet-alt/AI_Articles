@@ -215,6 +215,12 @@ def _ui_payload(m) -> dict:
         # the availability endpoint answers, folded into the snapshot so
         # the dashboard has it without a second round trip.
         "reservations": _reservations_view(m, act_by_target),
+        # The month's accounting, in the same read as the rest. The
+        # panel already shows who holds which box - which is the same
+        # kind of fact - and a reader who has to make a second
+        # authenticated request to see what their fleet spent would
+        # simply not see it.
+        "ledger": ledger.summarize(30),
         "cloud_fallback": {
             "current": "openrouter" if "openrouter" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "minimax" if "minimax" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "other",
             "model": ((m.policy.get("chat") or {}).get("secondary") or "").strip(),
@@ -1881,6 +1887,17 @@ class Handler(BaseHTTPRequestHandler):
                 purpose=str(b.get("purpose") or b.get("task") or ""),
                 models=list(b.get("models") or []),
                 starts_at=starts_at)
+            if reservation is not None:
+                # The window opened. The ledger is how a month of
+                # reservation history comes to exist, and this is the
+                # only place the opening is visible.
+                ledger.record_reservation(
+                    reservation, "acquired", agent=agent,
+                    devices=list(reservation.get("devices") or devices),
+                    purpose=str(reservation.get("purpose") or ""),
+                    reservation_id=str(reservation.get("id") or ""),
+                    starts_at=float(reservation.get("starts_at") or 0.0),
+                    expires_at=float(reservation.get("expires") or 0.0))
             if reservation is None:
                 self._send(409, {"error": error})
                 return
@@ -2192,6 +2209,12 @@ class Handler(BaseHTTPRequestHandler):
             agent = _caller_agent(self)
             force = "force=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
             ok, message = RESV.release(rid, agent, force=force)
+            if ok:
+                # The window closed early. A window that simply expired
+                # has no release event, and the ledger closes it at its
+                # expiry instead.
+                ledger.record_reservation(
+                    {}, "released", agent=agent, reservation_id=rid)
             self._send(200 if ok else 409, {"ok": ok, "message": message})
             return
         self._send(404, {"error": "not found", "path": path})

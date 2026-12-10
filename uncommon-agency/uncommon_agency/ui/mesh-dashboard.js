@@ -575,6 +575,102 @@
     return row;
   }
 
+  /* ------------------------------------------------------------- storage -- */
+  // The disk split, per appliance.
+  //
+  // The device reports its own categories, and this arranges that report
+  // the way an operator asks the question: how much of the box is model
+  // weights, how much is the Vault's service, how much is everything
+  // else, and how much is free. The device's "Other Dockers" category is
+  // where the Vault's service keeps its store, so that slice is the
+  // Vault; "Agent" and "System" are what is left, and they are what an
+  // operator cannot reclaim without knowing what they are.
+  var STORAGE = {};
+
+  function diskSlices(rec) {
+    if (!rec || !rec.ok) return null;
+    var byName = {};
+    (rec.categories || []).forEach(function (c) {
+      byName[c.name] = c.size_bytes || 0;
+    });
+    return [
+      { name: "Model weights", bytes: byName.LLM || 0, color: "var(--tm-accent)" },
+      { name: "Vault", bytes: byName["Other Dockers"] || 0, color: "var(--tm-ok)" },
+      { name: "Other", bytes: (byName.Agent || 0) + (byName.System || 0), color: "var(--tm-warn)" },
+      { name: "Free", bytes: rec.remaining_bytes || 0, color: "var(--tm-surface-3)" }
+    ];
+  }
+
+  function fmtBytes(bytes) {
+    var n = Number(bytes) || 0;
+    if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GB";
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+    if (n >= 1024) return (n / 1024).toFixed(1) + " kB";
+    return n + " B";
+  }
+
+  function buildDonut(slices) {
+    var NS = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "donut");
+    svg.setAttribute("viewBox", "0 0 100 100");
+    svg.setAttribute("role", "img");
+    var total = slices.reduce(function (a, s) { return a + (s.bytes || 0); }, 0);
+    svg.setAttribute("aria-label", "Disk: " + slices.map(function (s) {
+      return s.name + " " + fmtBytes(s.bytes);
+    }).join(", "));
+    var CIRC = 2 * Math.PI * 38;
+    var acc = 0;
+    slices.forEach(function (s) {
+      if (!s.bytes) return;
+      var len = total ? (s.bytes / total) * CIRC : 0;
+      var c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", "50");
+      c.setAttribute("cy", "50");
+      c.setAttribute("r", "38");
+      c.setAttribute("fill", "none");
+      c.setAttribute("stroke", s.color);
+      c.setAttribute("stroke-width", "13");
+      c.setAttribute("stroke-dasharray", len + " " + (CIRC - len));
+      c.setAttribute("stroke-dashoffset", String(-acc));
+      c.setAttribute("transform", "rotate(-90 50 50)");
+      svg.appendChild(c);
+      acc += len;
+    });
+    return svg;
+  }
+
+  function renderDisk(card) {
+    if (!card || !card.disk) return;
+    card.disk.textContent = "";
+    var slices = diskSlices(STORAGE[card.entry ? card.entry.target : ""]);
+    if (!slices) return;
+    var wrap = make("div", "donut-wrap");
+    wrap.appendChild(buildDonut(slices));
+    var legend = make("ul", "donut-legend");
+    slices.forEach(function (s) {
+      var li = make("li");
+      var sw = make("span", "swatch");
+      sw.style.background = s.color;
+      li.appendChild(sw);
+      li.appendChild(make("span", "dl-name", s.name));
+      li.appendChild(make("span", "dl-val", fmtBytes(s.bytes)));
+      legend.appendChild(li);
+    });
+    wrap.appendChild(legend);
+    card.disk.appendChild(wrap);
+  }
+
+  function fetchStorage() {
+    fetch(API_BASE + "/mesh/storage", { cache: "no-store", headers: { Accept: "application/json" } })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        STORAGE = data || {};
+        activityCards.forEach(function (card) { renderDisk(card); });
+      })
+      .catch(function () { /* the disk is decoration; its absence is not an error */ });
+  }
+
   function buildActivityCard(entry) {
     var card = make("article", "card activity-card");
     card.setAttribute("data-state", entry.state || "unknown");
@@ -608,10 +704,14 @@
     var reserve = make("div", "act-reserve");
     card.appendChild(reserve);
 
+    // the disk: a donut and the four numbers beside it
+    var disk = make("div", "act-disk");
+    card.appendChild(disk);
+
     return {
       el: card, dot: dot, badge: badge, pct: pct, fill: fill, spark: spark,
-      detail: detail, tasks: tasks, reserve: reserve,
-      lastState: null, lastHist: null
+      detail: detail, tasks: tasks, reserve: reserve, disk: disk,
+      entry: null, lastState: null, lastHist: null
     };
   }
 
@@ -660,7 +760,7 @@
       card.fill.style.width = "0%";
     } else {
       var p = clamp(Number(util), 0, 100);
-      setText(card.pct, fmtPct(p) + " load");
+      setText(card.pct, "NPU " + fmtPct(p));
       if (card.fill.style.width !== p + "%") card.fill.style.width = p + "%";
       var color = p >= 65 ? "var(--tm-warn, #f7b955)" : "var(--tm-ok, #3ddc97)";
       card.fill.style.setProperty("--meter-color", color);
@@ -675,6 +775,7 @@
       card.spark.appendChild(buildSparkline(hist));
     }
 
+    card.entry = entry;
     card.detail.textContent = "";
     var requests = entry.active_requests || 0;
     if (entry.state === "offline") {
@@ -683,6 +784,13 @@
       card.detail.appendChild(activityRow(
         "requests in flight", String(requests),
         requests > 0 ? "hot" : ""));
+      // The CPU is collected by the sampler and was being thrown away.
+      // A box that is busy on the CPU while its NPU idles is the case
+      // the operator is looking for, and it cannot be seen without this.
+      var cpu = entry.cpu_percent;
+      if (cpu !== null && cpu !== undefined && !isNaN(cpu)) {
+        card.detail.appendChild(activityRow("CPU", fmtPct(Number(cpu))));
+      }
       var memUsed = fmtMb(entry.mem_used_mb);
       var memTotal = fmtMb(entry.mem_total_mb);
       if (memUsed) {
@@ -694,6 +802,8 @@
           "busy for", fmtDuration((entry.sampled_at || 0) - entry.busy_since)));
       }
     }
+
+    renderDisk(card);
 
     card.tasks.textContent = "";
     var taskList = entry.tasks || [];
@@ -1882,6 +1992,8 @@
 
   var pollTimer = null;
   var activityTimer = null;
+  var historyTimer = null;
+  var HISTORY_POLL_MS = 30000;
 
   /* The activity poll is separate from the main one on purpose: it is
      small, it is about a different question, and it must not be blocked
@@ -2751,6 +2863,116 @@
   }
 
 
+  /* ------------------------------------------------------------ history -- */
+  // A month of what the mesh was asked to do.
+  //
+  // The week grid above shows the SCHEDULE: what is claimed now, and what
+  // is coming. This shows what HAPPENED - the tokens, who spent them, and
+  // which boxes were claimed and for how long. A schedule answers "who is
+  // holding a box"; a history answers "who spent what, and when", and
+  // only the second one can be right about a month that has gone by.
+  function histNum(n) {
+    return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  function histStat(label, value, cls) {
+    var box = make("div", "hist-stat" + (cls ? " " + cls : ""));
+    box.appendChild(make("span", "hs-label", label));
+    box.appendChild(make("span", "hs-value", value));
+    return box;
+  }
+
+  function histLine(label, value, cls) {
+    var row = make("div", "hist-line" + (cls ? " " + cls : ""));
+    row.appendChild(make("span", "hl-name", label));
+    row.appendChild(make("span", "hl-val", value));
+    return row;
+  }
+
+  function renderHistory(data) {
+    var totals = $("#history-totals");
+    if (!totals) return;
+    var days = $("#history-days");
+    var agents = $("#history-agents");
+    var sources = $("#history-sources");
+    var windows = $("#history-windows");
+    var empty = $("#history-empty");
+    totals.textContent = "";
+    days.textContent = "";
+    agents.textContent = "";
+    sources.textContent = "";
+    windows.textContent = "";
+    if (!data || !data.entries) {
+      if (empty) empty.hidden = false;
+      return;
+    }
+    if (empty) empty.hidden = true;
+
+    var t = data.totals || {};
+    var unattributed = 0;
+    (data.by_agent || []).forEach(function (row) {
+      if (!row.attributed) unattributed += row.total || 0;
+    });
+    totals.appendChild(histStat("requests", histNum(t.requests || 0)));
+    totals.appendChild(histStat("tokens", histNum(t.total || 0)));
+    totals.appendChild(histStat("counted", histNum(t.counted || 0)));
+    if (unattributed) {
+      totals.appendChild(histStat("unattributed", histNum(unattributed), "warn"));
+    }
+
+    // a day is a bar; the month is a row of them
+    var byDay = data.by_day || [];
+    var peak = 0;
+    byDay.forEach(function (d) { if ((d.total || 0) > peak) peak = d.total || 0; });
+    byDay.forEach(function (d) {
+      var bar = make("div", "hist-day");
+      var frac = peak ? (d.total || 0) / peak : 0;
+      bar.style.height = Math.max(2, Math.round(frac * 60)) + "px";
+      bar.title = d.date + ": " + histNum(d.total || 0) + " tokens";
+      days.appendChild(bar);
+    });
+    if (!byDay.length) {
+      days.appendChild(make("div", "hist-none", "No days recorded yet."));
+    }
+
+    (data.by_agent || []).forEach(function (row) {
+      agents.appendChild(histLine(row.name, histNum(row.total || 0),
+                                 row.attributed ? "" : "warn"));
+    });
+    if (!(data.by_agent || []).length) {
+      agents.appendChild(make("div", "hist-none", "Nothing recorded yet."));
+    }
+
+    (data.by_source || []).forEach(function (row) {
+      sources.appendChild(histLine(row.name, histNum(row.total || 0)));
+    });
+    if (!(data.by_source || []).length) {
+      sources.appendChild(make("div", "hist-none", "Nothing recorded yet."));
+    }
+
+    var held = (data.reservations || []).slice().reverse();
+    held.forEach(function (w) {
+      var who = w.agent || "unattributed";
+      var what = (w.devices || []).join(", ") || "a box";
+      var mins = Math.max(0, Math.round((w.end - w.start) / 60));
+      var when = new Date(w.start * 1000);
+      var label = when.toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
+                  " " + when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      windows.appendChild(histLine(who + " \u00b7 " + what, label + " \u00b7 " + mins + "m",
+                                   w.open ? "open" : ""));
+    });
+    if (!held.length) {
+      windows.appendChild(make("div", "hist-none", "No box has been claimed yet."));
+    }
+  }
+
+  function fetchHistory(payload) {
+    // The ledger arrives with the panel's own read. The summary is
+    // cached on the gateway for ten seconds, so this is one cheap
+    // addition to a poll the panel was making anyway.
+    if (payload && payload.ledger) renderHistory(payload.ledger);
+  }
+
   /* --------------------------------------------------------------- week -- */
   // A reservation is a claim on a box for a WINDOW of time, so the honest
   // way to show one is as time on a calendar. Two kinds of block:
@@ -3034,6 +3256,10 @@
     lastReservations = data.reservations || { reservations: [] };
    renderReservations(data.reservations);
    renderWeek(data.reservations);
+   // The month's accounting arrives with the same read as the rest of
+   // the panel. The gateway caches the summary for ten seconds, so
+   // this costs nothing the poll was not already paying.
+   fetchHistory(data);
     // A manual refresh wins over the polled reading until the poll is
     // newer than it. Otherwise the refresh appears to do nothing.
     var polled = data.openrouter_credits;
@@ -3304,7 +3530,7 @@
       ]
     },
     "h-activity": {
-      title: "Device activity",
+      title: "Tiiny Status",
       purpose: "Whether a box is actually working right now, as opposed to merely being reachable.",
       how: "The sampler polls each appliance's live NPU state every 5 seconds. Memory tells you how much is resident; this tells you how much is computing and how many requests are in flight.",
       choices: [
@@ -3342,6 +3568,19 @@
       impact: [
         "Shows the same reservations the router enforces, so what you see here is what will actually happen.",
         "A future booking does not block work until its window opens - but it will, when it does."
+      ]
+    },
+    "h-history": {
+      title: "History",
+      purpose: "See what the mesh was asked to do this month: the tokens, who spent them, and which boxes were claimed and for how long. The week above is the schedule; this is what happened.",
+      how: "The bars are the last thirty days, taller where more tokens were spent. The three lists break the same month down: tokens by agent, tokens by source, and the boxes that were claimed, most recent first. Traffic that arrived without an agent name is shown as unattributed rather than folded into somebody's total.",
+      choices: [
+        "Move between weeks for the schedule.",
+        "Read the ledger itself at /mesh/ledger?days=30."
+      ],
+      impact: [
+        "Every request the mesh serves is counted, so these are the numbers that actually happened rather than the ones that were meant to.",
+        "A request whose upstream sent no token count is counted as a request and not as zero tokens - the difference is the 'counted' figure."
       ]
     },
     "h-appearance": {
@@ -4672,6 +4911,7 @@
     // The activity panel polls on its own clock - it is a different
     // question at a different rate.
     fetchActivity();
+    fetchStorage();
 
     if (urlKey) {
       setApStatus("Key taken from the address bar and kept in this browser.", "ok");

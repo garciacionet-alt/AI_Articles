@@ -196,6 +196,14 @@ def _add(bucket: dict, row: dict) -> None:
             bucket[field] += int(value)
 
 
+#: The summary is read on every poll of the control panel, and summing a
+#: month of rows on every poll is work for no benefit: the numbers do not
+#: change faster than the requests do. Ten seconds is short enough that
+#: a reader never sees a stale number and long enough that the panel's
+#: poll does not become the load.
+_SUMMARY_CACHE: dict = {}
+
+
 def summarize(days: int = 7) -> dict:
     """The Week tab's shape: totals, by day, by agent, by source, by model.
 
@@ -205,6 +213,11 @@ def summarize(days: int = 7) -> dict:
     reader can see the traffic they cannot name instead of wondering
     where it went.
     """
+    cached = _SUMMARY_CACHE.get(days)
+    now = time.time()
+    if cached and now - cached[0] < 10:
+        return cached[1]
+
     totals = _empty_bucket()
     by_day: dict[str, dict] = {}
     by_agent: dict[str, dict] = {}
@@ -213,7 +226,16 @@ def summarize(days: int = 7) -> dict:
     by_target: dict[str, dict] = {}
     counted = 0
 
+    reservations_seen = 0
     for row in entries(days):
+        # A reservation is not a request. The ledger holds two kinds of
+        # row - a request and a reservation event - and only the first
+        # was served by a model. Counting both would report five
+        # requests when two happened, and would file the reservations
+        # under no source at all, because a reservation has no source.
+        if row.get("kind") == "reservation":
+            reservations_seen += 1
+            continue
         counted += 1
         ts = row.get("ts")
         when = time.strftime("%Y-%m-%d", time.localtime(ts)) if isinstance(ts, (int, float)) else ""
@@ -243,9 +265,12 @@ def summarize(days: int = 7) -> dict:
         rows.sort(key=lambda r: (-r["total"], r["name"]))
         return rows
 
-    return {
+    summary = {
         "days": days,
-        "entries": counted,
+        "entries": counted + reservations_seen,
+        "requests": counted,
+        "reservation_events": reservations_seen,
+        "reservations": reservations(days),
         "totals": totals,
         "by_day": [{"date": when, **bucket} for when, bucket in sorted(by_day.items())],
         "by_agent": _named(by_agent),
@@ -253,3 +278,81 @@ def summarize(days: int = 7) -> dict:
         "by_model": _named(by_model),
         "by_target": _named(by_target),
     }
+    _SUMMARY_CACHE[days] = (now, summary)
+    return summary
+
+
+def record_reservation(entry: dict, event: str, agent: str = "",
+                       devices: list | None = None, purpose: str = "",
+                       reservation_id: str = "", starts_at: float = 0.0,
+                       expires_at: float = 0.0) -> bool:
+    """Record a reservation window opening or closing.
+
+    The reservation store keeps the CURRENT state — who holds what right
+    now — and nothing about what used to be true. A month of history
+    needs the windows themselves, and this is where they are written.
+
+    It is deliberately written from the gateway rather than from inside
+    the reservations module, because the reservations module is another
+    agent's surface: a window is an event that happened to the fleet,
+    and the fleet's ledger is the gateway's business. Two agents editing
+    one module is how a merge conflict turns into a lost afternoon.
+    """
+    return record({
+        "kind": "reservation",
+        "event": event,
+        "agent": agent,
+        "devices": list(devices or []),
+        "purpose": purpose,
+        "reservation_id": reservation_id,
+        "starts_at": starts_at,
+        "expires_at": expires_at,
+    })
+
+
+def reservations(days: int = RETENTION_DAYS) -> list[dict]:
+    """The reservation windows of the last `days` days.
+
+    A window is an acquisition and, possibly, a release. A window whose
+    TTL ran out is closed by its expiry, not by an event — nobody
+    releases a window that simply elapsed, so a window with no release
+    is closed at the time it was due to end. That is the honest reading:
+    the mesh stops honouring a hold when it expires, whether or not
+    anybody said so.
+    """
+    acquired: dict[str, dict] = {}
+    released: dict[str, float] = {}
+    for row in entries(days):
+        if row.get("kind") != "reservation":
+            continue
+        rid = str(row.get("reservation_id") or "")
+        if not rid:
+            continue
+        event = row.get("event")
+        if event == "acquired":
+            acquired[rid] = row
+        elif event == "released":
+            ts = row.get("ts")
+            if isinstance(ts, (int, float)):
+                released[rid] = min(released.get(rid, ts), ts)
+    now = time.time()
+    windows = []
+    for rid, row in acquired.items():
+        ts = row.get("ts")
+        start = ts if isinstance(ts, (int, float)) else now
+        expires = row.get("expires_at")
+        if not isinstance(expires, (int, float)) or expires <= 0:
+            expires = start
+        end = released.get(rid, expires)
+        windows.append({
+            "id": rid,
+            "agent": row.get("agent") or UNATTRIBUTED,
+            "devices": list(row.get("devices") or []),
+            "purpose": row.get("purpose") or "",
+            "start": start,
+            "end": end,
+            "released": rid in released,
+            "open": rid not in released and end > now,
+        })
+    windows.sort(key=lambda w: w["start"])
+    return windows
