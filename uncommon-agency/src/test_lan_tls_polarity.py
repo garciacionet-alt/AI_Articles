@@ -32,13 +32,25 @@ HERE = Path(__file__).resolve().parent
 
 
 def _run(env_overrides, timeout=4):
-    """Start the gateway as a subprocess and report whether it lived."""
+    """Start the gateway as a subprocess and report whether it lived.
+
+    The flat tree's gateway.py imports its siblings bare and puts its
+    own directory on sys.path, so it runs as a script. The package
+    mirror's gateway imports them RELATIVELY, so as a script it would
+    find nothing - it has to run as a module, from the directory above
+    the package. (Same pattern as test_revoke_returns_200.py.)
+    """
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     env.update(env_overrides)
+    if (HERE / "__init__.py").exists():
+        command = [sys.executable, "-m", "uncommon_agency.gateway"]
+        cwd = str(HERE.parent)
+    else:
+        command = [sys.executable, str(HERE / "gateway.py")]
+        cwd = str(HERE)
     proc = subprocess.Popen(
-        [sys.executable, str(HERE / "gateway.py")],
-        cwd=str(HERE), env=env,
+        command, cwd=cwd, env=env,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     time.sleep(timeout)
     alive = proc.poll() is None

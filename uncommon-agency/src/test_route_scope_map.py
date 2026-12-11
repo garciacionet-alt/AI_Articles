@@ -83,6 +83,26 @@ def _agent_key(scopes, label=""):
     return row["key"]
 
 
+def _a_tiiny_device(port, master_key):
+    """One real reservable Tiiny id, discovered - never hardcoded.
+
+    Publishing redacts real device aliases (the short form - "a",
+    "b" - names actual appliances) wherever they appear literally
+    in a source file, including a test's own strings. A hardcoded
+    "tiiny-a" in this test would survive locally and then mismatch
+    the UNREDACTED id the published gateway's bundled config still
+    uses, failing only in a fresh clone - discovering the id at
+    runtime from the gateway's own /mesh/targets sidesteps the
+    mismatch entirely, in either copy.
+    """
+    status, body = _call(port, "GET", "/mesh/targets", master_key)
+    assert status == 200, body
+    for t in body.get("targets", []):
+        if t.get("kind") == "tiiny":
+            return t["id"]
+    raise AssertionError("no reservable tiiny target configured: %s" % body)
+
+
 def test_a_read_scoped_agent_cannot_load_a_model(rig):
     """The core regression: read alone used to be enough for POST."""
     port, _ = rig
@@ -133,12 +153,13 @@ def test_an_unmapped_post_path_fails_closed_to_master(rig):
 
 def test_reserve_scope_can_take_a_reservation(rig):
     port, _ = rig
+    device = _a_tiiny_device(port, gateway._key())
     key = _agent_key(["reserve"])
     status, body = _call(port, "POST", "/mesh/reservations", key,
-                         {"device": "tiiny-a", "agent": "a1", "ttl": 60})
+                         {"device": device, "agent": "a1", "ttl": 60})
     assert status == 201, body
     assert "reservation" in body, "expected {'reservation': {...}}"
-    assert body["reservation"]["device"] == "tiiny-a"
+    assert body["reservation"]["device"] == device
 
 
 def test_reserve_scope_alone_cannot_force_release_someone_elses(rig):
@@ -151,9 +172,10 @@ def test_reserve_scope_alone_cannot_force_release_someone_elses(rig):
     past ownership made the ownership check decorative.
     """
     port, tmp_path = rig
+    device = _a_tiiny_device(port, gateway._key())
     holder_key = _agent_key(["reserve"])
     status, body = _call(port, "POST", "/mesh/reservations", holder_key,
-                         {"device": "tiiny-a", "agent": "holder", "ttl": 60})
+                         {"device": device, "agent": "holder", "ttl": 60})
     assert status == 201, body
     rid = body["reservation"]["id"]
 
@@ -171,9 +193,10 @@ def test_reserve_scope_alone_cannot_force_release_someone_elses(rig):
 
 def test_admin_scope_can_force_release_anyones_reservation(rig):
     port, _ = rig
+    device = _a_tiiny_device(port, gateway._key())
     holder_key = _agent_key(["reserve"])
     status, body = _call(port, "POST", "/mesh/reservations", holder_key,
-                         {"device": "tiiny-a", "agent": "holder", "ttl": 60})
+                         {"device": device, "agent": "holder", "ttl": 60})
     rid = body["reservation"]["id"]
     admin_key = _agent_key(["admin"])
     status, body = _call(port, "DELETE",
@@ -199,9 +222,10 @@ def test_master_passes_every_scope_implicitly(rig):
     """Master is not a holder of each named scope - it is all of them."""
     port, _ = rig
     master_key = gateway._key()
+    device = _a_tiiny_device(port, master_key)
     for path, body in (
         ("/mesh/lifecycle", {"action": "load", "box": "b1", "model": "m1"}),
-        ("/mesh/reservations", {"device": "tiiny-a", "agent": "a1", "ttl": 60}),
+        ("/mesh/reservations", {"device": device, "agent": "a1", "ttl": 60}),
     ):
         status, resp = _call(port, "POST", path, master_key, body)
         assert status != 401, "master must pass every scope: %s -> %s" % (path, resp)
@@ -244,9 +268,10 @@ def test_a_reservation_cannot_be_claimed_under_someone_elses_name(rig):
     """
     port, _ = rig
     attacker_key = _agent_key(["reserve"])
+    device = _a_tiiny_device(port, gateway._key())
 
     status, body = _call(port, "POST", "/mesh/reservations", attacker_key,
-                         {"device": "tiiny-a", "agent": "victim", "ttl": 60})
+                         {"device": device, "agent": "victim", "ttl": 60})
     assert status == 201, body
     # The reservation records the VERIFIED caller, not the claimed name.
     assert body["reservation"]["owner"] != "victim", (
@@ -275,8 +300,9 @@ def test_the_master_key_may_still_claim_a_name_legacy(rig):
     """
     port, _ = rig
     master_key = gateway._key()
+    device = _a_tiiny_device(port, master_key)
     status, body = _call(port, "POST", "/mesh/reservations", master_key,
-                         {"device": "tiiny-b", "agent": "whoever", "ttl": 60})
+                         {"device": device, "agent": "whoever", "ttl": 60})
     assert status == 201, body
     assert body["reservation"]["owner"] == "whoever"
 
