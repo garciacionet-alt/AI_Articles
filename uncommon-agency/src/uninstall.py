@@ -105,10 +105,9 @@ DEFAULT_METADATA_POLICY = "keep"
 #:
 #: So a model is not removable FROM HERE. But it is not a dead end
 #: either: the operator asked to have it gone, and the useful thing
-#: the mesh can do is say exactly what to remove and where. That is a
-#: PICK LIST - the model, the appliance, where its weights live, and
-#: the command to run - which the operator executes in TiinyOS, on the
-#: appliance, where the weights are.
+#: the mesh can do is say what to remove, on which appliance, and be
+#: honest about what it does not know. That is a PICK LIST, which the
+#: operator carries out on the appliance, where the weights are.
 #:
 #: The mesh can remove a file from ITS OWN control surface - the
 #: registry rows, the ledger, the audit - and it does. What it cannot
@@ -117,36 +116,68 @@ DEFAULT_METADATA_POLICY = "keep"
 #: for what it does not.
 MODEL_REMOVAL_SUPPORTED = False
 
-#: The instruction the pick list gives. It names the appliance and the
-#: place the weights live, because "remove the model" is not an
-#: instruction - it is a wish.
+#: The instruction the pick list gives. It names the appliance and says
+#: what is known about the weights, because "remove the model" is not
+#: an instruction - it is a wish.
 _MODEL_REASON = (
     "the mesh's model lifecycle is download | start | stop, so it "
     "exposes no action that removes a downloaded model from an "
     "appliance store. The mesh cannot reach the weights, so it will "
     "not pretend it removed them: it produces a pick list naming the "
-    "model, the appliance and the path, for the operator to carry out "
-    "in TiinyOS on the appliance itself."
+    "model and the appliance, and saying plainly what it does not "
+    "know about where the weights are."
 )
 
-#: Where a downloaded model's weights live on an appliance. The mesh
-#: knows this because it downloads them there; the operator needs it
-#: because that is the path to delete.
-_MODEL_STORE_PATH = "/var/lib/tiiny/models"
+#: Whether this codebase records a filesystem path for a downloaded
+#: model's weights. **It does not**, and that is the finding, not an
+#: omission:
+#:
+#: * ``Mesh.lifecycle`` asks the appliance to download over its own
+#:   HTTP API - ``POST /api/v1/models/{model}/download`` - and the
+#:   appliance decides where the bytes land. The mesh gets back a
+#:   status, a target and a model id. No path crosses the wire.
+#: * The catalogue the mesh reads back - ``GET
+#:   /api/v1/models/online_models`` - carries a status, a progress
+#:   figure, an NPU cost and a context window. No path.
+#: * The gateway's lifecycle route answers download | start | stop and
+#:   returns what the appliance said. Nothing records a landing path.
+#:
+#: So a path printed here would be invented, and an invented path in an
+#: instruction sheet is worse than no path: it sends an operator to
+#: delete something that may not be there. The pick list says what to
+#: remove and where it is - on the box, in the box's own model store -
+#: and leaves the operator to find it in TiinyOS.
+MODEL_PATH_RECORDED = False
 
-#: The command the pick list gives, written so it can be pasted. It is
-#: deliberately NOT run by the mesh: removing weights needs the
-#: appliance's own privileges, and a control plane that could delete
-#: them would be a control plane that could delete anything.
-_MODEL_REMOVE_COMMAND = "tiinyctl models remove {model}"
+#: The two appliance endpoints this module's claims rest on. Both are
+#: called by the mesh already (``mesh.py``: the lifecycle, and the store
+#: catalogue), so naming them is traceable rather than guessed.
+_MODEL_DOWNLOAD_ENDPOINT = "/api/v1/models/{model}/download"
+_MODEL_STORE_ENDPOINT = "/api/v1/models/online_models"
+
+#: There is no command to print. The lifecycle is download | start |
+#: stop; no command anywhere in this codebase removes a model from an
+#: appliance, and nothing here can know what the appliance's own
+#: tooling offers. A pick list that printed a command it had not
+#: checked would be an instruction the operator could not trust, so it
+#: prints none and says what to remove instead.
+MODEL_REMOVE_COMMAND = None
 
 
 def model_pick_list(models, boxes=None) -> list:
     """A pick list for the models an operator asked to have removed.
 
-    One row per model: what it is, where the weights are, and the
-    command to run. The mesh does not run it - the weights are on the
-    appliance, and the appliance is where they are removed.
+    One row per model: what it is, which appliance holds it, and what
+    the mesh can and cannot say about where the weights are. The mesh
+    does not run anything - the weights are on the appliance, and the
+    appliance is where they are removed.
+
+    **No path and no command, on purpose.** The mesh records neither:
+    the appliance downloads the model itself and nothing here notes
+    where it landed, and no command in this codebase removes a model.
+    What the row does carry is traceable - the two appliance endpoints
+    the claim rests on, and the status the appliance's own catalogue
+    reports, which is how an operator confirms the weights are gone.
 
     The list is empty when no models were asked for, and it is a list
     of instructions rather than a list of actions, so nothing here can
@@ -154,6 +185,13 @@ def model_pick_list(models, boxes=None) -> list:
     """
     rows = []
     for model in models or ():
+        download = _MODEL_DOWNLOAD_ENDPOINT.format(model=model)
+        confirm = (
+            "the appliance's own store catalogue "
+            f"({_MODEL_STORE_ENDPOINT}) reports this model's status as "
+            "'downloaded' or 'running' while the weights are there, and "
+            "'not_downloaded' once they are gone"
+        )
         rows.append({
             "model": model,
             "removable": MODEL_REMOVAL_SUPPORTED,
@@ -161,17 +199,26 @@ def model_pick_list(models, boxes=None) -> list:
             "reason": _MODEL_REASON,
             "where": {
                 "appliances": list(boxes or ()),
-                "store_path": _MODEL_STORE_PATH,
+                "path_recorded": MODEL_PATH_RECORDED,
+                "store_path": None,
+                "path_note": (
+                    "the mesh records no path for a downloaded model's "
+                    f"weights: the appliance downloads them itself ({download}) "
+                    "and the catalogue it answers with carries a status, "
+                    "not a location. Find where this box keeps downloaded "
+                    "models in TiinyOS, on the box."),
             },
-            "command": _MODEL_REMOVE_COMMAND.format(model=model),
+            "command": MODEL_REMOVE_COMMAND,
+            "confirm_with": confirm,
             "instructions": (
-                "On the appliance, in TiinyOS: remove the model's "
-                "weights from {path} (it is under the model's own "
-                "directory), then run: {command}. The mesh cannot do "
-                "this for you - the weights are on the appliance, and "
-                "the appliance is where they are removed."
-            ).format(path=_MODEL_STORE_PATH,
-                     command=_MODEL_REMOVE_COMMAND.format(model=model)),
+                "On the appliance(s) named above, remove this model's "
+                "weights from the box's model store. No path and no "
+                "command are printed here because the mesh knows "
+                "neither: the download is the appliance's own, nothing "
+                "in this codebase records where the bytes landed, and "
+                "no command here removes a model. Find the model store "
+                "on the box - in TiinyOS - and remove the weights from "
+                f"it. Then confirm it is gone: {confirm}."),
         })
     return rows
 
@@ -609,8 +656,11 @@ def _print_plan(result: dict) -> None:
         for model in result["models"]:
             print(f"    {model['model']}")
             print(f"      on      : {', '.join(model['where']['appliances']) or '(the appliances in scope)'}")
-            print(f"      weights : {model['where']['store_path']}/<model>")
-            print(f"      do this : {model['command']}")
+            print(f"      weights : not recorded — {model['where']['path_note']}")
+            print("      command : none — no command in this codebase removes a "
+                  "model; remove the weights from the box's model store "
+                  "yourself")
+            print(f"      confirm : {model['confirm_with']}")
             print(f"      why     : {model['reason']}")
     space = result["space"]
     print()

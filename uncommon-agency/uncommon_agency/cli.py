@@ -423,6 +423,124 @@ def _setup_wizard(config_arg: str | None) -> int:
     print("\nRun `uncommon-agency --check` to see what the config resolves to.")
     return 0
 
+#: The operator commands ``uncommon-agency`` answers to. A subcommand
+#: owns every argument after its name: the uninstall brings its own
+#: parser, and with it its own refusals, so this file routes to it
+#: rather than re-declaring its flags - two parsers for one command is
+#: how a flag comes to mean two things.
+SUBCOMMANDS = ("uninstall", "agent")
+
+def _run_uninstall(config: str | None, rest: list) -> int:
+    """``uncommon-agency uninstall ...`` - the uninstall's own CLI.
+
+    Every argument after the subcommand is handed to the uninstall
+    untouched, including ``--help``: it owns its flags, its scope rule
+    and its refusals, and the refusal is the safety property.
+
+    What this resolves is the mesh config, through the same resolver
+    every other command here uses, so the uninstall looks at the same
+    mesh the gateway does:
+
+    * ``TIINY_MESH_CONFIG`` is the gateway's own contract, and is set
+      from ``--config`` or from :func:`_config_path`.
+    * ``TIINY_VAULT_CONFIG`` is what ``vault.load_vault_config`` reads
+      for the ``vault`` section - the boxes the guarded delete path
+      needs. Its default is already the mesh config file, so this only
+      bites when a different config is named, and an operator who set
+      it deliberately keeps it.
+    """
+    from . import uninstall
+
+    path = Path(config).expanduser() if config else _config_path()
+    os.environ["TIINY_MESH_CONFIG"] = str(path)
+    os.environ.setdefault("TIINY_VAULT_CONFIG", str(path))
+    return uninstall.main(list(rest))
+
+def _agent_issue(args, agent_registry) -> int:
+    """Issue a key. It is printed once and is never stored.
+
+    **Scopes are explicit.** There is no "every scope" default and no
+    default at all: a caller who names nothing gets nothing, and the
+    registry would refuse an empty scope list anyway. An unknown scope
+    is refused here rather than silently dropped - the registry filters
+    what it does not recognise, and a typo that quietly grants less
+    than was asked for is a failure nobody notices until it matters.
+    """
+    scopes = list(dict.fromkeys(args.scope))
+    unknown = [s for s in scopes if s not in agent_registry.SCOPES]
+    if unknown:
+        print(f"uncommon-agency: unknown scope(s): {', '.join(unknown)}")
+        print(f"  a key may hold: {', '.join(agent_registry.SCOPES)}")
+        return 2
+    if not scopes:
+        print("uncommon-agency: refusing to issue a key with no scopes.")
+        print(f"  name at least one --scope ({', '.join(agent_registry.SCOPES)}). "
+              "A caller asking for nothing gets nothing, and no scope is "
+              "granted by default.")
+        return 2
+    try:
+        row = agent_registry.issue(args.name, owner=args.owner,
+                                   scopes=scopes,
+                                   model_preferences=args.model_pref,
+                                   display_name=args.display_name)
+    except ValueError as exc:
+        print(f"uncommon-agency: {exc}")
+        return 2
+    except agent_registry.StoreCorrupt as exc:
+        print(f"uncommon-agency: {exc}")
+        return 2
+    except OSError as exc:
+        print(f"uncommon-agency: cannot write the agent registry: {exc}")
+        return 2
+    agent_registry.audit("issued", row["id"], ",".join(row["scopes"]), True,
+                         "issued from the command line")
+    print(f"issued to {row['id']}: {', '.join(row['scopes'])}")
+    print(f"  key: {row['key']}")
+    print(f"  fingerprint: {row['fingerprint']}")
+    print("  this is the only time the key is shown: the registry stores its")
+    print("  fingerprint, not the key, so it cannot be read back later.")
+    print(f"  store: {agent_registry.agent_keys_path()}")
+    return 0
+
+def _agent_revoke(args, agent_registry) -> int:
+    """Revoke a key. It stops working on the next request."""
+    try:
+        row = agent_registry.revoke(args.name)
+    except agent_registry.StoreCorrupt as exc:
+        print(f"uncommon-agency: {exc}")
+        return 2
+    except OSError as exc:
+        print(f"uncommon-agency: cannot write the agent registry: {exc}")
+        return 2
+    if row.get("error"):
+        print(f"uncommon-agency: {row['error']}")
+        return 1
+    agent_registry.audit("revoked", row["id"], "", True,
+                         "revoked from the command line")
+    print(f"revoked {row['id']} - its key stops working on the next request")
+    return 0
+
+def _run_agent(args) -> int:
+    """``uncommon-agency agent issue|revoke`` - the registry's verbs.
+
+    The registry is imported here rather than at module level for the
+    same reason the MCP server is: a command that only parses must not
+    pull in a module nobody asked for.
+
+    Both verbs write the store ``agent_registry`` resolves - the one
+    the gateway reads - because they call the registry's own functions
+    and name no path of their own. ``--config`` does not move it: the
+    store lives beside the config directory, not inside the config.
+    """
+    from . import agent_registry
+
+    if args.agent_command == "issue":
+        return _agent_issue(args, agent_registry)
+    if args.agent_command == "revoke":
+        return _agent_revoke(args, agent_registry)
+    print("uncommon-agency: agent needs a command: issue or revoke")
+    return 2
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="uncommon-agency",
@@ -444,7 +562,50 @@ def main(argv=None) -> int:
                              "(OWASP, DevDocs, OSV) as tools, instead of serving HTTP")
     parser.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8767, help="bind port (default: 8767)")
-    args = parser.parse_args(argv)
+
+    # The operator commands. They are added to THIS parser rather than a
+    # second one, so every flag above keeps working exactly as it did:
+    # without a subcommand, nothing below is reached.
+    sub = parser.add_subparsers(
+        dest="command", metavar="{uninstall,agent}",
+        help="an operator command; without one, the gateway starts")
+    p_uninstall = sub.add_parser(
+        "uninstall", add_help=False,
+        help="remove what the mesh installed, by explicit scope (dry run by "
+             "default; --help after it shows the uninstall's own flags)")
+    p_uninstall.add_argument("--config", default=argparse.SUPPRESS,
+                             help="path to the mesh config JSON")
+    p_agent = sub.add_parser(
+        "agent", help="issue and revoke the agent keys the gateway enforces")
+    agent_sub = p_agent.add_subparsers(dest="agent_command", required=True)
+    p_issue = agent_sub.add_parser(
+        "issue", help="issue a key to an agent and print it once")
+    p_issue.add_argument("name", help="the agent's id")
+    p_issue.add_argument("--scope", action="append", default=[], metavar="SCOPE",
+                         help="a scope to grant; repeatable. There is no "
+                              "default: a caller asking for nothing gets nothing")
+    p_issue.add_argument("--owner", default="", help="the agent's owner")
+    p_issue.add_argument("--display-name", default="",
+                         help="display name; defaults to the agent id")
+    p_issue.add_argument("--model-pref", action="append", default=[],
+                         help="a preferred model; repeatable")
+    p_revoke = agent_sub.add_parser("revoke", help="revoke an agent's key")
+    p_revoke.add_argument("name", help="the agent's id")
+
+    # parse_known_args rather than parse_args, because the uninstall
+    # forwards what it does not recognise to its own parser. The strict
+    # behaviour is put back for every other path: a stray argument
+    # without a subcommand is still an error, exactly as it was.
+    args, extra = parser.parse_known_args(argv)
+
+    if args.command == "uninstall":
+        return _run_uninstall(args.config, extra)
+    if args.command == "agent":
+        if extra:
+            parser.error("unrecognized arguments: %s" % " ".join(extra))
+        return _run_agent(args)
+    if extra:
+        parser.error("unrecognized arguments: %s" % " ".join(extra))
 
     if args.fingerprint:
         from . import tls_pinning

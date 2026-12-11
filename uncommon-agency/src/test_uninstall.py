@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -145,6 +147,110 @@ def test_models_are_reported_and_never_removed():
     assert model["removable"] is False
     assert "download | start | stop" in model["reason"]
     assert uninstall.MODEL_REMOVAL_SUPPORTED is False
+
+
+def test_the_pick_list_invents_no_path_and_no_command():
+    """Everything the pick list says has to be traceable.
+
+    The mesh asks the appliance to download over its own HTTP API and
+    never learns where the bytes landed, and no command in this
+    codebase removes a model - so the pick list names neither. A path or
+    a command printed here would be an instruction an operator cannot
+    trust, and an instruction sheet that is wrong is worse than one
+    that says it does not know.
+    """
+    model = _plan(models=("Qwen/Qwen3.6-35B-A3B",))["models"][0]
+    assert model["command"] is None
+    assert model["where"]["store_path"] is None
+    assert model["where"]["path_recorded"] is False
+    assert uninstall.MODEL_PATH_RECORDED is False
+    assert uninstall.MODEL_REMOVE_COMMAND is None
+
+    text = json.dumps(model)
+    assert "/var/lib" not in text
+    assert "tiinyctl" not in text
+
+    # What it does say is the appliance's own surface, which the mesh
+    # already calls: the download endpoint, and the catalogue that
+    # reports whether the weights are still there.
+    assert "/api/v1/models/Qwen/Qwen3.6-35B-A3B/download" in text
+    assert "/api/v1/models/online_models" in text
+    assert "not_downloaded" in text
+
+
+def test_the_printed_pick_list_prints_no_command(capsys):
+    """The dry run an operator reads must not hand them a command."""
+    uninstall._print_plan(_plan(models=("Qwen/Qwen3.6-35B-A3B",)))
+    out = capsys.readouterr().out
+    assert "PICK LIST" in out
+    assert "not recorded" in out
+    assert "command : none" in out
+    assert "tiinyctl" not in out
+
+
+# ------------------------------------------------------ the CLI command
+
+
+def _package_root() -> Path:
+    """The directory that holds the uncommon_agency package.
+
+    The two layouts nest it differently: in the source tree the package
+    sits beside this file, and in the published tree it sits one level
+    up. Rather than assume either, the directory that actually contains
+    the package is the one the command is run from.
+    """
+    here = Path(__file__).resolve().parent
+    for candidate in (here, *here.parents):
+        if (candidate / "uncommon_agency" / "__init__.py").exists():
+            return candidate
+    return here
+
+
+def _cli(*args):
+    """Run the command the way an operator does: by name.
+
+    PYTHONPATH is dropped for the child because this machine's shell
+    sometimes carries one pointing at a Python 3.14 environment that
+    3.9 cannot parse - an environment quirk, not the code's business.
+    """
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    return subprocess.run(
+        [sys.executable, "-m", "uncommon_agency.cli", *args],
+        text=True, capture_output=True, cwd=str(_package_root()),
+        env=env, timeout=120)
+
+
+def test_the_cli_has_an_uninstall_command():
+    """The module runs as a script; the command has to answer by name.
+
+    An operator who installed the wheel does not know where the script
+    is, and the product's premise is that the thing is reachable by
+    name.
+    """
+    proc = _cli("uninstall", "--help")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "--box" in proc.stdout
+    assert "--corpus" in proc.stdout
+
+
+def test_the_cli_uninstall_refuses_an_unscoped_request():
+    """The refusal is the safety property, and it has to be reachable
+    through the command - not only through plan()."""
+    proc = _cli("uninstall")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "REFUSED" in proc.stdout
+    assert "explicit scope" in proc.stdout
+
+
+def test_the_cli_flags_are_untouched_by_the_subcommand():
+    """Adding subcommands must not change what an existing flag does.
+
+    A reader's script that passes --check has to keep working, so this
+    pins the behaviour rather than the parser's shape.
+    """
+    proc = _cli("--check", "--config", "/nonexistent/uncommon-agency.json")
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "no config at" in proc.stdout
 
 
 def test_space_is_measured_and_reclaim_is_not_promised():
