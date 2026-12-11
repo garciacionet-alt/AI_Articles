@@ -64,6 +64,7 @@
   --tm-bg: #0a0d14;
   --tm-surface: #111623;
   --tm-fg: #e9edf7;
+  --tm-reserved: #4a5468;   /* the filesystem's unavailable space: dimmed so it cannot be confused with System */
   --tm-muted: #98a3b8;
   --tm-border: #212a3c;
   --tm-accent: #5b8cff;
@@ -2864,6 +2865,79 @@ input.control[type="password"] {
 /* The strip at the top of the Vaults tab that carries the guide
    button, the scan bar, the candidates list, and the capacity line. */
 
+/* The target chooser. One row of buttons, one per Tiiny that has a
+   vault. It wraps rather than scrolls, so five Tiiny still read as
+   five choices and not as a carousel. */
+.vault-targets-wrap {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  background: var(--tm-surface);
+}
+
+.vault-targets-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.vault-targets-label {
+  font-size: var(--tm-step-0);
+  font-weight: 600;
+  color: var(--tm-fg);
+}
+
+.vault-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vault-target {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 14px;
+  min-width: 0;
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius-sm);
+  background: var(--tm-surface-2);
+  color: var(--tm-fg);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vault-target:hover { border-color: var(--tm-border-strong); }
+
+.vault-target.on {
+  border-color: var(--tm-accent);
+  background: var(--tm-accent-soft);
+}
+
+.vault-target-name {
+  font-size: var(--tm-step-0);
+  font-weight: 600;
+}
+
+.vault-target-meta {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted);
+}
+
+.vault-target.on .vault-target-meta { color: var(--tm-fg); }
+
+/* The scope line: which machine everything below is working with. It is
+   the sentence that keeps a reader from wondering. */
+.vault-scope {
+  margin-top: 10px;
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted);
+}
+
 .vault-guide {
   margin: 0 0 18px;
   padding: 12px 14px;
@@ -3183,6 +3257,204 @@ input.control[type="password"] {
   margin-top: 3px;
   line-height: 1.45;
 }
+
+/* ---------------------------------------------------------------- agents -- */
+/* The Agents tab: a list of every agent registered against the mesh,
+   with their scopes, usage, and a revoke button. */
+
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: var(--tm-gap);
+  align-items: start;
+}
+
+.agent-card {
+  background: var(--tm-surface, #111623);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 14px);
+  padding: 14px 15px 15px;
+}
+
+.agent-card.revoked {
+  opacity: 0.65;
+}
+
+.agent-card.revoked .agent-state {
+  color: var(--tm-down, #ff6f7d);
+}
+
+.agent-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.agent-id {
+  font-family: var(--tm-font-mono);
+  font-size: var(--tm-step-0);
+  font-weight: 620;
+  color: var(--tm-fg, #e9edf7);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.agent-state {
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.agent-state.revoked {
+  color: var(--tm-down, #ff6f7d);
+  background: color-mix(in oklab, var(--tm-down, #ff6f7d) 14%, transparent);
+  border-color: color-mix(in oklab, var(--tm-down, #ff6f7d) 36%, transparent);
+}
+
+.agent-state.active {
+  color: var(--tm-ok, #3ddc97);
+  background: color-mix(in oklab, var(--tm-ok, #3ddc97) 14%, transparent);
+  border-color: color-mix(in oklab, var(--tm-ok, #3ddc97) 34%, transparent);
+}
+
+.agent-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+}
+
+.agent-meta .owner {
+  color: var(--tm-fg, #e9edf7);
+  font-weight: 560;
+}
+
+.agent-meta .sep {
+  color: var(--tm-border, #212a3c);
+}
+
+.agent-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.agent-scope {
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.05em;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--tm-surface-2, #161b28);
+  border: 1px solid var(--tm-border, #212a3c);
+  color: var(--tm-fg, #e9edf7);
+}
+
+.agent-usage {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tm-border, #212a3c);
+}
+
+.agent-usage-header {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+  margin-bottom: 6px;
+}
+
+.agent-usage-stats {
+  display: flex;
+  gap: var(--tm-gap);
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.agent-stat-k {
+  font-size: var(--tm-step--2);
+  color: var(--tm-muted, #98a3b8);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.agent-stat-v {
+  font-size: var(--tm-step-0);
+  font-weight: 620;
+  color: var(--tm-fg, #e9edf7);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-model-list {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.agent-model-chip {
+  font-size: var(--tm-step--2);
+  font-family: var(--tm-font-mono);
+  color: var(--tm-muted, #98a3b8);
+  background: var(--tm-surface-2, #161b28);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+
+.agent-actions {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tm-border, #212a3c);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-actions .btn {
+  font-size: var(--tm-step--1);
+}
+
+.agent-actions .agent-status {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-status.ok {
+  color: var(--tm-ok, #3ddc97);
+}
+
+.agent-status.err {
+  color: var(--tm-down, #ff6f7d);
+}
+
+.agent-status.spinning::after {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: agent-spin 0.6s linear infinite;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+@keyframes agent-spin {
+  to { transform: rotate(360deg); }
+}
 /* == end MESH_CSS == */
 </style>
 </head>
@@ -3261,6 +3533,7 @@ input.control[type="password"] {
       <button type="button" class="tab" role="tab" id="tab-tiiny" aria-controls="panel-tiiny" aria-selected="false" tabindex="-1">Tiiny</button>
       <button type="button" class="tab" role="tab" id="tab-week" aria-controls="panel-week" aria-selected="false" tabindex="-1">Week</button>
       <button type="button" class="tab" role="tab" id="tab-vaults" aria-controls="panel-vaults" aria-selected="false" tabindex="-1">Vaults</button>
+      <button type="button" class="tab" role="tab" id="tab-agents" aria-controls="panel-agents" aria-selected="false" tabindex="-1">Agents</button>
     </div>
 
     <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
@@ -3487,10 +3760,19 @@ tiiny-route --all</code></pre>
     </div>
 
     <div role="tabpanel" id="panel-vaults" aria-labelledby="tab-vaults" tabindex="0" hidden>
+    <div class="vault-targets-wrap">
+      <div class="vault-targets-head">
+        <span class="vault-targets-label">Which Tiiny?</span>
+        <span class="hint">each Tiiny has its own vault - pick one, and everything below works with it</span>
+      </div>
+      <div class="vault-targets" id="vault-targets"></div>
+      <div class="vault-scope" id="vault-scope" hidden></div>
+    </div>
+
     <div class="vault-guide">
       <div class="vault-guide-text">
-        <b>The vault is shared.</b> TiinyOS keeps its own semantic memory there, and
-        so does whatever corpus you choose. <button type="button" class="vault-guide-btn"
+        <b>Each Tiiny has its own vault.</b> On the machine you pick, TiinyOS keeps its
+        own semantic memory there, and so does whatever corpus you choose. <button type="button" class="vault-guide-btn"
         id="vault-guide-btn">What can go in a vault?</button>
       </div>
     </div>
@@ -3574,6 +3856,20 @@ tiiny-route --all</code></pre>
       <div class="vault-attrib" id="vault-attrib"></div>
       <div class="empty" id="vault-attrib-empty" hidden>No question asked yet.</div>
     </section>
+    </div>
+
+    <div role="tabpanel" id="panel-agents" aria-labelledby="tab-agents" tabindex="0" hidden>
+    <div class="agents-section">
+      <section class="section" aria-labelledby="h-agents">
+        <div class="section-head">
+          <h2 id="h-agents">Agents</h2>
+          <span class="hint">every agent registered against the mesh, with its scopes, usage, and a way to withdraw access</span>
+          <button type="button" class="btn" id="agents-refresh" style="font-size:var(--tm-step--1);">refresh</button>
+        </div>
+        <div class="agent-grid" id="agents-grid"></div>
+        <div class="empty" id="agents-empty" hidden>No agents are registered yet.</div>
+      </section>
+    </div>
     </div>
 
   </main>
@@ -4188,12 +4484,24 @@ var STORAGE = {};
     (rec.categories || []).forEach(function (c) {
       byName[c.name] = c.size_bytes || 0;
     });
+    // ext4 reserves ~5% of the disk for the root user; the appliance
+    // includes it in ``total_bytes`` but not in ``used_bytes`` or
+    // ``remaining_bytes``.  We add it as its own slice so the donut
+    // accounts for the full disk, not just used + free.
+    //
+    // The category names match the appliance's own reporting so a
+    // reader can see the breakdown line up with the appliance's df.
     return [
-      { name: "Model weights", bytes: byName.LLM || 0, color: "var(--tm-accent)" },
-      { name: "Apps", bytes: byName.Agent || 0, color: "var(--tm-ok)" },
-      { name: "Containers", bytes: byName["Other Dockers"] || 0, color: "var(--tm-warn)" },
-      { name: "System", bytes: byName.System || 0, color: "var(--tm-muted, #98a3b8)" },
-      { name: "Free", bytes: rec.remaining_bytes || 0, color: "var(--tm-surface-3)" }
+      { name: "LLM",         bytes: byName.LLM || 0,          color: "var(--tm-accent)" },
+      { name: "Agent",       bytes: byName.Agent || 0,        color: "var(--tm-ok)" },
+      { name: "Other Dockers", bytes: byName["Other Dockers"] || 0, color: "var(--tm-warn)" },
+      { name: "System",      bytes: byName.System || 0,        color: "var(--tm-muted, #98a3b8)" },
+      // Reserved is dimmed well below System's grey on purpose: the two
+      // are both "not yours" but they mean different things, and two
+      // near-identical greys in one donut are one donut where a reader
+      // cannot tell the slices apart.
+      { name: "Reserved",    bytes: rec.reserved_bytes || 0,  color: "var(--tm-reserved, #4a5468)" },
+      { name: "Free",        bytes: rec.remaining_bytes || 0, color: "var(--tm-surface-3)" }
     ];
   }
 
@@ -4224,9 +4532,13 @@ var STORAGE = {};
 
   function fmtBytes(bytes) {
     var n = Number(bytes) || 0;
-    if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GB";
-    if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
-    if (n >= 1024) return (n / 1024).toFixed(1) + " kB";
+    // The appliance reports decimal GB; we show binary GiB because the
+    // mesh works in raw bytes and the panel never converts to decimal —
+    // GiB avoids the GB/GiB confusion that made an operator think 28 GB
+    // had vanished from the disk (it was 384 GiB labelled "GB").
+    if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GiB";
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + " MiB";
+    if (n >= 1024) return (n / 1024).toFixed(1) + " KiB";
     return n + " B";
   }
 
@@ -4264,7 +4576,9 @@ var STORAGE = {};
   function renderDisk(card) {
     if (!card || !card.disk) return;
     card.disk.textContent = "";
-    var slices = diskSlices(STORAGE[card.entry ? card.entry.target : ""]);
+    var rec = STORAGE[card.entry ? card.entry.target : ""];
+    if (!rec || !rec.ok) return;
+    var slices = diskSlices(rec);
     if (!slices) return;
     var wrap = make("div", "donut-wrap");
     wrap.appendChild(buildDonut(slices));
@@ -4279,6 +4593,39 @@ var STORAGE = {};
       legend.appendChild(li);
     });
     wrap.appendChild(legend);
+
+    // The appliance's own df output, so the reader can compare the
+    // breakdown against the appliance's total/used/free.
+    //
+    // ONE UNIT, EVERYWHERE.  The appliance reports decimal GB and the
+    // donut renders GiB, so printing the appliance's numbers as it sent
+    // them put "GB" and "GiB" in the same card - the same confusion that
+    // made 28 GB look like it had vanished from the disk.  Both numbers
+    // come from the same raw bytes through the same formatter, and if
+    // the byte counts are missing the row is omitted rather than shown
+    // in a second unit.
+    if (rec.total_bytes && rec.used_bytes && rec.remaining_bytes) {
+      var df = make("div", "act-df");
+      df.appendChild(make("span", "act-k", "appliance df"));
+      df.appendChild(make("span", "act-v",
+        fmtBytes(rec.total_bytes) + " total \u00b7 " +
+        fmtBytes(rec.used_bytes) + " used \u00b7 " +
+        fmtBytes(rec.remaining_bytes) + " available"));
+      wrap.appendChild(df);
+    }
+
+    // WHEN the reading was taken.  A storage figure with no time on it
+    // is a claim about the present; with one it is a measurement.  The
+    // timestamp was being captured and then thrown away.
+    if (STORAGE._fetched_at) {
+      var stamp = make("div", "act-df");
+      stamp.appendChild(make("span", "act-k", "read at"));
+      // fmtClock expects a Date, not epoch milliseconds - it calls
+      // getHours() on what it is given.
+      stamp.appendChild(make("span", "act-v", fmtClock(new Date(STORAGE._fetched_at))));
+      wrap.appendChild(stamp);
+    }
+
     card.disk.appendChild(wrap);
   }
 
@@ -4286,7 +4633,10 @@ var STORAGE = {};
     fetch(API_BASE + "/mesh/storage", { cache: "no-store", headers: authHeaders() })
       .then(function (r) { return r.json(); })
       .then(function (data) {
+        // Store the appliance's own numbers and a timestamp so the reader
+        // can see this is a reading taken at a moment, not a live truth.
         STORAGE = data || {};
+        STORAGE._fetched_at = Date.now();
         activityCards.forEach(function (card) { renderDisk(card); });
       })
       .catch(function () { /* the disk is decoration; its absence is not an error */ });
@@ -5623,6 +5973,7 @@ var STORAGE = {};
       })
       .then(function () {
         state.loading = false;
+        fetchStorage();
         scheduleNext();
       });
   }
@@ -6122,7 +6473,8 @@ var STORAGE = {};
     { id: "credits", label: "Credits" },
     { id: "tiiny", label: "Tiiny" },
     { id: "week", label: "Week" },
-    { id: "vaults", label: "Vaults" }
+    { id: "vaults", label: "Vaults" },
+    { id: "agents", label: "Agents" }
   ];
 
   // A tab that needs data from the gateway registers a loader here. The
@@ -7248,6 +7600,19 @@ var STORAGE = {};
         "The gateway key is kept in this browser's local storage, never in the mesh config, and is not written anywhere else.",
         "Without a key you can read the whole panel, but the routing policy and the background cannot be changed."
       ]
+    },
+    "h-agents": {
+      title: "Agents",
+      purpose: "See every agent registered against the mesh, what each may do, what each has used, and withdraw access when needed.",
+      how: "One card per agent, with its short name, owner, last-seen date, scope chips, and a usage summary. Revoking an agent stops its key from working on the next request.",
+      choices: [
+        "Click an agent's revoke button to withdraw its access. You will be asked to confirm before the request is sent.",
+        "Use the refresh button to reload the list without reloading the page.",
+        "Revoked agents remain visible in the list so you can see who was withdrawn and when, but their access is already stopped."
+      ],
+      impact: [
+        "Revoking an agent is immediate — the agent's key stops working on its next request. The action cannot be undone from the dashboard; you will need to generate a new key."
+      ]
     }
   };
 
@@ -7643,7 +8008,10 @@ var STORAGE = {};
     corpora: [],          // the corpus list, for the picker
     corpus: "",           // the corpus being looked at
     corpusType: "",       // the content type of that corpus
-    box: "",
+    box: "",              // the Tiiny in play - the one the chooser picked
+    rows: [],             // the vault status rows, one per Tiiny
+    targets: null,        // the chooser's list; null until the first read
+    needsKey: false,      // the read was refused: the key was not presented
     sources: [],
     offset: 0,
     limit: 50,
@@ -7705,11 +8073,27 @@ var STORAGE = {};
   function vaultLoadStatus() {
     return vaultGet("/mesh/vault/status").then(function (res) {
       if (!res.ok) {
-        vaultMsg($("#vault-action-msg"), res.error, "bad");
+        // A 401 here means the panel has no key. Say what is missing and
+        // how to supply it, rather than leaving an empty tab with a bare
+        // "unauthorised" that reads like a fault in the vault.
+        if (res.status === 401) {
+          vaultMsg($("#vault-action-msg"),
+            "The vault view needs the mesh key. Open this panel with " +
+            "?key=... - the key is in ~/.hermes/mesh/gateway_key.", "bad");
+        } else {
+          vaultMsg($("#vault-action-msg"), res.error, "bad");
+        }
+        vaultState.targets = [];
+        vaultState.needsKey = (res.status === 401);
+        vaultRenderTargets();
         return;
       }
       var data = res.data || {};
       var rows = data.boxes || [];
+      vaultState.rows = rows;
+      vaultState.targets = rows.map(function (row) {
+        return { box: row.box, corpora: row.corpora || [], reachable: !!row.reachable };
+      });
       vaultState.subjects = [];
       vaultState.corpora = [];
       var corpusSeen = {};
@@ -7719,8 +8103,11 @@ var STORAGE = {};
         // plan is per corpus; the row's "corpora" list is only names.
         var plans = row.corpus_plans || [];
         (row.corpora || []).forEach(function (c) {
-          if (!corpusSeen[c]) {
-            corpusSeen[c] = true;
+          // Keyed by box AND corpus: two appliances can hold a corpus of
+          // the same name, and one of them must not vanish.
+          var seenKey = row.box + "\u0000" + c;
+          if (!corpusSeen[seenKey]) {
+            corpusSeen[seenKey] = true;
             var plan = plans.filter(function (p) {
               return p.corpus === c;
             })[0] || {};
@@ -7733,14 +8120,111 @@ var STORAGE = {};
           }
         });
       });
+      // Keep the target the operator chose if it is still there, and
+      // otherwise take the first: a mesh with one Tiiny shows that one,
+      // and a mesh with five shows the first and lets the operator move
+      // to another.
+      if (!vaultState.box || !rows.some(function (r) { return r.box === vaultState.box; })) {
+        vaultState.box = rows.length ? rows[0].box : "";
+        vaultState.corpus = "";
+      }
+      vaultRenderTargets();
       vaultRenderSubjects(rows);
       vaultRenderCorpusPicker();
-      if (!vaultState.corpus && vaultState.corpora.length) {
-        vaultSelectCorpus(vaultState.corpora[0].corpus, vaultState.corpora[0].box);
-      } else {
+      var mine = vaultState.corpora.filter(function (c) {
+        return c.box === vaultState.box;
+      });
+      if (!mine.length) {
+        vaultState.corpus = "";
+        vaultLoadSources();
         vaultRenderActions();
+      } else if (vaultState.corpus && mine.some(function (c) {
+        return c.corpus === vaultState.corpus;
+      })) {
+        vaultSelectCorpus(vaultState.corpus, vaultState.box);
+      } else {
+        vaultSelectCorpus(mine[0].corpus, vaultState.box);
       }
     });
+  }
+
+  // The target chooser. The Vaults tab works with ONE Tiiny at a time,
+  // and this says which. A mesh with one Tiiny shows one chip; a mesh
+  // with five shows five and the row wraps. One tab either way - a tab
+  // per vault would crowd out fast.
+  function vaultRenderTargets() {
+    var wrap = $("#vault-targets");
+    if (!wrap) return;
+    wrap.textContent = "";
+    var targets = vaultState.targets;
+    if (targets === null) {
+      wrap.appendChild(make("div", "empty", "Reading the vault..."));
+      return;
+    }
+    if (!targets.length) {
+      // Two very different empties, and saying the wrong one sends the
+      // reader to fix the wrong thing.
+      wrap.appendChild(make("div", "empty", vaultState.needsKey
+        ? "The vault cannot be read without the mesh key."
+        : "No Tiiny with a vault is configured."));
+      return;
+    }
+    var row = make("div", "vault-target-row");
+    targets.forEach(function (t) {
+      var on = t.box === vaultState.box;
+      var b = make("button", "vault-target" + (on ? " on" : ""), null);
+      b.type = "button";
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.appendChild(make("span", "vault-target-name", t.box));
+      var n = (t.corpora || []).length;
+      b.appendChild(make("span", "vault-target-meta",
+        n + (n === 1 ? " corpus" : " corpora") +
+        (t.reachable ? "" : " - did not answer")));
+      b.title = t.reachable
+        ? t.box + " - " + ((t.corpora || []).join(", ") || "no corpora")
+        : t.box + " did not answer, so its vault cannot be read right now.";
+      b.addEventListener("click", function () { vaultSelectTarget(t.box); });
+      row.appendChild(b);
+    });
+    wrap.appendChild(row);
+    vaultRenderScope();
+  }
+
+  // The scope line: what this tab is pointed at right now.
+  function vaultRenderScope() {
+    var line = $("#vault-scope");
+    if (!line) return;
+    var targets = vaultState.targets || [];
+    var t = targets.filter(function (x) { return x.box === vaultState.box; })[0];
+    if (!t) { line.hidden = true; return; }
+    var names = t.corpora || [];
+    line.hidden = false;
+    line.textContent = names.length
+      ? "Working with " + t.box + " - " + names.join(", ") + "."
+      : "Working with " + t.box + " - no corpora on it yet.";
+  }
+
+  // Choosing a target re-points everything below the chooser.
+  function vaultSelectTarget(box) {
+    if (!box) return;
+    vaultState.box = box;
+    vaultState.corpus = "";
+    vaultState.corpusType = "";
+    vaultState.offset = 0;
+    vaultState.plan = null;
+    vaultState.armed = null;
+    vaultRenderTargets();
+    vaultRenderSubjects(vaultState.rows || []);
+    vaultRenderCorpusPicker();
+    var mine = vaultState.corpora.filter(function (c) { return c.box === box; });
+    if (mine.length) {
+      vaultSelectCorpus(mine[0].corpus, box);
+    } else {
+      var sel = $("#vault-inventory-corpus");
+      if (sel) sel.textContent = "";
+      vaultLoadSources();
+      vaultRenderActions();
+    }
   }
 
   function vaultRenderSubjects(rows) {
@@ -7748,8 +8232,19 @@ var STORAGE = {};
     var empty = $("#vault-subject-empty");
     if (!grid) return;
     grid.textContent = "";
-    if (!rows.length) {
-      if (empty) empty.hidden = false;
+    // Only the chosen target's vaults are shown. The chooser above says
+    // which machine is in play; putting every machine's corpora on one
+    // screen is the thing the chooser exists to stop.
+    var scoped = rows.filter(function (r) {
+      return !vaultState.box || r.box === vaultState.box;
+    });
+    if (!scoped.length) {
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = vaultState.box
+          ? vaultState.box + " has no vault configured yet."
+          : "No vault is configured.";
+      }
       return;
     }
     if (empty) empty.hidden = true;
@@ -7757,17 +8252,23 @@ var STORAGE = {};
     // One card per subject. The subjects come from the corpora the boxes
     // hold, so a corpus the mesh has never heard of still shows up here -
     // named after itself.
+    // Keyed by corpus AND box. Keying by the corpus name alone silently
+    // loses a machine: two appliances that happen to hold a corpus of
+    // the same name collapsed into one card, and the surviving card
+    // kept only the first box's attribution - so a vault that was on two
+    // machines looked like a vault on one, with no way to tell which.
     var byCorpus = {};
-    rows.forEach(function (row) {
+    scoped.forEach(function (row) {
       (row.corpora || []).forEach(function (c) {
-        var key = c;
+        var key = row.box + "\u0000" + c;
         if (!byCorpus[key]) byCorpus[key] = { subject: c, box: row.box, corpora: [] };
         byCorpus[key].corpora.push(c);
       });
     });
-    Object.keys(byCorpus).forEach(function (name) {
-      var info = byCorpus[name];
-      var row = rows.filter(function (r) { return r.box === info.box; })[0] || {};
+    Object.keys(byCorpus).forEach(function (key) {
+      var info = byCorpus[key];
+      var name = info.subject;
+      var row = scoped.filter(function (r) { return r.box === info.box; })[0] || {};
       var plans = row.corpus_plans || [];
       var plan = plans.filter(function (p) { return p.corpus === name; })[0] || {};
 
@@ -7810,17 +8311,22 @@ var STORAGE = {};
     if (!sel) return;
     var current = sel.value;
     sel.textContent = "";
-    vaultState.corpora.forEach(function (c) {
+    // Only the chosen target's corpora: this picker chooses WHAT to work
+    // on inside the machine the chooser picked, not which machine.
+    var mine = vaultState.corpora.filter(function (c) {
+      return !vaultState.box || c.box === vaultState.box;
+    });
+    mine.forEach(function (c) {
       var opt = document.createElement("option");
       opt.value = c.corpus;
-      // The picker shows the name and the type, because two corpora can
-      // be named alike in different boxes and the type is what tells
-      // them apart at a glance.
-      opt.textContent = c.corpus + " — " + c.box +
+      // The name and the type. The machine is already named by the
+      // chooser above, so repeating it here would only be noise.
+      opt.textContent = c.corpus +
         (c.type ? " — " + vaultTypeLabel(c.type) : "");
+      opt.title = c.box;
       sel.appendChild(opt);
     });
-    if (current && vaultState.corpora.some(function (c) { return c.corpus === current; })) {
+    if (current && mine.some(function (c) { return c.corpus === current; })) {
       sel.value = current;
     }
   }
@@ -7854,6 +8360,7 @@ var STORAGE = {};
       return;
     }
     var q = "/mesh/vault/sources?corpus=" + encodeURIComponent(vaultState.corpus) +
+            "&box=" + encodeURIComponent(vaultState.box || "") +
             "&offset=" + vaultState.offset + "&limit=" + vaultState.limit;
     vaultGet(q).then(function (res) {
       if (!res.ok) {
@@ -7946,10 +8453,10 @@ var STORAGE = {};
   }
 
   function vaultScanBox() {
-    var sel = $("#vault-inventory-corpus");
-    var box = vaultState.box;
-    if (sel && sel.value) box = sel.value;
-    return box || vaultState.box || "";
+    // The chosen target. This used to read the corpus picker and send a
+    // CORPUS name as the box, which put every scan on the wrong machine
+    // - or on none.
+    return vaultState.box || "";
   }
 
   function vaultRenderCapacity(report) {
@@ -7975,7 +8482,8 @@ var STORAGE = {};
       node.textContent = "the appliance did not report a budget";
       return;
     }
-    node.textContent = "the appliance's budget: " + parts.join(" - ");
+    node.textContent = (report.box ? report.box : "this Tiiny") +
+      "'s budget: " + parts.join(" - ");
   }
 
   function vaultRenderCandidates(plan) {
@@ -8622,13 +9130,283 @@ var STORAGE = {};
     boot();
   }
 
+  // Agents management tab — a list of every agent registered against the
+  // mesh, what each may do, what each has used, and a way to withdraw
+  // access.  Every request carries authHeaders() so it never leaks
+  // silently on network-bound gateways.
+  //
+  // GET  /mesh/agents — returns an array of agent records.  Each record
+  //   has: id, display_name, owner, created, last_seen, scopes
+  //   (any of "route", "read", "reserve", "admin"), revoked (boolean),
+  //   and usage (requests, tokens, and a breakdown by model).
+  //
+  // POST /mesh/agents/<id>/revoke — withdraws access.  The agent's key
+  //   stops working on its next request.
+
+  /* --------------------------------------------------------------- agents -- */
+
+  // The tab's data holder; null until the first load.
+  var agentsData = null;
+
+  // Called once on first tab-open.  Fetches the agent list.
+  function fetchAgents() {
+    return fetch(API_BASE + "/mesh/agents", authHeaders())
+      .then(function (res) {
+        if (res.status === 404) {
+          // The route is not on this gateway yet.  That is a fact about
+          // the gateway, not a failure of the panel, and it must not take
+          // the dashboard down with it: the tab says what is missing and
+          // the rest of the panel carries on.
+          return { __routeMissing: true };
+        }
+        if (!res.ok) {
+          return res.text().then(function (t) {
+            throw new Error(res.status + ": " + t);
+          });
+        }
+        return res.json();
+      })
+      .then(function (data) {
+        var grid = document.getElementById("agents-grid");
+        var empty = document.getElementById("agents-empty");
+        if (data && data.__routeMissing) {
+          agentsData = [];
+          if (grid) grid.innerHTML = "";
+          if (empty) {
+            empty.hidden = false;
+            empty.textContent =
+              "This gateway has no /mesh/agents route - the agent registry is not deployed here.";
+          }
+          return;
+        }
+        agentsData = data;
+        renderAgents();
+      })
+      .catch(function (err) {
+        // The same rule for any other failure: the Agents tab reports it,
+        // the dashboard does not go down with it.
+        var empty = document.getElementById("agents-empty");
+        if (empty) {
+          empty.hidden = false;
+          empty.textContent = "The agent registry could not be read: " + describeError(err);
+        }
+      });
+  }
+
+  // Revoke a single agent.  Uses confirm() for a quick safety net,
+  // then POST /mesh/agents/<id>/revoke with auth.
+  function revokeAgent(id) {
+    // Safety net: the operation is irreversible on the agent's next call.
+    if (!confirm("Revoke this agent?  Its key will stop working on the next request.")) {
+      return;
+    }
+
+    var card = document.getElementById("agent-card-" + id);
+    if (!card) return;
+
+    // Show a spinner on the status line.
+    var status = card.querySelector(".agent-status");
+    if (status) {
+      status.className = "agent-status spinning";
+      status.textContent = "revoking…";
+    }
+
+    return fetch(
+      API_BASE + "/mesh/agents/" + encodeURIComponent(id) + "/revoke",
+      {
+        method: "POST",
+        headers: authHeaders(),
+      }
+    )
+      .then(function (res) {
+        if (!res.ok) {
+          return res.text().then(function (t) {
+            throw new Error(res.status + ": " + t);
+          });
+        }
+        // Reload the whole list so the UI stays consistent with the
+        // gateway's view of the world (the revoke endpoint may not
+        // return the updated record).
+        return fetchAgents();
+      })
+      .catch(function (err) {
+        if (status) {
+          status.className = "agent-status err";
+          status.textContent = "revoke failed: " + describeError(err);
+          status.textContent = "revoke failed";
+          status.title = describeError(err);
+        }
+      });
+  }
+
+  // Render the agents tab from agentsData.  Handles empty and error
+  // states gracefully.
+  function renderAgents() {
+    var grid = document.getElementById("agents-grid");
+    var empty = document.getElementById("agents-empty");
+
+    if (!grid) return; // tab panel hasn't been added to the DOM yet.
+
+    if (!agentsData || !Array.isArray(agentsData) || agentsData.length === 0) {
+      grid.innerHTML = "";
+      if (empty) empty.hidden = false;
+      return;
+    }
+
+    // Only show the first non-revoked agent's model breakdown if the
+    // user clicks on it; keep the rest collapsed to avoid a wall of
+    // per-model detail.  Actually, let's show usage but collapse
+    // model breakdown behind a click (the Week tab expands it on the
+    // whole row; we do the same here).
+    var html = "";
+    agentsData.forEach(function (agent) {
+      html += renderAgentCard(agent);
+    });
+    grid.innerHTML = html;
+    if (empty) empty.hidden = true;
+
+    // Wire up the per-agent expand/collapse for model breakdowns.
+    grid.querySelectorAll(".agent-model-toggle").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var detail = btn.parentElement.querySelector(".agent-model-detail");
+        if (!detail) return;
+        var hidden = detail.getAttribute("hidden") !== null;
+        if (hidden) {
+          detail.removeAttribute("hidden");
+          btn.textContent = "hide details";
+        } else {
+          detail.setAttribute("hidden", "");
+          btn.textContent = "show model breakdown";
+        }
+      });
+    });
+
+    // Wire up the revoke buttons.
+    grid.querySelectorAll(".agent-revoke-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-id");
+        if (id) revokeAgent(id);
+      });
+    });
+  }
+
+  // Build the HTML for a single agent card.
+  function renderAgentCard(agent) {
+    var id = agent.id || "";
+    var name = agent.display_name || agent.label || id.substring(0, 12);
+    var owner = agent.owner || "";
+    var lastSeen = agent.last_seen || "";
+    var scopes = agent.scopes || [];
+    var revoked = agent.revoked === true;
+    var usage = agent.usage || {};
+    var requests = usage.requests || 0;
+    var tokens = usage.tokens || 0;
+    var breakdown = usage.breakdown || {};
+
+    // Format last_seen for readability.
+    var lastSeenText = "";
+    if (lastSeen) {
+      // The gateway sends a date string; display it as-is if it looks
+      // like ISO, otherwise show the raw value.
+      try {
+        var d = new Date(lastSeen);
+        if (!isNaN(d.getTime())) {
+          lastSeenText = d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        } else {
+          lastSeenText = lastSeen;
+        }
+      } catch (e) {
+        lastSeenText = lastSeen;
+      }
+    }
+
+    // Scopes as chips.
+    var scopeHtml = "";
+    if (scopes.length > 0) {
+      scopeHtml = '<div class="agent-scopes">';
+      scopes.forEach(function (s) {
+        scopeHtml += '<span class="agent-scope">' + s + "</span>";
+      });
+      scopeHtml += "</div>";
+    }
+
+    // Usage stats.
+    var usageHtml = "";
+    if (requests > 0 || tokens > 0 || Object.keys(breakdown).length > 0) {
+      usageHtml = '<div class="agent-usage">';
+      usageHtml += '<div class="agent-usage-header">Usage</div>';
+      usageHtml += '<div class="agent-usage-stats">';
+      if (requests > 0) {
+        usageHtml += '<span class="agent-stat-k">requests</span><span class="agent-stat-v">' + requests + "</span> ";
+      }
+      if (tokens > 0) {
+        usageHtml += '<span class="agent-stat-k">tokens</span><span class="agent-stat-v">' + tokens + "</span>";
+      }
+      usageHtml += "</div>";
+
+      // Model breakdown (collapsible).
+      var hasBreakdown = Object.keys(breakdown).length > 0;
+      if (hasBreakdown) {
+        usageHtml += '<div class="agent-model-toggle"><button type="button" class="btn" style="font-size:var(--tm-step--2);padding:2px 8px;">show model breakdown</button></div>';
+        usageHtml += '<div class="agent-model-detail" hidden><div class="agent-model-list">';
+        Object.keys(breakdown).sort().forEach(function (model) {
+          var info = breakdown[model];
+          var modelText = model;
+          if (typeof info === "object") {
+            var modelReqs = info.requests || 0;
+            var modelTokens = info.tokens || 0;
+            modelText = model + " (" + modelReqs + " req, " + modelTokens + " tok)";
+          }
+          usageHtml += '<span class="agent-model-chip">' + modelText + "</span>";
+        });
+        usageHtml += "</div></div>";
+      }
+      usageHtml += "</div>";
+    }
+
+    // Revoke button (only for non-revoked agents).
+    var actionsHtml = "";
+    if (!revoked) {
+      actionsHtml = '<div class="agent-actions">';
+      actionsHtml += '<button type="button" class="btn btn-primary agent-revoke-btn" data-id="' + id + '">revoke</button>';
+      actionsHtml += '<span class="agent-status">&nbsp;</span>';
+      actionsHtml += "</div>";
+    }
+
+    // Build the card HTML.
+    var cardClass = "agent-card" + (revoked ? " revoked" : "");
+    var stateClass = revoked ? "agent-state revoked" : "agent-state active";
+    var stateLabel = revoked ? "revoked" : "active";
+
+    return (
+      '<div class="' + cardClass + '" id="agent-card-' + id + '">' +
+      '<div class="agent-head">' +
+      '<span class="agent-id" title="' + id + '">' + escapeHtml(name) + "</span>" +
+      '<span class="' + stateClass + '">' + stateLabel + "</span>" +
+      "</div>" +
+      '<div class="agent-meta">' +
+      '<span class="owner">' + escapeHtml(owner) + "</span>" +
+      (lastSeenText ? ' <span class="sep">\u00b7</span> <span>' + escapeHtml(lastSeenText) + "</span>" : "") +
+      "</div>" +
+      scopeHtml +
+      usageHtml +
+      actionsHtml +
+      "</div>"
+    );
+  }
+
   // Expose a tiny surface for debugging / tests.
   window.AgentCommonsDashboard = {
     apiBase: API_BASE,
     reload: function () {
       fetchMesh();
     },
-    state: state
+    state: state,
+    // Agents helpers exposed for testing.
+    agentsData: function () { return agentsData; },
+    fetchAgents: fetchAgents,
+    revokeAgent: revokeAgent,
+    renderAgents: renderAgents,
   };
 })();
 /* == end MESH_JS == */

@@ -35,6 +35,7 @@
   --tm-bg: #0a0d14;
   --tm-surface: #111623;
   --tm-fg: #e9edf7;
+  --tm-reserved: #4a5468;   /* the filesystem's unavailable space: dimmed so it cannot be confused with System */
   --tm-muted: #98a3b8;
   --tm-border: #212a3c;
   --tm-accent: #5b8cff;
@@ -2835,6 +2836,79 @@ input.control[type="password"] {
 /* The strip at the top of the Vaults tab that carries the guide
    button, the scan bar, the candidates list, and the capacity line. */
 
+/* The target chooser. One row of buttons, one per Tiiny that has a
+   vault. It wraps rather than scrolls, so five Tiiny still read as
+   five choices and not as a carousel. */
+.vault-targets-wrap {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  background: var(--tm-surface);
+}
+
+.vault-targets-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.vault-targets-label {
+  font-size: var(--tm-step-0);
+  font-weight: 600;
+  color: var(--tm-fg);
+}
+
+.vault-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vault-target {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 14px;
+  min-width: 0;
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius-sm);
+  background: var(--tm-surface-2);
+  color: var(--tm-fg);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vault-target:hover { border-color: var(--tm-border-strong); }
+
+.vault-target.on {
+  border-color: var(--tm-accent);
+  background: var(--tm-accent-soft);
+}
+
+.vault-target-name {
+  font-size: var(--tm-step-0);
+  font-weight: 600;
+}
+
+.vault-target-meta {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted);
+}
+
+.vault-target.on .vault-target-meta { color: var(--tm-fg); }
+
+/* The scope line: which machine everything below is working with. It is
+   the sentence that keeps a reader from wondering. */
+.vault-scope {
+  margin-top: 10px;
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted);
+}
+
 .vault-guide {
   margin: 0 0 18px;
   padding: 12px 14px;
@@ -3153,4 +3227,202 @@ input.control[type="password"] {
   color: var(--tm-muted, #98a3b8);
   margin-top: 3px;
   line-height: 1.45;
+}
+
+/* ---------------------------------------------------------------- agents -- */
+/* The Agents tab: a list of every agent registered against the mesh,
+   with their scopes, usage, and a revoke button. */
+
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: var(--tm-gap);
+  align-items: start;
+}
+
+.agent-card {
+  background: var(--tm-surface, #111623);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: var(--tm-radius, 14px);
+  padding: 14px 15px 15px;
+}
+
+.agent-card.revoked {
+  opacity: 0.65;
+}
+
+.agent-card.revoked .agent-state {
+  color: var(--tm-down, #ff6f7d);
+}
+
+.agent-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.agent-id {
+  font-family: var(--tm-font-mono);
+  font-size: var(--tm-step-0);
+  font-weight: 620;
+  color: var(--tm-fg, #e9edf7);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.agent-state {
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.agent-state.revoked {
+  color: var(--tm-down, #ff6f7d);
+  background: color-mix(in oklab, var(--tm-down, #ff6f7d) 14%, transparent);
+  border-color: color-mix(in oklab, var(--tm-down, #ff6f7d) 36%, transparent);
+}
+
+.agent-state.active {
+  color: var(--tm-ok, #3ddc97);
+  background: color-mix(in oklab, var(--tm-ok, #3ddc97) 14%, transparent);
+  border-color: color-mix(in oklab, var(--tm-ok, #3ddc97) 34%, transparent);
+}
+
+.agent-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+}
+
+.agent-meta .owner {
+  color: var(--tm-fg, #e9edf7);
+  font-weight: 560;
+}
+
+.agent-meta .sep {
+  color: var(--tm-border, #212a3c);
+}
+
+.agent-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.agent-scope {
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.05em;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--tm-surface-2, #161b28);
+  border: 1px solid var(--tm-border, #212a3c);
+  color: var(--tm-fg, #e9edf7);
+}
+
+.agent-usage {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tm-border, #212a3c);
+}
+
+.agent-usage-header {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+  margin-bottom: 6px;
+}
+
+.agent-usage-stats {
+  display: flex;
+  gap: var(--tm-gap);
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.agent-stat-k {
+  font-size: var(--tm-step--2);
+  color: var(--tm-muted, #98a3b8);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.agent-stat-v {
+  font-size: var(--tm-step-0);
+  font-weight: 620;
+  color: var(--tm-fg, #e9edf7);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-model-list {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.agent-model-chip {
+  font-size: var(--tm-step--2);
+  font-family: var(--tm-font-mono);
+  color: var(--tm-muted, #98a3b8);
+  background: var(--tm-surface-2, #161b28);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+
+.agent-actions {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tm-border, #212a3c);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-actions .btn {
+  font-size: var(--tm-step--1);
+}
+
+.agent-actions .agent-status {
+  font-size: var(--tm-step--1);
+  color: var(--tm-muted, #98a3b8);
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-status.ok {
+  color: var(--tm-ok, #3ddc97);
+}
+
+.agent-status.err {
+  color: var(--tm-down, #ff6f7d);
+}
+
+.agent-status.spinning::after {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: agent-spin 0.6s linear infinite;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+@keyframes agent-spin {
+  to { transform: rotate(360deg); }
 }

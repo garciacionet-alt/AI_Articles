@@ -302,9 +302,9 @@ Target: **more than 80% of delegated tokens on an appliance.**
 ## 9. During a delegated run, stop the auto-loader
 
 A gateway that puts the appliances back to their default models at startup
-will evict the specialist you just loaded, mid-batch. The TiinyMesh
+will evict the specialist you just loaded, mid-batch. The Uncommon Agency
 gateway has an `auto_restore` flag for exactly this — see the
-`tiiny-mesh-multi-target` skill.
+`tiiny-mesh-multi-target` skill (installed name; renaming it to `uncommon-agency-multi-target` is a pending decision).
 
 ---
 

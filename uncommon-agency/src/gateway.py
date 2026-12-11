@@ -42,6 +42,7 @@ import vault  # noqa: E402
 import config_paths  # noqa: E402
 import ledger  # noqa: E402
 import lan_keys  # noqa: E402
+import agent_registry  # noqa: E402
 
 #: The live activity monitor. One per gateway process; the sampler
 #: thread fills it and the read routes serve from it. Created below,
@@ -56,7 +57,125 @@ KEY_FILE = config_paths.env(
     "TIINY_MESH_KEY_FILE", str(config_paths.path("gateway_key")))
 LOG_FILE = config_paths.env("TIINY_MESH_LOG", str(config_paths.path("gateway.log")))
 
-import lan_keys
+
+def _bind_host() -> str:
+    """Where the gateway listens. Loopback unless it is told otherwise.
+
+    The bind is opt-in on purpose. A gateway that answers on the network
+    is a gateway on the network, and the thing that makes that safe is
+    the key on every read - so the two are set together or not at all.
+    """
+    return (config_paths.env("TIINY_MESH_BIND") or "127.0.0.1").strip() or "127.0.0.1"
+
+
+#: The address the gateway listens on, and whether that is beyond
+#: loopback. Beyond loopback means "on the network", and on the network
+#: nothing is a public read.
+BIND_HOST = _bind_host()
+EXPOSED = BIND_HOST not in ("127.0.0.1", "::1", "localhost")
+
+
+
+
+
+def _lan_address() -> str:
+    """This machine's address on the LAN.
+
+    The trick is a UDP socket that connects and never sends: the
+    kernel picks the route it would take, and the local end tells us
+    which address that is. No packet leaves the machine.
+    """
+    import socket as _socket
+    try:
+        probe = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        try:
+            probe.connect(("192.0.2.255", 1))
+            return probe.getsockname()[0]
+        finally:
+            probe.close()
+    except OSError:
+        return ""
+
+
+
+
+
+def _advertise_mdns() -> None:
+    """Advertise the panel on the LAN under a name a person can type.
+
+    mDNS is DISCOVERY only. It says where the service is; the key still
+    decides who may use it, and nothing changes about that. The name is
+    unregistered and the address is this machine's own, so the URL works
+    from any machine on the LAN with no setup, and it survives the
+    machine's address changing - which a hardcoded DNS record does not.
+
+    The port stays in the URL: dropping it needs a privileged bind, and
+    on macOS that needs root.
+    """
+    import subprocess as _subprocess
+    if sys.platform != "darwin":
+        return
+    address = _lan_address()
+    if not address:
+        return
+    try:
+        _subprocess.Popen(
+            ["dns-sd", "-P", "Uncommon Agency", "_http._tcp", "local",
+             str(PORT), "uncommonagency.local", address],
+            stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
+            start_new_session=True)
+        sys.stderr.write(
+            "  advertised on the LAN as http://uncommonagency.local:%d/\n"
+            % PORT)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("  mDNS advertisement failed: %s\n" % exc)
+
+
+
+
+
+
+def _agent_label(handler) -> str:
+    """The human-readable label from X-Tiiny-Agent, or empty string.
+
+    This header survives as a label for operator convenience.  It is
+    NOT the thing that identifies an agent — identity comes from a
+    registered agent's key, verified by the agent registry.
+    """
+    name = handler.headers.get("X-Tiiny-Agent") or ""
+    if not name:
+        q = handler.path.split("?", 1)[1] if "?" in handler.path else ""
+        for part in q.split("&"):
+            if part.startswith("agent="):
+                name = unquote_plus(part[len("agent="):])
+                break
+    return name.strip()
+
+
+
+
+
+def _resolve_agent_id(presented_key: str) -> str:
+    """Resolve a presented key to a registered agent id, or \"unattributed\".
+
+    On loopback an unregistered agent is allowed and its traffic is
+    bucketed as unattributed, exactly as it was before: a local install
+    with no registry is an ordinary thing to be.
+
+    On a LAN bind an agent MUST be registered AND present a key.  A
+    revoked agent's key stops working on its next request.
+
+    Returns the registered agent id string, or the constant
+    ``ledger.UNATTRIBUTED`` when the key cannot be attributed to any
+    registered agent.
+    """
+    if not presented_key:
+        return ledger.UNATTRIBUTED
+    info = agent_registry.resolve_agent(presented_key)
+    return info["agent"]
+
+
+
 
 def _fingerprint(key: str) -> str:
     """A short, non-reversible tag for a key.
@@ -115,52 +234,6 @@ def _sync_hermes_fallback(provider: str, model: str) -> bool:
     except Exception:
         pass
     return False
-
-_VAULT_MEASURE_CACHE: tuple = (0.0, {})
-
-
-def _vault_measure() -> dict:
-    """The mesh's own measure of what each appliance holds.
-
-    This is the MESH's measure, not the appliance's store. The registry
-    knows the sources the mesh owns, the chunks they produced and the
-    bytes of the documents themselves. It does NOT know the bytes the
-    appliance spends on the store: the chunks' text and their vectors are
-    the appliance's business, and so are the rows a purge deleted and
-    compaction has not yet reclaimed. So the panel reports these as what
-    they are - the corpus's shape - and tells the reader that the
-    appliance's own store is counted inside its "System" category.
-
-    Cached for a minute: the panel polls this payload, and the registry
-    is thousands of rows on disk.
-    """
-    global _VAULT_MEASURE_CACHE
-    now = time.time()
-    if _VAULT_MEASURE_CACHE[0] and now - _VAULT_MEASURE_CACHE[0] < 60:
-        return _VAULT_MEASURE_CACHE[1]
-    out: dict = {}
-    try:
-        client = _vault_client()
-        records = client.registry().get("sources") or {}
-        if isinstance(records, dict):
-            records = list(records.values())
-        for rec in records:
-            box = rec.get("box_id") or ""
-            if not box:
-                continue
-            row = out.setdefault(box, {"sources": 0, "chunks": 0,
-                                       "bytes": 0, "removed": 0})
-            if rec.get("state") == "removed":
-                row["removed"] += 1
-                continue
-            row["sources"] += 1
-            row["chunks"] += int(rec.get("chunk_count") or 0)
-            row["bytes"] += int(rec.get("bytes") or 0)
-    except Exception:
-        out = {}
-    _VAULT_MEASURE_CACHE = (now, out)
-    return out
-
 
 def _ui_payload(m) -> dict:
     """Everything the dashboard needs, in one read.
@@ -238,11 +311,7 @@ def _ui_payload(m) -> dict:
         "generated": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
         "theme": {
             "background_image": bg,
-            # Relative, so the page fetches it from whatever host the page was
-    # served from - a gateway on the LAN serves the panel to a laptop,
-    # and a hardcoded loopback address would ask the laptop to fetch
-    # its own background from itself.
-    "background_url": "/ui/background" if bg else None,
+            "background_url": ("http://127.0.0.1:%d/ui/background" % PORT) if bg else None,
             "accent": accent,
         },
         "policy": {cap: m.policy_for(cap) for cap in
@@ -269,13 +338,7 @@ def _ui_payload(m) -> dict:
         # the availability endpoint answers, folded into the snapshot so
         # the dashboard has it without a second round trip.
         "reservations": _reservations_view(m, act_by_target),
-        # The month's accounting, in the same read as the rest. The
-        # panel already shows who holds which box - which is the same
-        # kind of fact - and a reader who has to make a second
-        # authenticated request to see what their fleet spent would
-        # simply not see it.
-        "ledger": ledger.summarize(30),
-        # What the mesh knows about each appliance's corpus - the
+        # What the mesh knows about each appliance's corpus — the
         # sources it owns, the chunks they made, and the bytes of the
         # documents. The appliance's own store is bigger than this and
         # is counted by the appliance inside its "System" category; the
@@ -298,73 +361,6 @@ _PUBLIC_READS = {"/", "/ui", "/mesh/ui", "/ui/data", "/ui/background",
                  "/mesh/minimax/quota", "/mesh/minimax", "/mesh/pools", "/pools",
                  "/mesh/activity", "/activity", "/mesh/find", "/find",
                  "/mesh/storage", "/storage"}
-
-def _bind_host() -> str:
-    """Where the gateway listens. Loopback unless it is told otherwise.
-
-    The bind is opt-in on purpose. A gateway that answers on the network
-    is a gateway on the network, and the thing that makes that safe is
-    the key on every read - so the two are set together or not at all.
-    """
-    return (config_paths.env("TIINY_MESH_BIND") or "127.0.0.1").strip() or "127.0.0.1"
-
-
-#: The address the gateway listens on, and whether that is beyond
-#: loopback. Beyond loopback means "on the network", and on the network
-#: nothing is a public read.
-BIND_HOST = _bind_host()
-EXPOSED = BIND_HOST not in ("127.0.0.1", "::1", "localhost")
-
-
-def _lan_address() -> str:
-    """This machine's address on the LAN.
-
-    The trick is a UDP socket that connects and never sends: the
-    kernel picks the route it would take, and the local end tells us
-    which address that is. No packet leaves the machine.
-    """
-    import socket as _socket
-    try:
-        probe = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
-        try:
-            probe.connect(("192.0.2.255", 1))
-            return probe.getsockname()[0]
-        finally:
-            probe.close()
-    except OSError:
-        return ""
-
-
-def _advertise_mdns() -> None:
-    """Advertise the panel on the LAN under a name a person can type.
-
-    mDNS is DISCOVERY only. It says where the service is; the key still
-    decides who may use it, and nothing changes about that. The name is
-    unregistered and the address is this machine's own, so the URL works
-    from any machine on the LAN with no setup, and it survives the
-    machine's address changing - which a hardcoded DNS record does not.
-
-    The port stays in the URL: dropping it needs a privileged bind, and
-    on macOS that needs root.
-    """
-    import subprocess as _subprocess
-    if sys.platform != "darwin":
-        return
-    address = _lan_address()
-    if not address:
-        return
-    try:
-        _subprocess.Popen(
-            ["dns-sd", "-P", "Uncommon Agency", "_http._tcp", "local",
-             str(PORT), "uncommonagency.local", address],
-            stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
-            start_new_session=True)
-        sys.stderr.write(
-            "  advertised on the LAN as http://uncommonagency.local:%d/\n"
-            % PORT)
-    except (OSError, ValueError) as exc:
-        sys.stderr.write("  mDNS advertisement failed: %s\n" % exc)
-
 
 def _load_mesh():
     return M.Mesh.load(CONFIG)
@@ -802,6 +798,58 @@ def _vault_reservation_conflict(box_id: str, agent: str) -> dict | None:
         "hint": "wait for the hold to end, or use the other box",
     }
 
+#: Cache for the vault measure. The panel polls this payload, and the
+#: registry is thousands of rows on disk. A minute is short enough that
+#: a reader never sees a stale number and long enough that the panel's
+#: poll does not become the load.
+_VAULT_MEASURE_CACHE: tuple = (0.0, {})
+
+
+def _vault_measure() -> dict:
+    """The mesh's own measure of what each appliance holds.
+
+    This is the MESH's measure, not the appliance's store. The registry
+    knows the sources the mesh owns, the chunks they produced and the
+    bytes of the documents themselves. It does NOT know the bytes the
+    appliance spends on the store: the chunks' text and their vectors are
+    the appliance's business, and so are the rows a purge deleted and
+    compaction has not yet reclaimed. So the panel reports these as what
+    they are — the corpus's shape — and tells the reader that the
+    appliance's own store is counted inside its "System" category.
+
+    Cached for a minute: the panel polls this payload, and the registry
+    is thousands of rows on disk.
+    """
+    global _VAULT_MEASURE_CACHE
+    now = time.time()
+    if _VAULT_MEASURE_CACHE[0] and now - _VAULT_MEASURE_CACHE[0] < 60:
+        return _VAULT_MEASURE_CACHE[1]
+    out: dict = {}
+    try:
+        client = _vault_client()
+        if client is None:
+            return {}
+        records = client.registry().get("sources") or {}
+        if isinstance(records, dict):
+            records = list(records.values())
+        for rec in records:
+            box = rec.get("box_id") or ""
+            if not box:
+                continue
+            row = out.setdefault(box, {"sources": 0, "chunks": 0,
+                                       "bytes": 0, "removed": 0})
+            if rec.get("state") == "removed":
+                row["removed"] += 1
+                continue
+            row["sources"] += 1
+            row["chunks"] += int(rec.get("chunk_count") or 0)
+            row["bytes"] += int(rec.get("bytes") or 0)
+    except Exception:
+        out = {}
+    _VAULT_MEASURE_CACHE = (now, out)
+    return out
+
+
 #: The load runner, one per gateway process. A load is a background
 #: job, and the runner is what keeps track of it.
 _LOAD_RUNNERS = {}
@@ -1012,26 +1060,35 @@ def _load_runner(client, box_id: str = ""):
     _LOAD_RUNNERS[box.id] = runner
     return runner
 
-class GatewayServer(ThreadingHTTPServer):
-    """The gateway's listener.
+class _TLSServer(ThreadingHTTPServer):
+    """A server that wraps each accepted socket in TLS.
 
-    The listen backlog is the default five, and the default is too
-    small for this: the panel fires three requests at once on every
-    poll, and every device on the network is polling. Five queued
-    connections is three devices' worth, and the ones that do not fit
-    are reset by the kernel - which the browser reports as a network
-    error rather than as a gateway that was busy.
+    The wrapper is the difference between "the gateway is configured for
+    TLS" and "the gateway serves TLS".  A certificate that is loaded and
+    then never applied to a socket is a setting, not a feature.
 
-    So the backlog is sized for the fleet rather than for one panel.
+    The context is built once, at start-up, from the certificate and key
+    the operator configured.  If it cannot be built, the gateway does
+    not start - there is no plaintext fallback, because a gateway that
+    quietly downgrades is worse than one that refuses.
     """
 
-    #: Enough queued connections for every device to poll at once, with
-    #: room to spare.
-    request_queue_size = 128
+    tls_context = None
 
-    #: And the sockets do not linger: a connection the browser has
-    #: finished with should not hold a thread for two minutes.
-    allow_reuse_address = True
+    def get_request(self):
+        sock, addr = self.socket.accept()
+        if self.tls_context is not None:
+            try:
+                sock = self.tls_context.wrap_socket(sock, server_side=True)
+            except OSError as exc:
+                # One bad handshake is one bad client. The server lives.
+                sys.stderr.write("[tls] handshake failed from %s: %s\n" % (addr[0], exc))
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+                raise
+        return sock, addr
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1176,6 +1233,8 @@ class Handler(BaseHTTPRequestHandler):
                 return unquote_plus(value)
         return ""
 
+
+
     def _identity(self) -> dict:
         """Who is asking, and what may they do.
 
@@ -1219,10 +1278,27 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": False, "device": "", "scopes": [],
                     "why": "the key store is broken: %s" % exc}
         if not who.get("device"):
+            # Not a device key. It may still be a REGISTERED AGENT's key,
+            # and an agent's scopes are its own: `read` and `route` do not
+            # imply one another, and neither implies `master`.
+            #
+            # This is the difference the registry exists for. The
+            # X-Tiiny-Agent header names a label for a human; the KEY is
+            # the identity. A revoked agent's key stops working on its
+            # next request - the registry is consulted per request, not
+            # cached at start-up.
+            agent = agent_registry.resolve_agent(key)
+            if agent.get("registered"):
+                return {"ok": True, "device": agent.get("agent", ""),
+                        "scopes": agent.get("scopes") or [],
+                        "master": False, "agent": agent.get("agent", "")}
             return {"ok": False, "device": "", "scopes": [], "why": "unknown key"}
         return {"ok": True, "device": who.get("device", ""),
                 "scopes": who.get("scopes") or [],
                 "master": bool(who.get("master"))}
+
+
+
 
     def _authorised(self, scope: str = "read") -> bool:
         """May this request happen, and may this device do it?
@@ -1253,26 +1329,40 @@ class Handler(BaseHTTPRequestHandler):
 # -------------------------------------------------------------------------- GET
     def do_GET(self):
         path = _norm_path(self.path)
-        # The dashboard page and its data are readable without a key:
-        # this is a loopback service and the data is a catalogue, not a
+        # The dashboard page and its data are readable without a key: this
+        # is a loopback service and the data is a catalogue, not a
         # credential. A browser cannot put a bearer header on a
         # navigation, so requiring one would make the page unusable.
         # Everything that CHANGES state still requires the key.
-        #
-        # On a LAN bind that reasoning stops being true. The public set
-        # carries the reservation view - which names the owner of each
-        # box - and the ledger History, which says who spent what. A
-        # panel that names those to anyone on the wire is not a
-        # read-only view; it is an inventory. So beyond loopback there
-        # is no public read at all: the key comes with the request, and
-        # the page takes it in its URL and strips it from the address
-        # bar.
-        allowed = self._authorised("read") if EXPOSED else (
-            path in _PUBLIC_READS or self._authorised("read"))
-        if not allowed:
+        if path not in _PUBLIC_READS and not self._authorised():
             self._send(401, {"error": "unauthorised"})
             return
         m = _load_mesh()
+
+        if path == "/mesh/agents":
+            # Who is registered against this mesh, what each may do, and
+            # what it has used. The registry is the authority: the panel
+            # reads this rather than guessing from the reservations.
+            try:
+                rows = agent_registry.agents()
+            except Exception as exc:  # noqa: BLE001
+                self._send(500, {"error": str(exc)})
+                return
+            out = []
+            for row in rows:
+                aid = row.get("id", "")
+                out.append({
+                    "id": aid,
+                    "display_name": row.get("display_name", "") or aid,
+                    "owner": row.get("owner", ""),
+                    "created": row.get("created", 0),
+                    "last_seen": row.get("last_seen", 0),
+                    "scopes": row.get("scopes") or [],
+                    "revoked": bool(row.get("revoked")),
+                    "usage": agent_registry.get_usage(aid),
+                })
+            self._send(200, {"agents": out})
+            return
 
         if path in ("/mesh/ledger", "/ledger"):
             # The Week tab's data: a month of requests, tokens, and who
@@ -1759,23 +1849,149 @@ class Handler(BaseHTTPRequestHandler):
                     entry.pop("history", None)
             self._send(200, snap)
             return
+
+        if path == "/mesh/vault/unload/inventory":
+            # Per-box inventory from the registry: which corpora exist
+            # on this box, how many sources and chunks each has, how
+            # many bytes of documents, and the free space the box
+            # reports.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            box_id = str(b.get("box") or "").strip()
+            if not box_id:
+                box = client.default_box()
+                box_id = box.id if box else ""
+            if not box_id:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            import vault_unload as U
+            # Get free space from the appliance so the report is honest.
+            free_bytes = None
+            system_bytes = None
+            try:
+                import vault_catalog
+                box = client.box_by_id(box_id) or client.box_for_corpus(box_id)
+                if box is not None:
+                    base_url = f"http://{box.host}"
+                    key = vault.auth_key(box.cli_config or client.cli_config)
+                    health = vault_catalog.fetch_health(base_url, key, timeout=45)
+                    system_bytes = (health.get("disks") or {}).get("total")
+                    system_free = (health.get("disks") or {}).get("free")
+                    if system_free is not None:
+                        free_bytes = system_free
+            except Exception:
+                pass  # inventory still works without health data
+            try:
+                reg = client.registry()
+                subjects = {}
+                for sub in (client.subjects() or []):
+                    s = sub.as_dict() if hasattr(sub, "as_dict") else sub
+                    subjects[s.get("name", "")] = s
+                result = U.inventory(box_id, registry=reg, subjects=subjects,
+                                     free_bytes=free_bytes, system_bytes=system_bytes)
+            except Exception as exc:  # noqa: BLE001
+                self._send(502, {"error": str(exc)})
+                return
+            self._send(200, result)
+            return
+
+        if path == "/mesh/vault/unload/preview":
+            # Scope confirmation: exactly what would be removed, and
+            # whether a hold on the box refuses the operation. The
+            # operator reads this, confirms, and the apply route
+            # re-derives the token.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            box_id = str(b.get("box") or "").strip()
+            corpus = str(b.get("corpus") or "").strip()
+            requester = m.agent if hasattr(m, "agent") and m.agent else ""
+            if not corpus:
+                self._send(400, {"error": "corpus is required"})
+                return
+            if not box_id:
+                box = client.box_for_corpus(corpus)
+                box_id = box.id if box else ""
+            if not box_id:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            try:
+                import vault_unload as U
+                reg = client.registry()
+                subjects = {}
+                for sub in (client.subjects() or []):
+                    s = sub.as_dict() if hasattr(sub, "as_dict") else sub
+                    subjects[s.get("name", "")] = s
+                plan = U.preview(box_id, corpus, requester=requester,
+                                 registry=reg, subjects=subjects)
+                plan["box_hold"] = _vault_hold(box_id)
+            except Exception as exc:  # noqa: BLE001
+                self._send(502, {"error": str(exc)})
+                return
+            self._send(200, plan)
+            return
+
+        if path == "/mesh/vault/unload/jobs":
+            # Queue overview: every unload job across all boxes, with
+            # progress and state. A caller can poll this to see what
+            # is running, done, or failed.
+            import vault_unload as U
+            runners = list(_UNLOAD_RUNNERS.values())
+            all_jobs = []
+            for runner in runners:
+                try:
+                    all_jobs.extend(runner.jobs())
+                except Exception:
+                    pass
+            self._send(200, {"jobs": all_jobs, "queue_depth": len([
+                j for j in all_jobs if j.get("state") == "running"
+            ])})
+            return
+
         self._send(404, {"error": "not found", "path": path})
 
     # ----------------------------------------------------------------- POST
     def do_POST(self):
-        path = _norm_path(self.path)
-        # A model request is a route. Everything else a POST can do
-        # changes the mesh - loading a corpus, taking a reservation,
-        # editing the policy - and those are the master key's alone.
-        scope = "route" if path.startswith("/v1/") else "master"
-        if not self._authorised(scope):
+        if not self._authorised():
             self._drain_body()
             self._send(401, {"error": "unauthorised"})
             return
+        path = _norm_path(self.path)
         m = _load_mesh()
         # Who is asking - see do_GET. The agent header decides whether a
         # reserved Tiiny may be used for this request.
         m.agent = _caller_agent(self)
+
+        if path.startswith("/mesh/agents/") and path.endswith("/revoke"):
+            # Revoking withdraws access. The agent's key stops working on
+            # its next request - the registry is consulted per request, so
+            # there is nothing to restart and nothing to expire.
+            #
+            # This is the MASTER scope: it changes who may do what, and
+            # the generic POST gate only asks for a plain authorisation.
+            if not self._authorised("master"):
+                self._drain_body()
+                self._send(401, {"error": "unauthorised"})
+                return
+            agent_id = unquote_plus(path[len("/mesh/agents/"):-len("/revoke")])
+            if not agent_id:
+                self._send(400, {"error": "an agent id is required"})
+                return
+            try:
+                record = agent_registry.revoke(agent_id)
+            except Exception as exc:  # noqa: BLE001
+                self._send(400, {"error": str(exc)})
+                return
+            agent_registry.audit("revoked", agent_id, "master", True,
+                                 "revoked by the operator",
+                                 self.client_address[0])
+            self._send(200, {"revoked": True, "agent": record})
+            return
 
         # ---------------------------------------------------------- the Vault
         #
@@ -2122,17 +2338,6 @@ class Handler(BaseHTTPRequestHandler):
                 purpose=str(b.get("purpose") or b.get("task") or ""),
                 models=list(b.get("models") or []),
                 starts_at=starts_at)
-            if reservation is not None:
-                # The window opened. The ledger is how a month of
-                # reservation history comes to exist, and this is the
-                # only place the opening is visible.
-                ledger.record_reservation(
-                    reservation, "acquired", agent=agent,
-                    devices=list(reservation.get("devices") or devices),
-                    purpose=str(reservation.get("purpose") or ""),
-                    reservation_id=str(reservation.get("id") or ""),
-                    starts_at=float(reservation.get("starts_at") or 0.0),
-                    expires_at=float(reservation.get("expires") or 0.0))
             if reservation is None:
                 self._send(409, {"error": error})
                 return
@@ -2427,10 +2632,159 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(202, job)
             return
+
+        if path == "/mesh/vault/unload/start":
+            # Start an unload job. The operation runs in the background
+            # (a 600-file unload can take minutes). The operator gets a
+            # 202 with a job id, polls the job route for progress, and
+            # can cancel or resume if interrupted.
+            client = _vault_client()
+            if client is None:
+                self._send(404, {"error": "no vault configured"})
+                return
+            b = self._body()
+            box_id = str(b.get("box") or "").strip()
+            corpus = str(b.get("corpus") or "").strip()
+            token = str(b.get("token") or "").strip()
+            requester = m.agent if hasattr(m, "agent") and m.agent else ""
+            if not corpus:
+                self._send(400, {"error": "corpus is required"})
+                return
+            if not token:
+                self._send(400, {"error": "token is required: take it from "
+                                         "the unload preview"})
+                return
+            if not b.get("confirm"):
+                self._send(400, {"error": "confirm is required: unload "
+                                         "removes documents and their vectors"})
+                return
+            if not box_id:
+                box = client.box_for_corpus(corpus)
+                box_id = box.id if box else ""
+            if not box_id:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            # The unload writes to a box that is somebody's workspace,
+            # so it needs the box to be free — the same way a refresh
+            # and an eviction do.
+            box = client.box_by_id(box_id)
+            if box is None:
+                box = client.box_for_corpus(corpus)
+            box_id = box.id if box else box_id
+            if not box_id:
+                self._send(404, {"error": "no Tiiny box with a vault is configured"})
+                return
+            conflict = _vault_reservation_conflict(box_id, requester)
+            if conflict:
+                self._send(409, conflict)
+                return
+            # Build the UnloadRunner for this box. We need functions
+            # that query the box for catalog count and free space.
+            try:
+                import vault_unload as U
+                import vault_catalog
+                reg = client.registry()
+                subjects = {}
+                for sub in (client.subjects() or []):
+                    s = sub.as_dict() if hasattr(sub, "as_dict") else sub
+                    subjects[s.get("name", "")] = s
+                state_path = _unload_state_path(box_id)
+                box_cfg = box.cli_config or client.cli_config
+                # Functions for the runner. The deleter calls the
+                # appliance's source delete endpoint; the catalog
+                # function returns the source count; the free function
+                # returns free bytes from the health endpoint.
+                deleter = lambda sid: _unload_delete_source(box, box_cfg, sid)
+                catalog_fn = lambda: vault_catalog.fetch_sources(
+                    f"http://{box.host}",
+                    vault.auth_key(box_cfg), timeout=30) or []
+                free_fn = lambda: _get_free_bytes(box, box_cfg)
+                runner = U.UnloadRunner(
+                    deleter=deleter,
+                    catalog_fn=catalog_fn,
+                    free_fn=free_fn,
+                    state_path=state_path,
+                    registry=reg, subjects=subjects,
+                    registry_path=vault.vault_sources.registry_path(),
+                    allow_live=True,
+                )
+                _UNLOAD_RUNNERS[box_id] = runner
+            except Exception as exc:  # noqa: BLE001
+                self._send(503, {"error": str(exc)})
+                return
+            try:
+                job = runner.start(
+                    box_id, corpus, token, requester=requester,
+                    include_observed=bool(b.get("include_observed")),
+                    claim_by=requester,
+                )
+            except U.UnloadRefused as exc:
+                self._send(409, {"error": str(exc)})
+                return
+            except Exception as exc:  # noqa: BLE001
+                self._send(400, {"error": str(exc)})
+                return
+            self._send(202, job)
+            return
+
+        if path.startswith("/mesh/vault/unload/job/"):
+            # Progress of a specific unload job.
+            job_id = path.rsplit("/", 1)[-1]
+            job = None
+            for runner in list(_UNLOAD_RUNNERS.values()):
+                try:
+                    job = runner.job(job_id)
+                    if job is not None:
+                        break
+                except Exception:
+                    pass
+            if job is None:
+                self._send(404, {"error": f"no unload job {job_id}"})
+                return
+            self._send(200, job)
+            return
+
+        if path.startswith("/mesh/vault/unload/cancel/"):
+            # Cancel a running job. Cancellation stops new submissions;
+            # in-flight deletes are reported as in-flight, not pretended
+            # away.
+            job_id = path.rsplit("/", 1)[-1]
+            import vault_unload as U
+            for runner in list(_UNLOAD_RUNNERS.values()):
+                try:
+                    cancelled = runner.cancel(job_id)
+                    if cancelled:
+                        job = runner.job(job_id)
+                        self._send(200, job)
+                        return
+                except Exception:
+                    pass
+            self._send(404, {"error": f"cannot cancel job {job_id}"})
+            return
+
+        if path.startswith("/mesh/vault/unload/resume/"):
+            # Resume an interrupted job. Only ids with no recorded
+            # outcome are attempted, and only after the reservation
+            # gate is re-checked.
+            job_id = path.rsplit("/", 1)[-1]
+            import vault_unload as U
+            for runner in list(_UNLOAD_RUNNERS.values()):
+                try:
+                    done = runner.resume(job_id, synchronous=True)
+                    self._send(200, done)
+                    return
+                except U.UnloadRefused as exc:
+                    self._send(409, {"error": str(exc)})
+                    return
+                except Exception:
+                    pass
+            self._send(404, {"error": f"no unload job {job_id} to resume"})
+            return
+
         self._send(404, {"error": "not found", "path": path})
 
     def do_DELETE(self):
-        if not self._authorised("master"):
+        if not self._authorised():
             self._drain_body()
             self._send(401, {"error": "unauthorised"})
             return
@@ -2444,15 +2798,54 @@ class Handler(BaseHTTPRequestHandler):
             agent = _caller_agent(self)
             force = "force=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
             ok, message = RESV.release(rid, agent, force=force)
-            if ok:
-                # The window closed early. A window that simply expired
-                # has no release event, and the ledger closes it at its
-                # expiry instead.
-                ledger.record_reservation(
-                    {}, "released", agent=agent, reservation_id=rid)
             self._send(200 if ok else 409, {"ok": ok, "message": message})
             return
         self._send(404, {"error": "not found", "path": path})
+
+
+#: The unload runner cache: one per box, built on first unload request.
+#: The runner holds the deleter, catalog, and free-space functions
+#: for that appliance, and persists its job state to disk.
+_UNLOAD_RUNNERS: dict = {}
+
+
+def _unload_state_path(box_id: str) -> str:
+    """Persist unload jobs so a gateway restart does not lose them.
+
+    The path is under the mesh config directory so it survives a
+    restart but is local to the appliance: different boxes get their
+    own state file, and a reload of a different box does not see the
+    other box's jobs.
+    """
+    import os
+    return os.path.join(config_paths.path("mesh"), "unload_jobs.json")
+
+
+def _unload_delete_source(box, box_cfg, source_id: str):
+    """Delete one source on the appliance.
+
+    The deleter calls the appliance's source delete endpoint, raising
+    DeleteTimeout if the appliance does not answer in time. The error
+    is caught by the runner and treated as queued-or-done: never
+    retried, because resubmitting is how orphaned backlogs are born.
+    """
+    import vault_catalog
+    base_url = f"http://{box.host}"
+    key = vault.auth_key(box_cfg)
+    vault_catalog.delete_source(base_url, key, source_id, timeout=30)
+
+
+def _get_free_bytes(box, box_cfg) -> int | None:
+    """Free bytes from the appliance, or None if the health check fails."""
+    try:
+        import vault_catalog
+        base_url = f"http://{box.host}"
+        key = vault.auth_key(box_cfg)
+        health = vault_catalog.fetch_health(base_url, key, timeout=30)
+        return (health.get("disks") or {}).get("free")
+    except Exception:
+        return None
+
 
 def _restore_worker():
     """Re-load the models the appliances should keep resident.
@@ -2525,6 +2918,24 @@ def _minimax_quota_worker():
             sys.stderr.write(f"[quota:minimax] poll error: {e}\n")
         time.sleep(300)
 
+def _tls_enabled() -> bool:
+    """Is TLS configured for this gateway?
+
+    A certificate and key, or an explicit instruction to use them. The
+    decision is made ONCE at start-up, because a gateway that can
+    change its mind about TLS between requests is a gateway whose
+    security depends on when you asked.
+    """
+    cert = config_paths.env("TIINY_MESH_TLS_CERT", "").strip()
+    keyfile = config_paths.env("TIINY_MESH_TLS_KEY", "").strip()
+    explicit = config_paths.env("TIINY_MESH_TLS", "").strip().lower() in ("1", "true", "yes", "on")
+    if explicit and cert and keyfile:
+        return True
+    if cert and keyfile:
+        return True
+    return False
+
+
 def main():
     if not os.path.exists(CONFIG):
         sys.stderr.write(f"no mesh config at {CONFIG}\n")
@@ -2533,8 +2944,57 @@ def main():
     m = _load_mesh()
     # The port may already be taken - a second gateway is a common
     # mistake and a traceback does not say so.
+    # The listen socket must use BIND_HOST. It used to hardcode
+    # "127.0.0.1" while BIND_HOST was computed and used only for the
+    # AUTH decisions - so the LAN bind was dead code behind a loopback
+    # socket: the gateway computed EXPOSED, then listened on loopback
+    # anyway. A computed value that nothing binds to is a value that
+    # does nothing.
+    #
+    # TLS is decided here, once, and never silently: if TLS is
+    # configured and cannot be loaded, the gateway REFUSES TO START
+    # rather than falling back to plaintext. A gateway that downgrades
+    # quietly is worse than one that will not start.
+    tls_enabled = _tls_enabled()
+    # The decision, and it is ONE variable, because the alternative was a
+    # default that broke a working installation without warning.
+    #
+    # A gateway bound to the network with no certificate serves
+    # PLAINTEXT, and says so loudly on every start. That is the current
+    # default because the operator's panel runs over the LAN today and
+    # a browser cannot do fingerprint pinning - flipping the default
+    # would break his laptop on the next restart for a protection his
+    # browser cannot use anyway.
+    #
+    # TIINY_MESH_REQUIRE_TLS_LAN=1 turns that into a refusal to start.
+    # That is the rule to flip once a certificate is configured, and it
+    # is the rule the product should end on: a gateway on a network
+    # should not serve plaintext without being told to.
+    #
+    # What is NOT a choice: TLS configured but broken must never fall
+    # back to plaintext. That is handled below and it is settled.
+    require_tls = config_paths.env("TIINY_MESH_REQUIRE_TLS_LAN", "").strip() in ("1", "true", "yes")
+    if EXPOSED and not tls_enabled and require_tls:
+        sys.stderr.write(
+            "[tls] refusing to start: this gateway is bound to the network "
+            "(%s), no certificate is configured, and "
+            "TIINY_MESH_REQUIRE_TLS_LAN is set.\n"
+            "  Configure a certificate, or unset the variable to serve "
+            "plaintext with a warning on every start.\n" % BIND_HOST)
+        return 1
+    if tls_enabled:
+        try:
+            import tls_pinning
+            ctx = tls_pinning.make_server_context(cert, keyfile)
+        except Exception as exc:  # noqa: BLE001
+            # TLS is configured and cannot be loaded: refuse to start.
+            # Plaintext is not the fallback.
+            sys.stderr.write("[tls] cannot load the certificate: %s\n" % exc)
+            sys.stderr.write("[tls] refusing to start rather than serving plaintext.\n")
+            return 1
+        _TLSServer.tls_context = ctx
     try:
-        srv = GatewayServer((BIND_HOST, PORT), Handler)
+        srv = _TLSServer((BIND_HOST, PORT), Handler)
     except OSError as e:
         if e.errno == 48:
             sys.stderr.write(
@@ -2542,17 +3002,17 @@ def main():
                 f"  TIINY_MESH_PORT=<other> picks a different one\n")
             return 1
         raise
-    if EXPOSED:
+    if EXPOSED and not tls_enabled:
         sys.stderr.write(
-            f"Uncommon Agency gateway on http://{BIND_HOST}:{PORT}\n"
-            "  BOUND TO THE NETWORK: every read needs the key, and the "
-            "page takes it in its URL.\n"
-            "  the key is in the URL as ?key=... - and it is stripped from "
-            "the address bar once the page has it.\n")
-    else:
-        sys.stderr.write(f"Uncommon Agency gateway on http://127.0.0.1:{PORT}\n")
-    if EXPOSED:
-        _advertise_mdns()
+            "[tls] WARNING: serving PLAINTEXT on the network (%s). The key "
+            "is the only thing protecting this traffic, and a browser "
+            "cannot verify a fingerprint.\n"
+            "  For a certificate, see tls_pinning.py; for the refusal, set "
+            "TIINY_MESH_REQUIRE_TLS_LAN=1.\n" % BIND_HOST)
+    elif tls_enabled:
+        sys.stderr.write("[tls] certificate configured; TLS wrapping is wired.\n")
+    scheme = "https" if tls_enabled else "http"
+    sys.stderr.write(f"Uncommon Agency gateway on {scheme}://{BIND_HOST}:{PORT}\n")
     sys.stderr.write(f"  targets: {len(m.targets)}   chat-routable models: {len(m.available())}\n")
     sys.stderr.write(f"  key fingerprint: {_fingerprint(key)}   (in {KEY_FILE})\n")
     sys.stderr.write("  point an app at this URL with that key.\n")

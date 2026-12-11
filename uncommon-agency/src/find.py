@@ -353,11 +353,19 @@ def norm_storage(payload) -> dict:
         categories.append(entry)
 
     remaining = num("remaining_bytes")
+    # ext4 reserves about 5 % of the disk for the root user; the appliance
+    # reports it as part of ``total`` but it is not counted in ``used`` or
+    # ``remaining``.  We surface the raw bytes so the dashboard can show it
+    # — either as its own donut slice or by excluding it explicitly.
+    reserved = num("total_bytes") - num("used_bytes") - remaining
+    if reserved < 0:
+        reserved = 0
     return {
         "ok": True,
         "total_bytes": num("total_bytes"),
         "used_bytes": num("used_bytes"),
         "remaining_bytes": remaining,
+        "reserved_bytes": reserved,
         "total_gb": round(num("total_bytes") / 1e9, 1),
         "used_gb": round(num("used_bytes") / 1e9, 1),
         "free_gb": round(remaining / 1e9, 1),

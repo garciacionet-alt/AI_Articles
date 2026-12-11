@@ -14,7 +14,7 @@ metadata:
 
 Let a manager agent use the Tiiny appliance as the host for its sub-agents:
 choose the model that fits each subtask, load it, keep other agents off the
-device while it works - including by asking TiinyMesh which boxes are
+device while it works - including by asking Uncommon Agency which boxes are
 reserved and refusing the ones another agent holds - supervise the child, check what it produced, and hand
 the device back.
 
@@ -507,7 +507,7 @@ holder and how long the hold has left. A mesh that cannot be reached is
 not a reason to refuse work — the controller proceeds on what the local
 file says.
 
-The mesh reservation is the shared layer. It lives in TiinyMesh, it names
+The mesh reservation is the shared layer. It lives in Uncommon Agency, it names
 the agent that holds a box, and the mesh **enforces** it: a reserved box
 is not offered to anybody but its holder, and a request the reserved box
 alone could serve is refused with the holder's name and the time left.
@@ -762,6 +762,41 @@ So two jobs whose schedules are minutes apart may not contend at all, and
 two jobs hours apart certainly can. Place jobs by when each one's **agent**
 phase runs, and give the longest agent phase a box to itself: two boxes are
 two free streams.
+
+### A reservation does not cover a pinned cron job
+
+A mesh reservation protects a box from the **router**: the mesh enforces it,
+so a reserved box is not offered to anybody but its holder. A cron job
+pinned to a device provider block talks to `http://<box>/v1` **directly**,
+so it never passes the router's residency check — and a reserved box is
+still fair game for every pinned job that names it. **Reserving a box does
+not protect it from scheduled work.** Reserving a box that is running a
+load means re-pinning the jobs that name it, and putting them back
+afterwards.
+
+Worked example (2026-12-07): `tiiny-b` was held 24h for the CC-MAIN
+vault load. The "Daily job digest" job `4445ee582428` was pinned to
+`custom:tiiny2` = `198.51.100.192` = octo and fired at 08:00 daily —
+inside the hold. It was re-pinned to `custom:tiiny` = `198.51.100.198` =
+ant, and a script-only one-shot restored it at 16:00 the day after the
+hold expired.
+
+Two rules that follow:
+
+- **A hold on a box is a schedule change, not a lock.** List the jobs that
+  name the box, move them, and write the restore down as a job — a hold
+  that expires silently leaves a job pinned to the wrong provider.
+- **Test the restore before you trust it.** It runs unattended. Run it
+  once by hand, confirm it flips the pin, then put the pin back.
+
+```bash
+hermes cron create "0 16 8 12 *" --name "restore <job>" \
+  --script restore-pin.sh --no-agent --repeat 1 --deliver local \
+  --timezone America/Los_Angeles
+```
+
+`--no-agent` means no model phase: the restore costs nothing and occupies
+no box.
 
 ### The cron inactivity watchdog
 
@@ -1055,7 +1090,7 @@ hand the human a script for it (see the pitfall below).
   `delegation.fallback_providers`. If that fallback provider is exhausted
   (e.g., MiniMax returning HTTP 429), the run fails immediately. Ensure
   fallback points to an active provider with working credits (e.g., OpenRouter).
-  The `/mesh/fallback` route on TiinyMesh flips both the mesh chat secondary and
+  The `/mesh/fallback` route on Uncommon Agency flips both the mesh chat secondary and
   Hermes's `delegation.fallback_providers` in lockstep between OpenRouter and MiniMax.
 - **OpenRouter authentication & CA certificates on macOS.** Standard
   `urllib.request` on macOS Python fails with `CERTIFICATE_VERIFY_FAILED`

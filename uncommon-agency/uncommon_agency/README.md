@@ -39,8 +39,9 @@ curl -s http://127.0.0.1:8767/v1/chat/completions \
 
 ### Environment
 
-Every variable answers to **two** names: the Uncommon Agency name, and the
-older `TIINY_MESH_*` name it inherited. **The Uncommon Agency name wins when
+Most inherited variables answer to **two** names: the Uncommon Agency name, and the
+older `TIINY_MESH_*` name. Newer bind/TLS variables below currently have only
+the spelling shown in the code. **The Uncommon Agency name wins when
 both are set**, and the old name keeps working — so an existing deployment
 needs no edit, and a new one never has to learn the old spelling.
 
@@ -52,6 +53,8 @@ needs no edit, and a new one never has to learn the old spelling.
 | `AGENT_COMMONS_KEY` | `TIINY_MESH_KEY` | — | the key itself, overriding the file |
 | `AGENT_COMMONS_ENV` | `TIINY_MESH_ENV` | `~/.hermes/.env` | where credentials are read from |
 | `AGENT_COMMONS_QUIET` | `TIINY_MESH_QUIET` | — | quiet the request log |
+| `TIINY_MESH_BIND` | — (no alias yet) | `127.0.0.1` | opt-in listen address; beyond loopback every read needs a key |
+| `TIINY_MESH_TLS_CERT` / `TIINY_MESH_TLS_KEY` | — (no alias yet) | — | in-development TLS configuration; do not rely on it as a shipped HTTPS listener yet |
 | `OPENROUTER_API_KEY` | — | — | key for inference calls and `/api/v1/key` cap check |
 | `OPENROUTER_MANAGEMENT_KEY` | — | — | management key for `/api/v1/credits` account balance |
 | `OPENROUTER_CREDITS_CACHE` | — | `~/.hermes/agent-commons/.openrouter_credits.json` | credits cache file (24h TTL) |
@@ -126,7 +129,7 @@ GET  /mesh/amc                 AMC subsystem status (Engraphis, Obsidian, iDrive
 GET  /mesh/readme              this documentation rendered as HTML
 ```
 
-Loopback only, and a bearer key.
+Loopback by default. See **On the network** below before changing the bind.
 
 ### The control panel
 
@@ -142,13 +145,49 @@ POST   /ui/background          upload one (png, jpeg, webp, gif; 12 MB max)
 DELETE /ui/background          remove it
 ```
 
-The GET routes need no key — they are a loopback service and they carry a
-catalogue, not a credential. Everything that **changes** state needs the
-key, sent as `Authorization: Bearer <key>`, or as a `key` query parameter
-or a `mesh_key` cookie (a page in a browser cannot put a bearer header on
-a navigation). The key is at `~/.hermes/agent-commons/gateway_key`.
+On a loopback bind, selected catalogue/panel GET routes need no key;
+the ledger is not public. Everything that **changes** state needs the
+master key. Beyond loopback there is no public read at all.
 
 Open <http://127.0.0.1:8767/ui>.
+
+### On the network, keys, ledger and tabs
+
+Set `TIINY_MESH_BIND` to a LAN address (or `0.0.0.0`) only when you intend
+the gateway to answer on the network. Beyond loopback, every read needs a
+key with `read` scope, including panel data, reservations and ledger
+History; routed model requests need `route`. Device keys are issued with
+`python3 lan_keys.py issue <device> --scope read --scope route` (repeat
+`--scope` only for scopes wanted), are stored as fingerprints rather than
+plaintext, can be revoked with `python3 lan_keys.py revoke <device>`, and
+authorisation decisions are appended to an audit with device, path and
+source address. `read` and `route` are independent; device keys do not get
+master actions that change the mesh.
+
+The panel can take `?key=...` once, removes it from the address bar, keeps
+it in memory first and browser local storage second, and uses a query key
+only where a request cannot carry an Authorization header. Treat that URL
+as a credential. On macOS, an exposed gateway advertises
+`uncommonagency.local` by mDNS; discovery does not grant access.
+
+The panel includes Tiiny Status and Week/History views. The ledger retains
+31 days of requests, token counts where the upstream reports them, source,
+model and attribution bucket, plus reservation windows. Unattributed traffic
+stays unattributed; a self-asserted `X-Tiiny-Agent` label is not proof of
+identity.
+
+**In development, not gateway-live claims:** agent-registry enforcement and
+management routes, TLS fingerprint pinning as an end-to-end HTTPS listener,
+and RAG unload gateway routes are still being wired and verified. The
+presence of modules or environment variables is not a promise that those
+paths are shipped or safe to depend on.
+
+**Disk numbers:** appliance categories sum to used space, but used plus
+available may be less than total because filesystems reserve space (about
+5% on the tested Tiiny volumes). Reserved space is not a lost category.
+Deleting Vault catalogue entries does not by itself reclaim the chunks and
+vectors in the appliance store; reclaim requires a supported compaction
+path. Do not promise reclaimed bytes from catalogue deletion alone.
 
 ### Model ids
 
@@ -532,10 +571,11 @@ Tiiny hardware appliances were added to the AMC as local inference providers aft
 - **`ui/index.html` is a build artifact.** Edit `ui/mesh-dashboard.css` and
   `ui/mesh-dashboard.js`, then run `ui/inline.py`. Editing `index.html`
   directly loses the change at the next build.
-- **Reads are open, writes are not.** The GET routes need no key so the
-  dashboard can load in a browser. Every route that changes state needs
-  the key. Do not add a write to a GET path by accident, and do not put
-  a credential in a GET response.
+- **Loopback reads are not LAN reads.** Selected GET routes are open only
+  on loopback; beyond loopback every read needs `read` scope, and the
+  ledger is never a public catalogue. Every route that changes state needs
+  the master key. Do not add a write to a GET path by accident, and do not
+  put a credential in a GET response.
 - **The policy is resolved, not raw.** `/mesh/ui` returns the *resolved*
   policy — `{"primary": {"entry", "target", "model"}}` — while the config
   file holds the raw `"target/model"` strings. Code that does

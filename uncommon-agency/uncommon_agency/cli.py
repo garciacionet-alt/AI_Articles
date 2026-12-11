@@ -434,6 +434,11 @@ def main(argv=None) -> int:
                         help="validate the config and print the resolved targets, then exit")
     parser.add_argument("--setup", action="store_true",
                         help="interactive setup wizard: appliances, local servers and cloud providers (each optional)")
+    parser.add_argument("--fingerprint", default=None, metavar="CERT.pem",
+                        help="print the SHA-256 fingerprint of a certificate, in "
+                             "the SSH known_hosts form and as hex, so it can be "
+                             "pinned. This is the operator's side of TLS "
+                             "pinning: the pin is the trust anchor.")
     parser.add_argument("--mcp", action="store_true",
                         help="run as an MCP stdio server exposing the Tiiny Vault "
                              "(OWASP, DevDocs, OSV) as tools, instead of serving HTTP")
@@ -441,6 +446,11 @@ def main(argv=None) -> int:
     parser.add_argument("--port", type=int, default=8767, help="bind port (default: 8767)")
     args = parser.parse_args(argv)
 
+    if args.fingerprint:
+        from . import tls_pinning
+
+        tls_pinning.print_fingerprint(args.fingerprint)
+        return 0
     if args.check:
         return _check(args.config)
     if args.setup:
@@ -460,6 +470,11 @@ def main(argv=None) -> int:
     # Start the server. The gateway reads its own port and config from the
     # environment, so set them and hand over.
     os.environ["TIINY_MESH_PORT"] = str(args.port)
+    # The bind address is the gateway's decision, not the shell's: it
+    # decides whether the gateway is on the network, and everything
+    # about LAN auth follows from it.
+    if args.host and args.host != "127.0.0.1":
+        os.environ["TIINY_MESH_BIND"] = args.host
     if args.config:
         os.environ["TIINY_MESH_CONFIG"] = args.config
     else:
