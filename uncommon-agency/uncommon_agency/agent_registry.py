@@ -388,7 +388,10 @@ def main(argv=None) -> int:
                          help="display name; defaults to the agent id")
     p_issue.add_argument("--scope", action="append", default=[],
                          choices=list(SCOPES),
-                         help="a scope to grant; repeatable. Default: route,read")
+                         help="a scope to grant; repeatable. Required - "
+                              "there is no default, because defaulting "
+                              "to every scope once issued admin to a "
+                              "caller who asked for nothing.")
     p_issue.add_argument("--model-pref", action="append", default=[],
                          help="a preferred model; repeatable")
 
@@ -403,7 +406,12 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     if args.command == "issue":
-        scopes = args.scope or list(SCOPES)
+        if not args.scope:
+            print("refused: --scope is required (one of %s, repeatable). "
+                  "There is no default; a caller asking for nothing gets "
+                  "nothing, not every scope." % ", ".join(SCOPES))
+            return 2
+        scopes = args.scope
         row = issue(args.agent, args.owner, scopes, args.model_pref,
                     display_name=args.display_name)
         print("issued to %s: %s" % (row["id"], ", ".join(row["scopes"])))

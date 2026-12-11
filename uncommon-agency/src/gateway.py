@@ -485,6 +485,33 @@ def _caller_agent(handler) -> str:
     return name.strip()
 
 
+def _reservation_agent(handler, claimed: str = "") -> str:
+    """The identity that OWNS a reservation action, not just claims one.
+
+    `_caller_agent` (and a body's own "agent" field) trust whatever the
+    request claims - fine for labelling who asked for something, not
+    fine for deciding who may release it. A `reserve`-scoped agent
+    holding a verified key could claim ANY name via the header/body and
+    force-release (or, before the force-scope fix, plain-release)
+    someone else's reservation by naming itself the holder.
+    (Pax, 2026-12-11.)
+
+    For a request authenticated as a REGISTERED AGENT (the key
+    resolved to an entry in the agent registry), the registry's own
+    agent id is authoritative - `claimed` and the header/query are
+    both ignored. A device key or the master key has no registry
+    identity to check against, so those fall back to `claimed` (the
+    body's own "agent" field, for backward compatibility) and then the
+    header/query claim: the master key already bypasses every scope,
+    and a device key's claim was never the thing this fix closes.
+    """
+    who = handler._identity()
+    verified = who.get("agent")
+    if verified:
+        return verified
+    return claimed.strip() or _caller_agent(handler)
+
+
 def _record_usage(m, agent: str, requested: str, result: dict) -> None:
     """Put one request's tokens in the ledger.
 
@@ -1091,6 +1118,115 @@ class _TLSServer(ThreadingHTTPServer):
         return sock, addr
 
 
+#: Routes requiring the `route` scope: they spend inference capacity,
+#: and a read-only watcher does not get to spend it. Vault retrieve and
+#: query also sit here - each one consumes the box and discloses a
+#: corpus, which a read-only key does not get to do either.
+_ROUTE_SCOPE_PATHS = frozenset({
+    "/v1/chat/completions", "/chat/completions",
+    "/v1/embeddings", "/embeddings",
+    "/v1/audio/speech", "/audio/speech",
+    "/v1/audio/transcriptions", "/audio/transcriptions",
+    "/v1/images/generations", "/images/generations",
+    "/mesh/vault/retrieve", "/mesh/vault/query",
+})
+
+#: Routes that only read - a catalogue POST, or a status check that
+#: happens to be a POST because it takes a body.
+_READ_SCOPE_POST_PATHS = frozenset({
+    "/mesh/vault/catalog",
+})
+
+#: Routes requiring `reserve`: taking a reservation. Releasing one is
+#: handled in do_DELETE, where ownership (not just scope) decides it.
+_RESERVE_SCOPE_PATHS = frozenset({"/mesh/reservations", "/reservations"})
+
+#: Routes requiring `admin`: they change what is loaded, downloaded or
+#: running on an appliance.
+_ADMIN_SCOPE_PATHS = frozenset({
+    "/mesh/lifecycle",
+    "/mesh/vault/load", "/mesh/vault/evict", "/mesh/vault/adopt",
+    "/mesh/vault/release", "/mesh/vault/subject",
+    "/mesh/vault/unload/start",
+})
+_ADMIN_SCOPE_PREFIXES = ("/mesh/vault/unload/cancel/", "/mesh/vault/unload/resume/")
+
+#: Routes requiring `master`: they change who may do what, or who is
+#: told what - revoking an identity, changing policy or config, or
+#: clearing the background image everyone sees.
+_MASTER_SCOPE_PATHS = frozenset({
+    "/mesh/policy", "/mesh/config", "/mesh/config/policy",
+    "/mesh/config/policy/targets", "/mesh/fallback",
+    "/ui/background", "/mesh/background",
+})
+
+
+def _is_models_path(path: str) -> bool:
+    """/v1/models, /models, /v1/models/<id>, and "/" - all one route.
+
+    Checked against the actual do_GET branch below before trusting
+    Pax's spec, rather than the other way round: "/" is bundled with
+    the other two model-listing paths in the SAME handler, with no
+    earlier interception serving anything else at "/" - so it is
+    genuinely the same route under three names, and belongs in the
+    same scope bucket, not a special case.
+    """
+    return path in ("/", "/v1/models", "/models") or path.startswith("/v1/models/")
+
+
+def _required_post_scope(path: str, body: dict | None) -> str:
+    """The scope a POST to this path requires.
+
+    Fail closed: a path this function does not recognise needs
+    `master`. A route added to do_POST without a matching entry here
+    gets the strictest scope rather than the loosest - the old bug was
+    the opposite default, where every unmapped POST inherited "read".
+
+    `/mesh/vault/refresh` is the one route whose scope depends on the
+    body: planning (``apply`` false or absent) writes nothing and reads
+    the catalogue, so it needs `read`; applying embeds a corpus on a
+    box and needs `admin`.
+    """
+    if path.startswith("/mesh/agents/") and path.endswith("/revoke"):
+        return "master"
+    if path in _ROUTE_SCOPE_PATHS:
+        return "route"
+    if path in _READ_SCOPE_POST_PATHS:
+        return "read"
+    if path.startswith("/mesh/vault/unload/job/"):
+        return "read"          # status only; no mutation happens here.
+    if path == "/mesh/vault/refresh":
+        return "admin" if bool((body or {}).get("apply")) else "read"
+    if path in _RESERVE_SCOPE_PATHS:
+        return "reserve"
+    if path in _ADMIN_SCOPE_PATHS or path.startswith(_ADMIN_SCOPE_PREFIXES):
+        return "admin"
+    if path in _MASTER_SCOPE_PATHS:
+        return "master"
+    return "master"
+
+
+
+def _required_delete_scope(path: str, force: bool) -> str:
+    """The scope a DELETE to this path requires.
+
+    Fail closed, same as POST: an unrecognised path needs `master`.
+
+    A reservation release normally needs only `reserve` - RESV.release
+    checks that the caller is the reservation's own holder, so the
+    scope and the ownership check are two separate gates. `force=1`
+    bypasses the ownership check entirely, and a scope gate that let
+    any `reserve` agent force-release ANY reservation would make the
+    ownership check decorative. So force needs `admin`.
+    """
+    if path in ("/ui/background", "/mesh/background"):
+        return "master"
+    if path.startswith("/mesh/reservations/") or path.startswith("/reservations/"):
+        return "admin" if force else "reserve"
+    return "master"
+
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1157,7 +1293,16 @@ class Handler(BaseHTTPRequestHandler):
         authentication fault rather than a framing one.
 
         So every early return reads the body first.
+
+        If `_body()` already read it (do_POST calls it early for
+        `/mesh/vault/refresh`, to decide the scope the apply flag
+        needs), this must not read again: the bytes are gone and a
+        second `rfile.read(length)` blocks waiting for bytes the
+        client already finished sending, which hangs the request
+        rather than draining it.
         """
+        if hasattr(self, "_body_cache"):
+            return
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except (TypeError, ValueError):
@@ -1169,17 +1314,27 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def _body(self):
+        # Memoized: do_POST reads the body once, to resolve the scope
+        # a route needs before authorising it, and the route's own
+        # handler reads it again for its own purposes. The stream can
+        # only be read once, so the second read must return the same
+        # parse rather than blocking on an empty socket.
+        if hasattr(self, "_body_cache"):
+            return self._body_cache
         length = int(self.headers.get("Content-Length") or 0)
         if not length:
-            return {}
+            self._body_cache = {}
+            return self._body_cache
         ctype = (self.headers.get("Content-Type") or "").lower()
         raw = self.rfile.read(length)
         if "multipart/form-data" in ctype:
-            return _parse_multipart(raw, ctype, self.headers.get("Content-Encoding"))
+            self._body_cache = _parse_multipart(raw, ctype, self.headers.get("Content-Encoding"))
+            return self._body_cache
         try:
-            return json.loads(raw.decode())
+            self._body_cache = json.loads(raw.decode())
         except Exception:
-            return {}
+            self._body_cache = {}
+        return self._body_cache
 
     def _raw_body(self):
         """The request body and its content type, for passthrough."""
@@ -1303,23 +1458,26 @@ class Handler(BaseHTTPRequestHandler):
     def _authorised(self, scope: str = "read") -> bool:
         """May this request happen, and may this device do it?
 
-        `scope` is one of "read", "route", or "master". The first two are
-        what a device key may hold; "master" is the actions that change
-        the mesh itself - loading a model, taking a reservation - and no
-        device key gets those.
+        `scope` is one of "read", "route", "reserve", "admin", or
+        "master". Master is implicit for every scope: a master
+        identity is not a holder of the "read"/"route"/"reserve"/
+        "admin" scopes individually, so a check that required one of
+        those by name used to fail master too. Master means all of
+        them.
         """
         who = self._identity()
         if not who.get("ok"):
             lan_keys.audit("denied", who.get("device", ""), _norm_path(self.path),
                            False, who.get("why", ""), self.client_address[0])
             return False
+        if who.get("master"):
+            return True
         if scope == "master":
-            if not who.get("master"):
-                lan_keys.audit("denied", who.get("device", ""),
-                               _norm_path(self.path), False,
-                               "wants the master key", self.client_address[0])
-                return False
-        elif scope and scope not in who.get("scopes", []):
+            lan_keys.audit("denied", who.get("device", ""),
+                           _norm_path(self.path), False,
+                           "wants the master key", self.client_address[0])
+            return False
+        if scope and scope not in who.get("scopes", []):
             lan_keys.audit("denied", who.get("device", ""),
                            _norm_path(self.path), False,
                            "wants %s" % scope, self.client_address[0])
@@ -1352,12 +1510,25 @@ class Handler(BaseHTTPRequestHandler):
         # every path in the public set, with no key, on a LAN bind.
         allowed = self._authorised("read") if EXPOSED else (
             path in _PUBLIC_READS or self._authorised("read"))
+        if not allowed and _is_models_path(path):
+            # A client that only spends capacity still needs to see
+            # what is available to spend it on - route scope is
+            # enough to list or read models, not just read scope.
+            # (Pax, 2026-12-11: route-only clients were locked out.)
+            allowed = self._authorised("route")
         if not allowed:
             self._send(401, {"error": "unauthorised"})
             return
         m = _load_mesh()
 
         if path == "/mesh/agents":
+            # Registry enumeration is not a device-read: it lists every
+            # agent's id, scopes and usage, which is the registry's own
+            # administration - not a fact about the mesh's targets or
+            # models. A read-scoped device or agent does not get this.
+            if not self._authorised("master"):
+                self._send(401, {"error": "unauthorised"})
+                return
             # Who is registered against this mesh, what each may do, and
             # what it has used. The registry is the authority: the panel
             # reads this rather than guessing from the reservations.
@@ -1975,11 +2146,17 @@ class Handler(BaseHTTPRequestHandler):
 
     # ----------------------------------------------------------------- POST
     def do_POST(self):
-        if not self._authorised():
+        path = _norm_path(self.path)
+        # The scope this path requires. Fail closed: an unrecognised
+        # path needs `master`, not the old default of `read` - a route
+        # added here without an entry in the map gets the strictest
+        # gate, not the loosest.
+        body = self._body() if path == "/mesh/vault/refresh" else None
+        required = _required_post_scope(path, body)
+        if not self._authorised(required):
             self._drain_body()
             self._send(401, {"error": "unauthorised"})
             return
-        path = _norm_path(self.path)
         m = _load_mesh()
         # Who is asking - see do_GET. The agent header decides whether a
         # reserved Tiiny may be used for this request.
@@ -2321,7 +2498,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/mesh/reservations", "/reservations"):
             b = self._body()
-            agent = str(b.get("agent") or "").strip() or _caller_agent(self)
+            # Ownership: a verified agent key's registry identity, not
+            # whatever the request claims. See _reservation_agent.
+            agent = _reservation_agent(self, str(b.get("agent") or ""))
             devices = b.get("devices")
             if not devices:
                 one = b.get("device")
@@ -2802,19 +2981,20 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found", "path": path})
 
     def do_DELETE(self):
-        if not self._authorised():
+        path = _norm_path(self.path)
+        force = "force=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
+        required = _required_delete_scope(path, force)
+        if not self._authorised(required):
             self._drain_body()
             self._send(401, {"error": "unauthorised"})
             return
-        path = _norm_path(self.path)
         m = _load_mesh()
         if path in ("/ui/background", "/mesh/background"):
             self._send(200, m.clear_background())
             return
         if path.startswith("/mesh/reservations/") or path.startswith("/reservations/"):
             rid = path.rsplit("/", 1)[-1]
-            agent = _caller_agent(self)
-            force = "force=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
+            agent = _reservation_agent(self)
             ok, message = RESV.release(rid, agent, force=force)
             self._send(200 if ok else 409, {"ok": ok, "message": message})
             return
@@ -2974,31 +3154,36 @@ def main():
     # rather than falling back to plaintext. A gateway that downgrades
     # quietly is worse than one that will not start.
     tls_enabled = _tls_enabled()
-    # The decision, and it is ONE variable, because the alternative was a
-    # default that broke a working installation without warning.
+    # The decision, and it is ONE variable.
     #
-    # A gateway bound to the network with no certificate serves
-    # PLAINTEXT, and says so loudly on every start. That is the current
-    # default because the operator's panel runs over the LAN today and
-    # a browser cannot do fingerprint pinning - flipping the default
-    # would break his laptop on the next restart for a protection his
-    # browser cannot use anyway.
+    # A gateway bound to the network with no certificate REFUSES TO
+    # START by default. That is the rule the product ends on: a
+    # gateway on a network should not serve plaintext without being
+    # told to. Refusal protects every install that has not set the
+    # opt-in, including the one that predates this rule.
     #
-    # TIINY_MESH_REQUIRE_TLS_LAN=1 turns that into a refusal to start.
-    # That is the rule to flip once a certificate is configured, and it
-    # is the rule the product should end on: a gateway on a network
-    # should not serve plaintext without being told to.
+    # TIINY_MESH_ALLOW_PLAINTEXT_LAN=1 is the explicit opt-in that
+    # starts it anyway, with a loud warning on every start. It exists
+    # because a browser cannot verify a fingerprint, so a certificate
+    # on this bind protects against passive sniffing of the key - a
+    # real threat - but not against an operator who clicks through a
+    # browser warning. The opt-in names that trade-off; it does not
+    # pretend TLS would be useless here.
+    #
+    # TIINY_MESH_REQUIRE_TLS_LAN is recognised and is now a no-op:
+    # refusal is already the default, so the variable cannot weaken
+    # anything by being unset. Kept for anyone who already set it.
     #
     # What is NOT a choice: TLS configured but broken must never fall
     # back to plaintext. That is handled below and it is settled.
-    require_tls = config_paths.env("TIINY_MESH_REQUIRE_TLS_LAN", "").strip() in ("1", "true", "yes")
-    if EXPOSED and not tls_enabled and require_tls:
+    allow_plaintext = config_paths.env("TIINY_MESH_ALLOW_PLAINTEXT_LAN", "").strip() in ("1", "true", "yes")
+    if EXPOSED and not tls_enabled and not allow_plaintext:
         sys.stderr.write(
             "[tls] refusing to start: this gateway is bound to the network "
-            "(%s), no certificate is configured, and "
-            "TIINY_MESH_REQUIRE_TLS_LAN is set.\n"
-            "  Configure a certificate, or unset the variable to serve "
-            "plaintext with a warning on every start.\n" % BIND_HOST)
+            "(%s) and no certificate is configured.\n"
+            "  Configure a certificate (see tls_pinning.py), or set "
+            "TIINY_MESH_ALLOW_PLAINTEXT_LAN=1 to start anyway with a "
+            "warning.\n" % BIND_HOST)
         return 1
     if tls_enabled:
         try:
@@ -3037,12 +3222,14 @@ def main():
             return 1
         raise
     if EXPOSED and not tls_enabled:
+        # Pax's wording, verbatim: it names the real threat (passive
+        # sniffing of the key) instead of claiming TLS would not help.
         sys.stderr.write(
-            "[tls] WARNING: serving PLAINTEXT on the network (%s). The key "
-            "is the only thing protecting this traffic, and a browser "
-            "cannot verify a fingerprint.\n"
-            "  For a certificate, see tls_pinning.py; for the refusal, set "
-            "TIINY_MESH_REQUIRE_TLS_LAN=1.\n" % BIND_HOST)
+            "[tls] WARNING: serving PLAINTEXT on the network (%s). "
+            "Anyone on this network can read the key and the panel data "
+            "in transit. A certificate would encrypt this; a browser "
+            "cannot use fingerprint pinning, so it would rely on the "
+            "operator accepting the certificate.\n" % BIND_HOST)
     elif tls_enabled:
         sys.stderr.write("[tls] certificate configured; TLS wrapping is wired.\n")
     scheme = "https" if tls_enabled else "http"

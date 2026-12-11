@@ -343,7 +343,8 @@ def main(argv=None) -> int:
     p_issue.add_argument("device", help="the device's name")
     p_issue.add_argument("--scope", action="append", default=[],
                          choices=list(SCOPES),
-                         help="a scope to grant; repeatable. Default: both")
+                         help="a scope to grant; repeatable. Required - "
+                              "there is no default.")
     p_issue.add_argument("--label", default="", help="a note about the device")
 
     p_revoke = sub.add_parser("revoke", help="revoke a device's key")
@@ -357,7 +358,11 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     if args.command == "issue":
-        scopes = args.scope or list(SCOPES)
+        if not args.scope:
+            print("refused: --scope is required (one of %s, repeatable). "
+                  "There is no default." % ", ".join(SCOPES))
+            return 2
+        scopes = args.scope
         row = issue(args.device, scopes, args.label)
         print("issued to %s: %s" % (row["device"], ", ".join(row["scopes"])))
         print("  key: %s" % row["key"])

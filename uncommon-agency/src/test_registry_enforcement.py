@@ -19,7 +19,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import pytest
 
@@ -27,15 +27,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agent_registry  # noqa: E402
 import gateway  # noqa: E402
+import lan_keys  # noqa: E402
 
 
 @pytest.fixture()
 def home(tmp_path, monkeypatch):
-    """Point the store and the audit at a scratch directory."""
+    """Point the store and the audit at a scratch directory.
+
+    Both stores: agent_registry (the registry this file tests) and
+    lan_keys (the device-key store _identity() checks when no key is
+    presented, to decide whether the mesh has any secret at all). A
+    test that only scratches the first store is still reading the LIVE
+    device-key store for the second, so "no key, loopback, empty
+    store -> master" silently depends on this machine's real state.
+    """
     monkeypatch.setattr(agent_registry, "agent_keys_path",
                         lambda: tmp_path / "agent_keys.json")
     monkeypatch.setattr(agent_registry, "agent_audit_path",
                         lambda: tmp_path / "agent_audit.jsonl")
+    monkeypatch.setattr(lan_keys, "keys_path",
+                        lambda: tmp_path / "device_keys.json")
+    monkeypatch.setattr(lan_keys, "audit_path",
+                        lambda: tmp_path / "lan_audit.jsonl")
     return tmp_path
 
 
@@ -108,16 +121,33 @@ def test_an_unknown_key_is_not_an_agent(home):
     assert info["agent"] == "unattributed"
 
 
-def test_the_gateway_has_the_agents_route(home):
-    """The gateway answers GET /mesh/agents with the registered list."""
-    assert "/mesh/agents" in Path(gateway.__file__).read_text(), \
-        "the route must exist in the gateway"
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Gateway)
+def test_the_gateway_has_the_agents_route(home, monkeypatch):
+    """GET /mesh/agents answers with the registered list - real Handler.
+
+    The stub this replaced reimplemented the route it claimed to test,
+    so a bug in the real route would not show up here. This uses the
+    real gateway.Handler instead.
+
+    /mesh/agents is master-only (registry enumeration is not a
+    device-read), so the request presents the gateway's own master
+    key - the same key any local caller on this machine would have.
+    An unkeyed loopback request does NOT get master implicitly: the
+    gateway creates its key file on first touch, so "no key at all"
+    is a state that exists for a few microseconds of a machine's whole
+    life, not a steady state a test should rely on.
+    """
+    monkeypatch.setattr(gateway, "EXPOSED", False)
+    key_file = home / "gateway_key"
+    monkeypatch.setattr(gateway, "KEY_FILE", str(key_file))
+    master_key = gateway._key()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), gateway.Handler)
     port = server.server_address[1]
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     try:
-        with urlopen("http://127.0.0.1:%d/mesh/agents" % port, timeout=10) as r:
+        req = Request("http://127.0.0.1:%d/mesh/agents" % port,
+                      headers={"Authorization": "Bearer %s" % master_key})
+        with urlopen(req, timeout=10) as r:
             data = json.loads(r.read().decode())
         assert "agents" in data
         assert isinstance(data["agents"], list)
