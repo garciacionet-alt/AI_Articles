@@ -3237,6 +3237,23 @@ def main():
     sys.stderr.write(f"  key fingerprint: {_fingerprint(key)}   (in {KEY_FILE})\n")
     sys.stderr.write("  point an app at this URL with that key.\n")
 
+    if EXPOSED:
+        # The mDNS advertisement. It is DISCOVERY - it says where the
+        # panel is; the key still decides who may use it.
+        #
+        # It was lost once: a publish regenerated this startup block and
+        # dropped the call while keeping the function. The LAN name kept
+        # working only because seven orphaned dns-sd processes from an
+        # earlier day were still advertising - so the panel's URL would
+        # have stopped resolving at the next reboot, with nothing in the
+        # logs to say why.
+        #
+        # Gated on EXPOSED on purpose: the loopback gateway must not
+        # advertise under the same name as the LAN one, or the name
+        # would resolve to two ports and a browser would pick one at
+        # random.
+        _advertise_mdns()
+
     # The auto-loader is opt-out. During a delegated coding run the
     # manager decides what stays resident, and a loader that puts the
     # appliances back to their default models will evict the specialist
