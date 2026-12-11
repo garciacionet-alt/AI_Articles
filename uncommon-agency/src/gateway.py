@@ -1329,12 +1329,30 @@ class Handler(BaseHTTPRequestHandler):
 # -------------------------------------------------------------------------- GET
     def do_GET(self):
         path = _norm_path(self.path)
-        # The dashboard page and its data are readable without a key: this
-        # is a loopback service and the data is a catalogue, not a
-        # credential. A browser cannot put a bearer header on a
+        # Whether this path may be read without a key.
+        #
+        # On loopback, the public set is readable without one: it is a
+        # loopback service and the data is a catalogue, not a
+        # credential, and a browser cannot put a bearer header on a
         # navigation, so requiring one would make the page unusable.
         # Everything that CHANGES state still requires the key.
-        if path not in _PUBLIC_READS and not self._authorised():
+        #
+        # Beyond loopback that reasoning stops being true. The public
+        # set carries the reservation view - which names the owner of
+        # each box - and the ledger History, which says who spent what.
+        # A panel that names those to anyone on the wire is not a
+        # read-only view; it is an inventory. So beyond loopback there
+        # is NO public read at all: the key comes with the request, and
+        # the page takes it in its URL and strips it from the address
+        # bar.
+        #
+        # This gate was lost in the merge that restored the LAN
+        # machinery, and it was the difference between "a key on every
+        # read" and "a key on some reads". The tests now assert it on
+        # every path in the public set, with no key, on a LAN bind.
+        allowed = self._authorised("read") if EXPOSED else (
+            path in _PUBLIC_READS or self._authorised("read"))
+        if not allowed:
             self._send(401, {"error": "unauthorised"})
             return
         m = _load_mesh()
@@ -1988,8 +2006,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, {"error": str(exc)})
                 return
             agent_registry.audit("revoked", agent_id, "master", True,
-                                 "revoked by the operator",
-                                 self.client_address[0])
+                                 "revoked by the operator from %s"
+                                 % self.client_address[0])
             self._send(200, {"revoked": True, "agent": record})
             return
 
@@ -2985,11 +3003,27 @@ def main():
     if tls_enabled:
         try:
             import tls_pinning
-            ctx = tls_pinning.make_server_context(cert, keyfile)
+            # The certificate and key are read HERE, in main(), because
+            # they are what main() hands to the server. Reading them
+            # inside _tls_enabled() and then using them out here was a
+            # NameError, and the broad except reported it as "cannot
+            # load the certificate" - so a perfectly good certificate
+            # was refused for the same reason as a broken one.
+            tls_cert = config_paths.env("TIINY_MESH_TLS_CERT", "").strip()
+            tls_key = config_paths.env("TIINY_MESH_TLS_KEY", "").strip()
+            if not tls_cert or not tls_key:
+                raise RuntimeError(
+                    "TLS is on but the certificate or the key is missing: "
+                    "TIINY_MESH_TLS_CERT=%s TIINY_MESH_TLS_KEY=%s"
+                    % ("set" if tls_cert else "unset",
+                       "set" if tls_key else "unset"))
+            ctx = tls_pinning.make_server_context(tls_cert, tls_key)
         except Exception as exc:  # noqa: BLE001
             # TLS is configured and cannot be loaded: refuse to start.
             # Plaintext is not the fallback.
-            sys.stderr.write("[tls] cannot load the certificate: %s\n" % exc)
+            sys.stderr.write(
+                "[tls] cannot load the certificate: %s: %s\n"
+                % (type(exc).__name__, exc))
             sys.stderr.write("[tls] refusing to start rather than serving plaintext.\n")
             return 1
         _TLSServer.tls_context = ctx

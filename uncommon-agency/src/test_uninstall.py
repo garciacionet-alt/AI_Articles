@@ -149,42 +149,120 @@ def test_models_are_reported_and_never_removed():
     assert uninstall.MODEL_REMOVAL_SUPPORTED is False
 
 
-def test_the_pick_list_invents_no_path_and_no_command():
-    """Everything the pick list says has to be traceable.
+def test_the_pick_list_names_no_path_and_the_documented_command():
+    """No invented path, and a command traceable to the vendor's own docs.
 
-    The mesh asks the appliance to download over its own HTTP API and
-    never learns where the bytes landed, and no command in this
-    codebase removes a model - so the pick list names neither. A path or
-    a command printed here would be an instruction an operator cannot
-    trust, and an instruction sheet that is wrong is worse than one
-    that says it does not know.
+    The mesh records no path for downloaded weights, and an
+    appliance-internal path is not a supported surface - so the row
+    prints none. The command it does print is Tiiny's documented
+    ``tiiny rm``, carried with its provenance and never executed here.
     """
     model = _plan(models=("Qwen/Qwen3.6-35B-A3B",))["models"][0]
-    assert model["command"] is None
+
+    # No path, in any form.
     assert model["where"]["store_path"] is None
     assert model["where"]["path_recorded"] is False
     assert uninstall.MODEL_PATH_RECORDED is False
-    assert uninstall.MODEL_REMOVE_COMMAND is None
-
     text = json.dumps(model)
     assert "/var/lib" not in text
     assert "tiinyctl" not in text
 
-    # What it does say is the appliance's own surface, which the mesh
-    # already calls: the download endpoint, and the catalogue that
-    # reports whether the weights are still there.
-    assert "/api/v1/models/Qwen/Qwen3.6-35B-A3B/download" in text
-    assert "/api/v1/models/online_models" in text
-    assert "not_downloaded" in text
+    # The command is exactly Tiiny's documented removal, model id filled in.
+    assert model["command"] == "tiiny rm Qwen/Qwen3.6-35B-A3B"
+    assert uninstall.MODEL_REMOVE_COMMAND == "tiiny rm {model}"
+    assert "Tiiny public CLI reference" in model["command_source"]
+    assert "not executed by Uncommon Agency" in model["command_source"]
+
+    # The multi-box guard: the CLI acts on its CONNECTED device, so the
+    # row names the appliance and requires the connection to be checked.
+    assert model["where"]["appliances"] == ["box-a"]
+    assert "box-a" in model["instructions"]
+    assert "tiiny scan" in model["instructions"]
+    assert "tiiny status" in model["instructions"]
+
+    # And it says how to confirm the weights are gone.
+    assert "tiiny ls" in model["instructions"]
+    assert "not_downloaded" in model["instructions"]
+
+    # Nothing here has happened: it is an instruction, not an action.
+    assert model["removable"] is False
+    assert model["state"] == "not removed - on the pick list"
 
 
-def test_the_printed_pick_list_prints_no_command(capsys):
-    """The dry run an operator reads must not hand them a command."""
+def test_the_pick_list_shell_quotes_a_hostile_model_id():
+    """A model id is data, never something a shell reinterprets."""
+    model = _plan(models=("weird; rm -rf /",))["models"][0]
+    assert model["command"] == "tiiny rm 'weird; rm -rf /'"
+
+
+def test_the_pick_list_is_one_row_per_model_per_box():
+    """A row that named two appliances would ask the impossible.
+
+    The appliance CLI acts on ONE connected device, so a two-box estate
+    gets two rows per model, each naming only its own box - rather than
+    one row telling an operator to be connected to both at once, which
+    is exactly how the multi-box guard gets defeated.
+    """
+    result = _plan(boxes=("box-a", "box-b"),
+                   models=("Qwen/Qwen3.6-35B-A3B",),
+                   registry={"sources": [], "files": {}})
+    rows = result["models"]
+    assert len(rows) == 2
+    assert [r["where"]["appliances"] for r in rows] == [["box-a"], ["box-b"]]
+    for row in rows:
+        box = row["where"]["appliances"][0]
+        other = "box-b" if box == "box-a" else "box-a"
+        assert box in row["instructions"]
+        assert other not in row["instructions"]
+        assert row["command"] == "tiiny rm Qwen/Qwen3.6-35B-A3B"
+
+
+def test_a_model_row_without_a_box_stays_one_row():
+    """No appliance named: one row that says the operator must identify it."""
+    result = uninstall.plan([], [], ["Qwen/Qwen3.6-35B-A3B"],
+                            registry={"sources": [], "files": {}},
+                            reservations_fn=lambda: [])
+    assert len(result["models"]) == 1
+    assert result["models"][0]["where"]["appliances"] == []
+    assert "named no appliance" in result["models"][0]["instructions"]
+
+
+def test_a_model_only_uninstall_executes_nothing(tmp_path):
+    """The pick list is an instruction: applying it removes nothing.
+
+    The mesh has no model-removal action and must not grow one by
+    accident, so an apply whose whole scope is models starts no job,
+    calls no deleter, and hands back the pick list unchanged.
+    """
+    path = _write_registry(tmp_path, _records(1))
+    result = uninstall.plan([], [], ["Qwen/Qwen3.6-35B-A3B"],
+                            registry=vault_sources.read_registry(path),
+                            reservations_fn=lambda: [])
+
+    def _boom(sid):
+        raise AssertionError("an uninstall must never delete a model")
+
+    report = uninstall.apply(result, registry_path=path, deleter=_boom,
+                             reservations_fn=lambda: [],
+                             ledger_fn=lambda e: True)
+    assert report["removed_sources"] == 0
+    assert report["corpora"] == []
+    assert report["models"][0]["removable"] is False
+    assert report["models"][0]["command"] == "tiiny rm Qwen/Qwen3.6-35B-A3B"
+    # And the module could not run the command even by accident: it
+    # never imports a way to spawn a process.
+    assert not hasattr(uninstall, "subprocess")
+
+
+def test_the_printed_pick_list_prints_the_documented_command(capsys):
+    """The dry run an operator reads carries the command and its source."""
     uninstall._print_plan(_plan(models=("Qwen/Qwen3.6-35B-A3B",)))
     out = capsys.readouterr().out
     assert "PICK LIST" in out
     assert "not recorded" in out
-    assert "command : none" in out
+    assert "tiiny rm Qwen/Qwen3.6-35B-A3B" in out
+    assert "Tiiny public CLI reference" in out
+    assert "tiiny status" in out
     assert "tiinyctl" not in out
 
 

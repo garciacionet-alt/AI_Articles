@@ -81,6 +81,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shlex
 import shutil
 import sys
 import time
@@ -124,8 +125,8 @@ _MODEL_REASON = (
     "exposes no action that removes a downloaded model from an "
     "appliance store. The mesh cannot reach the weights, so it will "
     "not pretend it removed them: it produces a pick list naming the "
-    "model and the appliance, and saying plainly what it does not "
-    "know about where the weights are."
+    "model, the appliance, and Tiiny's own documented command for "
+    "removing it."
 )
 
 #: Whether this codebase records a filesystem path for a downloaded
@@ -144,9 +145,11 @@ _MODEL_REASON = (
 #:
 #: So a path printed here would be invented, and an invented path in an
 #: instruction sheet is worse than no path: it sends an operator to
-#: delete something that may not be there. The pick list says what to
-#: remove and where it is - on the box, in the box's own model store -
-#: and leaves the operator to find it in TiinyOS.
+#: delete something that may not be there. An appliance-internal path is
+#: also not a supported surface - it can change under the appliance's
+#: own upgrades, and it may be material the vendor does not publish. So
+#: the pick list names no path at all, and the removal goes through the
+#: vendor's own documented CLI instead.
 MODEL_PATH_RECORDED = False
 
 #: The two appliance endpoints this module's claims rest on. Both are
@@ -155,71 +158,113 @@ MODEL_PATH_RECORDED = False
 _MODEL_DOWNLOAD_ENDPOINT = "/api/v1/models/{model}/download"
 _MODEL_STORE_ENDPOINT = "/api/v1/models/online_models"
 
-#: There is no command to print. The lifecycle is download | start |
-#: stop; no command anywhere in this codebase removes a model from an
-#: appliance, and nothing here can know what the appliance's own
-#: tooling offers. A pick list that printed a command it had not
-#: checked would be an instruction the operator could not trust, so it
-#: prints none and says what to remove instead.
-MODEL_REMOVE_COMMAND = None
+#: The supported way to remove a downloaded model, and where that claim
+#: comes from. Tiiny's own public CLI reference documents ``tiiny rm
+#: <model_id>``, alongside ``tiiny ls``, ``tiiny scan``, ``tiiny connect
+#: <ip_address>``, ``tiiny status`` and ``tiiny unload <model_id>``. The
+#: copy this rests on is saved in the AMC at
+#: ``_agent-pax/tiiny-cli-reference-2026-10-18.md``, taken from
+#: https://dev.tiiny.ai/#/api-reference on 2026-10-18.
+#:
+#: **Documented, not mesh-verified.** Uncommon Agency never executes this
+#: command - it is an instruction, never an action - and nobody has run
+#: it against a disposable model to watch it work. The row says so
+#: rather than implying a check that did not happen.
+#:
+#: **The CLI acts on its connected device**, not on the appliance a row
+#: names, so every row requires the connection to be checked before the
+#: removal is run. That guard is the difference between an instruction
+#: and an accident on a two-box estate.
+MODEL_REMOVE_COMMAND = "tiiny rm {model}"
+
+#: Where the command comes from, carried on every row so an operator can
+#: see what kind of claim it is.
+MODEL_COMMAND_SOURCE = (
+    "Tiiny public CLI reference (dev.tiiny.ai, saved 2026-10-18); "
+    "not executed by Uncommon Agency"
+)
 
 
 def model_pick_list(models, boxes=None) -> list:
     """A pick list for the models an operator asked to have removed.
 
-    One row per model: what it is, which appliance holds it, and what
-    the mesh can and cannot say about where the weights are. The mesh
-    does not run anything - the weights are on the appliance, and the
-    appliance is where they are removed.
+    **One row per model per appliance.** What a row says is what the
+    model is, which single box holds it, and the supported action that
+    removes it from that box. The mesh runs nothing - the weights are on
+    the appliance, and the appliance is where they are removed.
 
-    **No path and no command, on purpose.** The mesh records neither:
-    the appliance downloads the model itself and nothing here notes
-    where it landed, and no command in this codebase removes a model.
-    What the row does carry is traceable - the two appliance endpoints
-    the claim rests on, and the status the appliance's own catalogue
-    reports, which is how an operator confirms the weights are gone.
+    **No path, on purpose.** The mesh records none, and an
+    appliance-internal path is not a supported surface. The row names
+    the model, the appliance and the vendor's own documented command
+    instead.
+
+    **The command is documented, not verified**: it comes from Tiiny's
+    public CLI reference, Uncommon Agency never executes it, and it has
+    not been exercised against a disposable model. Every row carries
+    that provenance, and the model id is shell-quoted so an id is never
+    reinterpreted by a shell.
 
     The list is empty when no models were asked for, and it is a list
     of instructions rather than a list of actions, so nothing here can
     be mistaken for something that has already happened.
     """
     rows = []
+    appliances = [str(b).strip() for b in (boxes or ()) if str(b).strip()]
     for model in models or ():
+        quoted = shlex.quote(str(model))
+        command = MODEL_REMOVE_COMMAND.format(model=quoted)
         download = _MODEL_DOWNLOAD_ENDPOINT.format(model=model)
         confirm = (
-            "the appliance's own store catalogue "
-            f"({_MODEL_STORE_ENDPOINT}) reports this model's status as "
-            "'downloaded' or 'running' while the weights are there, and "
-            "'not_downloaded' once they are gone"
+            "confirm with `tiiny ls` or the appliance's own store "
+            f"catalogue ({_MODEL_STORE_ENDPOINT}): the model should no "
+            "longer be downloaded (`not_downloaded`)"
         )
-        rows.append({
-            "model": model,
-            "removable": MODEL_REMOVAL_SUPPORTED,
-            "state": "not removed - on the pick list",
-            "reason": _MODEL_REASON,
-            "where": {
-                "appliances": list(boxes or ()),
-                "path_recorded": MODEL_PATH_RECORDED,
-                "store_path": None,
-                "path_note": (
-                    "the mesh records no path for a downloaded model's "
-                    f"weights: the appliance downloads them itself ({download}) "
-                    "and the catalogue it answers with carries a status, "
-                    "not a location. Find where this box keeps downloaded "
-                    "models in TiinyOS, on the box."),
-            },
-            "command": MODEL_REMOVE_COMMAND,
-            "confirm_with": confirm,
-            "instructions": (
-                "On the appliance(s) named above, remove this model's "
-                "weights from the box's model store. No path and no "
-                "command are printed here because the mesh knows "
-                "neither: the download is the appliance's own, nothing "
-                "in this codebase records where the bytes landed, and "
-                "no command here removes a model. Find the model store "
-                "on the box - in TiinyOS - and remove the weights from "
-                f"it. Then confirm it is gone: {confirm}."),
-        })
+        # One row per box, because the appliance CLI acts on ONE
+        # connected device. A row naming two appliances would tell an
+        # operator to be connected to both at once, which cannot be
+        # done - and an instruction that cannot be followed is exactly
+        # how the multi-box guard gets defeated. With no appliance in
+        # scope there is one row, saying the operator must identify the
+        # box first.
+        for box in (appliances or [None]):
+            connect = (
+                f"first make sure the CLI is connected to {box} "
+                "(`tiiny scan`, then `tiiny connect <that appliance address>` "
+                "if needed; check `tiiny status`)"
+                if box else
+                "this uninstall named no appliance, so first identify the box "
+                "you mean and make sure the CLI is connected to it (`tiiny "
+                "scan`, then `tiiny connect <that appliance address>`; check "
+                "`tiiny status`)"
+            )
+            rows.append({
+                "model": model,
+                "removable": MODEL_REMOVAL_SUPPORTED,
+                "state": "not removed - on the pick list",
+                "reason": _MODEL_REASON,
+                "where": {
+                    "appliances": [box] if box else [],
+                    "path_recorded": MODEL_PATH_RECORDED,
+                    "store_path": None,
+                    "path_note": (
+                        "no path is printed: the mesh records none (the "
+                        f"appliance downloads the weights itself, {download}, "
+                        "and the catalogue it answers with carries a status, "
+                        "not a location), and an appliance-internal path is "
+                        "not a supported surface."),
+                },
+                "command": command,
+                "command_source": MODEL_COMMAND_SOURCE,
+                "confirm_with": confirm,
+                "instructions": (
+                    f"Model `{model}` on "
+                    f"{box or '(the appliance you identify)'}: "
+                    "Uncommon Agency does not remove appliance model weights. "
+                    f"Use Tiiny's supported CLI: {connect}, then run "
+                    f"`{command}`. If Tiiny refuses because the model is "
+                    f"running, unload it first with `tiiny unload {quoted}` "
+                    f"and retry. Then {confirm}."),
+            })
     return rows
 
 
@@ -655,12 +700,13 @@ def _print_plan(result: dict) -> None:
         print("  PICK LIST — these are on an appliance, so you remove them:")
         for model in result["models"]:
             print(f"    {model['model']}")
-            print(f"      on      : {', '.join(model['where']['appliances']) or '(the appliances in scope)'}")
+            print(f"      on      : {', '.join(model['where']['appliances']) or '(no appliance was named — identify the box first)'}")
             print(f"      weights : not recorded — {model['where']['path_note']}")
-            print("      command : none — no command in this codebase removes a "
-                  "model; remove the weights from the box's model store "
-                  "yourself")
-            print(f"      confirm : {model['confirm_with']}")
+            print(f"      do this : {model['command']}")
+            print(f"      source  : {model['command_source']}")
+            print("      check   : the CLI acts on its CONNECTED device — "
+                  "confirm with `tiiny status` before running it")
+            print(f"      then    : {model['confirm_with']}")
             print(f"      why     : {model['reason']}")
     space = result["space"]
     print()
@@ -691,7 +737,10 @@ def main(argv=None) -> int:
                          "(repeatable)")
     ap.add_argument("--model", action="append", default=[],
                     help="a model to report on (repeatable); the mesh "
-                         "cannot remove one, and says so")
+                         "cannot remove one, and says so. Each --box is a "
+                         "box the model is reported for, and one row is "
+                         "printed per model per box, because the appliance "
+                         "CLI acts on one connected device")
     ap.add_argument("--requester", default="",
                     help="who is running this, for the reservation check "
                          "and the ledger")
