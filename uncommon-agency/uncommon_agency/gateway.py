@@ -99,6 +99,62 @@ def _lan_address() -> str:
 
 
 
+#: The mDNS advertiser this gateway started, so it can be stopped when
+#: the gateway stops.
+#:
+#: `dns-sd -P` runs until it is killed, and the advertiser is started
+#: in its own session so it survives the gateway's own death - which is
+#: right for a crash, and wrong for a restart. Every restart used to
+#: leave an orphan advertising the same name, and after a few restarts
+#: the name resolved to several processes that all claimed to be the
+#: panel. Seven such orphans had accumulated by 2026-12-11.
+#:
+#: The gateway stops what it started.
+_ADVERTISER: list = []
+
+
+def _stop_advertiser() -> None:
+    """Stop the mDNS advertiser, if this gateway started one."""
+    for proc in list(_ADVERTISER):
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except Exception:  # noqa: BLE001
+                proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            _ADVERTISER.remove(proc)
+
+
+def _install_shutdown_handlers() -> None:
+    """Stop the advertiser when the gateway is told to stop.
+
+    launchd stops this gateway with SIGTERM, and a SIGTERM does not
+    unwind the stack, so the `finally` in main() never runs and the
+    advertiser would survive it. Without this, every `launchctl
+    unload` of the LAN gateway added another process advertising the
+    name.
+
+    The handler raises SystemExit, which unwinds through
+    serve_forever() into main()'s finally - so the normal cleanup path
+    runs as well as this one.
+    """
+    import signal as _signal
+
+    def _bye(signum, frame):  # noqa: ANN001
+        _stop_advertiser()
+        raise SystemExit(0)
+
+    for sig in (_signal.SIGTERM, _signal.SIGINT):
+        try:
+            _signal.signal(sig, _bye)
+        except (OSError, ValueError):
+            # Not the main thread, or the platform does not allow it.
+            pass
+
+
 def _advertise_mdns() -> None:
     """Advertise the panel on the LAN under a name a person can type.
 
@@ -118,11 +174,12 @@ def _advertise_mdns() -> None:
     if not address:
         return
     try:
-        _subprocess.Popen(
+        proc = _subprocess.Popen(
             ["dns-sd", "-P", "Uncommon Agency", "_http._tcp", "local",
              str(PORT), "uncommonagency.local", address],
             stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
             start_new_session=True)
+        _ADVERTISER.append(proc)
         sys.stderr.write(
             "  advertised on the LAN as http://uncommonagency.local:%d/\n"
             % PORT)
@@ -3252,6 +3309,7 @@ def main():
         # advertise under the same name as the LAN one, or the name
         # would resolve to two ports and a browser would pick one at
         # random.
+        _install_shutdown_handlers()
         _advertise_mdns()
 
     # The auto-loader is opt-out. During a delegated coding run the
@@ -3280,6 +3338,11 @@ def main():
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        # Stop the advertiser this gateway started. See _ADVERTISER:
+        # a restart that leaves it behind is a restart that adds another
+        # process claiming to be the panel.
+        _stop_advertiser()
     return 0
 
 if __name__ == "__main__":

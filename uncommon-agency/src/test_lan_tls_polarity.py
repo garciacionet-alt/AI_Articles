@@ -39,6 +39,13 @@ def _run(env_overrides, timeout=4):
     mirror's gateway imports them RELATIVELY, so as a script it would
     find nothing - it has to run as a module, from the directory above
     the package. (Same pattern as test_revoke_returns_200.py.)
+
+    A gateway on a network bind starts an mDNS advertiser of its own,
+    and that advertiser is detached: it does not die with the gateway.
+    So a test that starts a gateway on 0.0.0.0 leaves a process behind
+    advertising the panel's name on a test port - and a suite that
+    leaks one per run is a suite that fills the machine with them. The
+    advertiser is cleaned up here.
     """
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
@@ -49,6 +56,7 @@ def _run(env_overrides, timeout=4):
     else:
         command = [sys.executable, str(HERE / "gateway.py")]
         cwd = str(HERE)
+    before = _advertisers()
     proc = subprocess.Popen(
         command, cwd=cwd, env=env,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -63,7 +71,21 @@ def _run(env_overrides, timeout=4):
             out, err = "", ""
     else:
         out, err = proc.communicate(timeout=5)
+    _kill_advertisers(before)
     return alive, proc.returncode, (out or "") + (err or "")
+
+
+def _advertisers():
+    """The dns-sd advertisers currently on this machine."""
+    r = subprocess.run(["pgrep", "-f", "dns-sd -P Uncommon Agency"],
+                       capture_output=True, text=True)
+    return set(p for p in r.stdout.split() if p)
+
+
+def _kill_advertisers(before):
+    """Stop any advertiser that appeared while the gateway was running."""
+    for pid in _advertisers() - before:
+        subprocess.run(["kill", pid], capture_output=True)
 
 
 def _scratch_env(tmp_path, port):
