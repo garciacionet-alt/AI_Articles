@@ -423,13 +423,6 @@ def _setup_wizard(config_arg: str | None) -> int:
     print("\nRun `uncommon-agency --check` to see what the config resolves to.")
     return 0
 
-#: The operator commands ``uncommon-agency`` answers to. A subcommand
-#: owns every argument after its name: the uninstall brings its own
-#: parser, and with it its own refusals, so this file routes to it
-#: rather than re-declaring its flags - two parsers for one command is
-#: how a flag comes to mean two things.
-SUBCOMMANDS = ("uninstall", "agent")
-
 def _run_uninstall(config: str | None, rest: list) -> int:
     """``uncommon-agency uninstall ...`` - the uninstall's own CLI.
 

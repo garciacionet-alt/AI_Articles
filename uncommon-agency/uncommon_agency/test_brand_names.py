@@ -76,15 +76,37 @@ NEW_NAME = "Uncommon Agency"
 def _find(*candidates: str) -> Path:
     """The first of these that exists.
 
-    The guard runs in two layouts - the flat tree, where the package
-    sits in a subdirectory, and the package mirror, where it IS the
-    directory - so it cannot assume where its own files are.
+    The guard runs in three layouts, and it cannot assume where its own
+    files are:
+
+    - the flat tree, where the package sits in a subdirectory;
+    - the package mirror, where the package IS the directory;
+    - and the PUBLISHED SOURCE TREE, which is a third shape: the flat
+      tree's modules sit side by side, and the three package-only files
+      - ``__init__.py``, ``__main__.py`` and ``cli.py`` - live one
+      directory up, in the package tree beside it.
+
+    The third layout is the one a reader meets: they clone the
+    repository and run the tests in ``uncommon-agency/src``. Without
+    this, the guard fails in the reader's hands while passing in the
+    author's, which is the wrong way round.
     """
+    tried = []
     for candidate in candidates:
+        tried.append(candidate)
         path = HERE / candidate
         if path.exists():
             return path
-    raise AssertionError(f"none of these exist: {candidates}")
+    # The published source tree: the package-only files are one level up.
+    for candidate in candidates:
+        if not candidate.startswith("uncommon_agency/"):
+            continue
+        sibling = "../" + candidate
+        tried.append(sibling)
+        path = HERE / sibling
+        if path.exists():
+            return path
+    raise AssertionError(f"none of these exist: {tried}")
 
 
 def _pyproject() -> "Path | None":
