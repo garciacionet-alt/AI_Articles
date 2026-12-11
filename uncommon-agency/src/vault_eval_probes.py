@@ -665,6 +665,28 @@ def t_kills():
     # a command that overruns must not keep running: the function has to
     # return promptly, and the child must not be left behind
     import subprocess as sp
+
+    def sleepers():
+        # The processes matching the pattern RIGHT NOW.
+        #
+        # This used to be a plain "is any 'sleep 30' running" question,
+        # which is a question about the whole machine, not about the
+        # child this probe started. Any other process on the machine
+        # running a 'sleep 30' - another test, another agent, a cron
+        # job - made the probe report a stray child that was not stray
+        # and not this probe's. It failed under load and passed when
+        # idle, which is the worst way for a test to behave.
+        #
+        # So: take a BEFORE and an AFTER, and ask whether a NEW
+        # matching process appeared. That is the child, and only the
+        # child.
+        try:
+            out = sp.run(["pgrep", "-f", "sleep 30"], capture_output=True, timeout=5).stdout.decode()
+        except Exception:
+            return None
+        return set(p for p in out.split() if p)
+
+    before = sleepers()
     started = time.time()
     try:
         candidate.run_with_timeout("sleep", ["30"], 1)
@@ -677,12 +699,12 @@ def t_kills():
         return False, "the call took %.1fs to give up" % elapsed
     # the sleep child should be gone; wait briefly for the kill to land
     time.sleep(0.5)
-    try:
-        out = sp.run(["pgrep", "-f", "sleep 30"], capture_output=True, timeout=5).stdout.decode()
-    except Exception:
+    after = sleepers()
+    if after is None or before is None:
         return True, "could not check for a stray child"
-    if out.strip():
-        return False, "the timed-out child is still running"
+    leftover = after - before
+    if leftover:
+        return False, "the timed-out child is still running (pid %s)" % ",".join(sorted(leftover))
     return True, "the child was killed"
 check("kills-the-command-it-times-out-on", t_kills)
 

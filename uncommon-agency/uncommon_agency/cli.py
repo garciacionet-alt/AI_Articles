@@ -4,6 +4,16 @@ The gateway's own ``main()`` starts the server, so a console script that
 pointed straight at it would answer ``--help`` by trying to bind a port.
 This module is the command line: it parses first, and only starts the
 server when that is what was asked for.
+
+**One consequence of the operator commands, stated so a reader can find it.**
+``uninstall`` and ``agent`` are subcommands of THIS parser, so a stray
+positional argument on the no-subcommand path is now reported by argparse as
+``argument {uninstall,agent}: invalid choice: 'x' (choose from 'uninstall',
+'agent')`` where it used to be reported as ``unrecognized arguments: x``. A
+stray *flag* is unchanged and still says ``unrecognized arguments``. Every
+flag behaves exactly as it did, and an argument that was already an error is
+still an error; only the wording of that one message changed. A script that
+passes a positional and matches on the old message needs the new one.
 """
 
 from __future__ import annotations

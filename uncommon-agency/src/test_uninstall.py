@@ -331,6 +331,53 @@ def test_the_cli_flags_are_untouched_by_the_subcommand():
     assert "no config at" in proc.stdout
 
 
+def test_the_config_flag_reaches_the_guarded_delete_path(tmp_path, monkeypatch):
+    """``--config`` is what the guarded delete path reads.
+
+    The uninstall's own CLI names no config. The command sets
+    ``TIINY_MESH_CONFIG`` and ``TIINY_VAULT_CONFIG`` from ``--config``
+    before handing over, and the guarded delete path
+    (:func:`uninstall._default_deleter`) reads ``TIINY_VAULT_CONFIG``
+    through ``vault.load_vault_config``. So a box the named config does not
+    carry has no delete path at all - and that refusal is the proof the flag
+    arrived - while a box it does carry gets one.
+
+    The registry is a scratch file and the corpus is empty, so the second
+    run reaches the engine and deletes nothing: no appliance is contacted
+    and nothing live is written.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    for name in ("TIINY_MESH_CONFIG", "TIINY_VAULT_CONFIG",
+                 "AGENT_COMMONS_CONFIG"):
+        monkeypatch.delenv(name, raising=False)
+
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({"sources": [], "files": {}}),
+                        encoding="utf-8")
+    monkeypatch.setenv("TIINY_VAULT_MANIFEST", str(registry))
+
+    without = tmp_path / "without-box.json"
+    without.write_text(json.dumps({"vault": {"boxes": {}}}), encoding="utf-8")
+    with_box = tmp_path / "with-box.json"
+    with_box.write_text(json.dumps({"vault": {"boxes": {
+        "box-a": {"host": "192.0.2.10", "kb_port": 5003}}}}),
+        encoding="utf-8")
+
+    scope = ["uninstall", "--box", "box-a", "--corpus", "scratch",
+             "--apply", "--registry", str(registry)]
+
+    refused = _cli("--config", str(without), *scope)
+    assert refused.returncode == 2, refused.stdout + refused.stderr
+    assert "no guarded delete path" in refused.stdout
+    assert "box-a" in refused.stdout
+
+    reached = _cli("--config", str(with_box), *scope)
+    assert reached.returncode == 0, reached.stdout + reached.stderr
+    assert "no guarded delete path" not in reached.stdout
+
+
 def test_space_is_measured_and_reclaim_is_not_promised():
     reg = {"sources": _records(3)}
     space = _plan(registry=reg)["space"]

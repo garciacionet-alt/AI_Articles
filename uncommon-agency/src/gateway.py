@@ -156,7 +156,7 @@ def _install_shutdown_handlers() -> None:
             pass
 
 
-def _advertise_mdns() -> None:
+def _advertise_mdns(tls: bool = False) -> None:
     """Advertise the panel on the LAN under a name a person can type.
 
     mDNS is DISCOVERY only. It says where the service is; the key still
@@ -167,6 +167,14 @@ def _advertise_mdns() -> None:
 
     The port stays in the URL: dropping it needs a privileged bind, and
     on macOS that needs root.
+
+    The service type follows the scheme. It used to be hardcoded
+    `_http._tcp`, which was right while the LAN bind served plaintext
+    and wrong the moment a certificate was configured: the advertised
+    URL said `http://` while the server answered `https://`, and a
+    browser that trusted the advertisement was then talking to the
+    wrong scheme. A client that resolves the name from this record gets
+    the scheme it expects.
     """
     import subprocess as _subprocess
     if sys.platform != "darwin":
@@ -174,16 +182,18 @@ def _advertise_mdns() -> None:
     address = _lan_address()
     if not address:
         return
+    service = "_https._tcp" if tls else "_http._tcp"
+    scheme = "https" if tls else "http"
     try:
         proc = _subprocess.Popen(
-            ["dns-sd", "-P", "Uncommon Agency", "_http._tcp", "local",
+            ["dns-sd", "-P", "Uncommon Agency", service, "local",
              str(PORT), "uncommonagency.local", address],
             stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
             start_new_session=True)
         _ADVERTISER.append(proc)
         sys.stderr.write(
-            "  advertised on the LAN as http://uncommonagency.local:%d/\n"
-            % PORT)
+            "  advertised on the LAN as %s://uncommonagency.local:%d/\n"
+            % (scheme, PORT))
     except (OSError, ValueError) as exc:
         sys.stderr.write("  mDNS advertisement failed: %s\n" % exc)
 
@@ -3269,6 +3279,21 @@ def main():
             sys.stderr.write("[tls] refusing to start rather than serving plaintext.\n")
             return 1
         _TLSServer.tls_context = ctx
+        # The CERTIFICATE's fingerprint, not the mesh key's. The key is
+        # this install's secret and must never be printed anywhere a
+        # reader might photograph it; the certificate's fingerprint is
+        # public by design - it is how a client proves it is talking to
+        # the gateway it meant to, and how a person checks by hand.
+        try:
+            _fp = tls_pinning.compute_fingerprint_hex(tls_cert)
+        except Exception as exc:  # noqa: BLE001
+            _fp = "(unreadable: %s)" % exc
+        sys.stderr.write(
+            "  certificate fingerprint (SHA-256): %s\n"
+            "    pin this in a client to prove you are talking to THIS "
+            "gateway, or check it by hand:\n"
+            "      openssl x509 -in %s -noout -fingerprint -sha256\n"
+            % (_fp, tls_cert))
     try:
         srv = _TLSServer((BIND_HOST, PORT), Handler)
     except OSError as e:
@@ -3311,7 +3336,7 @@ def main():
         # would resolve to two ports and a browser would pick one at
         # random.
         _install_shutdown_handlers()
-        _advertise_mdns()
+        _advertise_mdns(tls_enabled)
 
     # The auto-loader is opt-out. During a delegated coding run the
     # manager decides what stays resident, and a loader that puts the

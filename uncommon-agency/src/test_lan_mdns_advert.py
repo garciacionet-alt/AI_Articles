@@ -73,8 +73,20 @@ def _scratch_env(tmp_path, port, bind):
     return env
 
 
-def _wait_for_advertiser(before, port, timeout=12.0):
-    """A NEW advertiser for this port, or None."""
+def _wait_for_advertiser(before, port, proc=None, timeout=30.0):
+    """A NEW advertiser for this port, or None - and say why if not.
+
+    The timeout is generous because the gateway has to start a real
+    HTTP server and resolve the LAN address before it advertises,
+    and a machine running a full suite is slower than an idle one.
+    The earlier 12 seconds was tight enough to fail under load, which
+    is a test that reports "no advertiser appeared" when the truth is
+    "the machine was busy" - the least useful thing a test can say.
+
+    When the child is given, its own output is quoted in the failure
+    message, because a gateway that refused to start says exactly why
+    and that line is the whole answer.
+    """
     deadline = time.time() + timeout
     while time.time() < deadline:
         for pid in _running_advertisers() - before:
@@ -82,8 +94,21 @@ def _wait_for_advertiser(before, port, timeout=12.0):
                                  capture_output=True, text=True).stdout
             if ADVERT in out and str(port) in out:
                 return pid
+        if proc is not None and proc.poll() is not None:
+            return None      # the gateway died; the caller explains it
         time.sleep(0.4)
     return None
+
+
+def _why_the_gateway_died(proc):
+    """What the child said, when it died - the whole answer, usually."""
+    if proc is None or proc.poll() is None:
+        return ""
+    try:
+        out, err = proc.communicate(timeout=5)
+    except Exception:  # noqa: BLE001
+        return ""
+    return "the gateway said:\n%s" % ((out or "") + (err or ""))[-800:]
 
 
 def test_a_network_bind_advertises_the_lan_name(tmp_path):
@@ -98,10 +123,11 @@ def test_a_network_bind_advertises_the_lan_name(tmp_path):
     proc = subprocess.Popen(cmd, cwd=cwd, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        pid = _wait_for_advertiser(before, port)
+        pid = _wait_for_advertiser(before, port, proc)
         assert pid is not None, (
             "a gateway on a network bind must advertise the LAN name; "
-            "no new '%s ... %d ...' process appeared" % (ADVERT, port))
+            "no new '%s ... %d ...' process appeared.\n%s"
+            % (ADVERT, port, _why_the_gateway_died(proc)))
         out = subprocess.run(["ps", "-o", "command=", "-p", pid],
                              capture_output=True, text=True).stdout
         assert "uncommonagency.local" in out, out
@@ -138,6 +164,86 @@ def test_a_loopback_bind_does_not_advertise(tmp_path):
                                  capture_output=True, text=True).stdout
             assert str(port) not in out, (
                 "a loopback gateway must not advertise: %s" % out)
+    finally:
+        proc.terminate()
+        try:
+            proc.communicate(timeout=5)
+        except Exception:  # noqa: BLE001
+            proc.kill()
+        for pid in _running_advertisers() - before:
+            subprocess.run(["kill", pid], capture_output=True)
+
+
+def test_a_tls_gateway_advertises_https(tmp_path):
+    """The advertised service type must follow the scheme.
+
+    It used to be hardcoded `_http._tcp`, which was right while the LAN
+    bind served plaintext and wrong the moment a certificate was
+    configured: the advertisement said `http://` while the server
+    answered `https://`, so a client that resolved the name from the
+    record was handed the wrong scheme for a service it could not
+    reach.
+
+    A plaintext gateway must still advertise `_http._tcp` - the
+    advertisement describes what the server actually speaks.
+    """
+    port = 8853
+    before = _running_advertisers()
+    env = _scratch_env(tmp_path, port, "0.0.0.0")
+    env["TIINY_MESH_ALLOW_PLAINTEXT_LAN"] = "1"
+
+    # A real certificate, so the gateway starts in its TLS mode.
+    import tls_pinning
+    cert = tmp_path / "cert.pem"
+    keyfile = tmp_path / "key.pem"
+    tls_pinning.generate_self_signed(str(cert), str(keyfile))
+    env.update({
+        "TIINY_MESH_TLS": "1",
+        "TIINY_MESH_TLS_CERT": str(cert),
+        "TIINY_MESH_TLS_KEY": str(keyfile),
+    })
+
+    cmd, cwd = _cmd_and_cwd()
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        pid = _wait_for_advertiser(before, port, proc)
+        assert pid is not None, (
+            "a TLS gateway on a network bind must advertise the LAN name.\n%s"
+            % _why_the_gateway_died(proc))
+        out = subprocess.run(["ps", "-o", "command=", "-p", pid],
+                             capture_output=True, text=True).stdout
+        assert "_https._tcp" in out, (
+            "a gateway serving TLS must advertise _https._tcp: %s" % out)
+        assert "_http._tcp" not in out, (
+            "a gateway serving TLS must not advertise _http._tcp: %s" % out)
+    finally:
+        proc.terminate()
+        try:
+            proc.communicate(timeout=5)
+        except Exception:  # noqa: BLE001
+            proc.kill()
+        for pid in _running_advertisers() - before:
+            subprocess.run(["kill", pid], capture_output=True)
+
+
+def test_a_plaintext_gateway_advertises_http(tmp_path):
+    """The other half of the same rule: plaintext still says http."""
+    port = 8854
+    before = _running_advertisers()
+    env = _scratch_env(tmp_path, port, "0.0.0.0")
+    env["TIINY_MESH_ALLOW_PLAINTEXT_LAN"] = "1"
+    cmd, cwd = _cmd_and_cwd()
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        pid = _wait_for_advertiser(before, port, proc)
+        assert pid is not None, (
+            "a plaintext gateway must still advertise.\n%s"
+            % _why_the_gateway_died(proc))
+        out = subprocess.run(["ps", "-o", "command=", "-p", pid],
+                             capture_output=True, text=True).stdout
+        assert "_http._tcp" in out, out
     finally:
         proc.terminate()
         try:

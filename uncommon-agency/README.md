@@ -185,6 +185,101 @@ open http://127.0.0.1:8767/ui
 
 ---
 
+## The Panel on Your Network, Over TLS
+
+The loopback gateway is a desktop service. The same gateway can answer on
+your LAN, so a phone or another laptop can open the panel — and that
+changes the security question, because the bearer key now crosses a wire
+other machines can hear.
+
+**A gateway bound to the network refuses to start without a certificate.**
+That is the default, not an opt-in you have to remember. There is one
+escape hatch, `TIINY_MESH_ALLOW_PLAINTEXT_LAN=1`, and it exists for the
+install that genuinely has no certificate yet; it starts anyway and warns
+loudly on every start, naming the actual risk.
+
+### Give it a certificate
+
+```bash
+python3 -c "import uncommon_agency.tls_pinning as t; \
+  t.generate_self_signed('$HOME/.hermes/mesh/tls/server-cert.pem', \
+                          '$HOME/.hermes/mesh/tls/server-key.pem', \
+                          subject='/CN=uncommonagency.local', days=400)"
+chmod 600 ~/.hermes/mesh/tls/server-key.pem
+```
+
+Then point the gateway at it and bind it to the network:
+
+```bash
+export TIINY_MESH_BIND=0.0.0.0
+export TIINY_MESH_PORT=8768
+export TIINY_MESH_TLS=1
+export TIINY_MESH_TLS_CERT="$HOME/.hermes/mesh/tls/server-cert.pem"
+export TIINY_MESH_TLS_KEY="$HOME/.hermes/mesh/tls/server-key.pem"
+uncommon-agency
+```
+
+The gateway now answers on `https://uncommonagency.local:8768/` and
+advertises itself on the LAN under that name, so no IP address has to be
+remembered and the name survives the machine's address changing.
+
+### Check who you are talking to
+
+The certificate is self-signed, so it has no chain to validate. **Your
+gateway prints its own fingerprint on every start** — the value below is
+the live instance's, not yours; yours will differ, because you generate
+your own certificate:
+
+```
+  certificate fingerprint (SHA-256): 1C:CA:74:88:8D:42:62:30:53:6A:D1:40:E0:F4:69:8A:74:12:2F:41:3F:AF:E5:B3:D9:C9:0F:D0:60:A4
+```
+
+Check it by hand against the certificate on disk:
+
+```bash
+openssl x509 -in ~/.hermes/mesh/tls/server-cert.pem -noout -fingerprint -sha256
+```
+
+**What pinning buys, and what it does not.** A client that can compare
+fingerprints gets certainty: it is talking to *this* gateway and not to
+something else on the wire. A browser cannot do that — it has no way to
+check a fingerprint and no place to put one — so it will warn that the
+certificate is not trusted, and you click through. What the certificate
+still gives you, in the browser, is that the bearer key and the panel
+data are **not readable by anyone sniffing the network**, which on a
+shared network they otherwise would be. That is the whole trade, stated
+plainly: the browser cannot verify you, but the wire is still encrypted.
+
+The key itself is never printed, never published, and never in a
+handoff. It lives at `~/.hermes/agent-commons/gateway_key`, mode `0600`.
+
+### Every read on the network needs the key
+
+There is no public read on a network bind. The loopback gateway keeps
+its public set for the panel's convenience; on the network, every read
+— including `/mesh/ui` — needs the key, because that set carries the
+reservation view and the ledger history, which name who holds what.
+
+### The live installation
+
+This repository's own running instance — the one the screenshots and
+the demo come from — serves its panel at:
+
+```
+https://uncommonagency.local:8768/
+```
+
+and its certificate fingerprint is the one printed above. A visitor on
+the same network can confirm it is the same gateway:
+
+```bash
+openssl s_client -connect uncommonagency.local:8768 \
+  -showcerts </dev/null 2>/dev/null \
+  | openssl x509 -noout -fingerprint -sha256
+```
+
+---
+
 > ### A modest machine is enough
 >
 > The Tiiny boxes are the compute, but they do not have to be the only
