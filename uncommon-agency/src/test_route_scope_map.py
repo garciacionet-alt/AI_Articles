@@ -48,6 +48,8 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(reservations, "RESERVATIONS_DIR", tmp_path)
     monkeypatch.setattr(reservations, "RESERVATIONS_FILE", tmp_path / "reservations.json")
     monkeypatch.setattr(reservations, "TIINY_LOCKS_DIR", tmp_path / "locks")
+
+
     server = ThreadingHTTPServer(("127.0.0.1", 0), gateway.Handler)
     port = server.server_address[1]
     t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -60,6 +62,18 @@ def rig(tmp_path, monkeypatch):
 
 
 def _call(port, method, path, key=None, body=None):
+    """One request to the gateway under test.
+
+    The client timeout is generous (60s) on purpose. Some of these
+    routes do real work: /v1/models builds the live catalogue, which
+    asks every configured target for its model list with an 8-second
+    timeout each, so on a machine with a slow or unreachable target
+    the first call legitimately takes a while. A 10-second client
+    timeout turned that into a test failure that depended on whether
+    a live appliance answered in time - it failed inside the wheel
+    verification and passed on the retry. The route is allowed to be
+    slow; the test is not allowed to be wrong about it.
+    """
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Authorization": "Bearer %s" % key} if key else {}
     if data is not None:
@@ -67,7 +81,7 @@ def _call(port, method, path, key=None, body=None):
     req = Request("http://127.0.0.1:%d%s" % (port, path), data=data,
                   headers=headers, method=method)
     try:
-        with urlopen(req, timeout=10) as r:
+        with urlopen(req, timeout=60) as r:
             return r.status, json.loads(r.read().decode() or "{}")
     except HTTPError as e:
         try:
@@ -83,25 +97,35 @@ def _agent_key(scopes, label=""):
     return row["key"]
 
 
-def _a_tiiny_device(port, master_key):
-    """One real reservable Tiiny id, discovered - never hardcoded.
+def _a_tiiny_device():
+    """One reservable Tiiny id, read from the mesh config - no network.
 
-    Publishing redacts real device aliases (the short form - "a",
-    "b" - names actual appliances) wherever they appear literally
-    in a source file, including a test's own strings. A hardcoded
-    "tiiny-a" in this test would survive locally and then mismatch
-    the UNREDACTED id the published gateway's bundled config still
-    uses, failing only in a fresh clone - discovering the id at
-    runtime from the gateway's own /mesh/targets sidesteps the
-    mismatch entirely, in either copy.
+    Discovered rather than hardcoded for a reason: publishing redacts
+    real device aliases (the short form - "a", "b" - names actual
+    appliances) wherever they appear literally in a source file,
+    including a test's own strings. A hardcoded name would survive
+    locally and then mismatch the UNREDACTED id the published
+    gateway's bundled config still uses, failing only in a fresh
+    clone - so the id is read at runtime and works in either copy.
+
+    Read from the CONFIG FILE rather than from /mesh/targets. That
+    route was the obvious way to ask "what appliances are there?", and
+    it is a trap: /mesh/targets health-checks EVERY target, each with
+    an 8-second timeout, so on a machine with a slow or unreachable
+    target the response can take longer than any reasonable client
+    will wait. The suite failed inside the wheel verification for
+    exactly that reason - a live appliance did not answer in time -
+    and passed on the retry. A test whose result depends on the
+    weather is not a test. The config says the same thing, instantly,
+    and never touches the network.
     """
-    status, body = _call(port, "GET", "/mesh/targets", master_key)
-    assert status == 200, body
-    for t in body.get("targets", []):
-        if t.get("kind") == "tiiny":
-            return t["id"]
-    raise AssertionError("no reservable tiiny target configured: %s" % body)
-
+    with open(gateway.CONFIG, encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    for name, spec in (cfg.get("targets") or {}).items():
+        if isinstance(spec, dict) and spec.get("kind") == "tiiny":
+            return name
+    raise AssertionError(
+        "no tiiny target in the mesh config at %s" % gateway.CONFIG)
 
 def test_a_read_scoped_agent_cannot_load_a_model(rig):
     """The core regression: read alone used to be enough for POST."""
@@ -153,7 +177,7 @@ def test_an_unmapped_post_path_fails_closed_to_master(rig):
 
 def test_reserve_scope_can_take_a_reservation(rig):
     port, _ = rig
-    device = _a_tiiny_device(port, gateway._key())
+    device = _a_tiiny_device()
     key = _agent_key(["reserve"])
     status, body = _call(port, "POST", "/mesh/reservations", key,
                          {"device": device, "agent": "a1", "ttl": 60})
@@ -172,7 +196,7 @@ def test_reserve_scope_alone_cannot_force_release_someone_elses(rig):
     past ownership made the ownership check decorative.
     """
     port, tmp_path = rig
-    device = _a_tiiny_device(port, gateway._key())
+    device = _a_tiiny_device()
     holder_key = _agent_key(["reserve"])
     status, body = _call(port, "POST", "/mesh/reservations", holder_key,
                          {"device": device, "agent": "holder", "ttl": 60})
@@ -193,7 +217,7 @@ def test_reserve_scope_alone_cannot_force_release_someone_elses(rig):
 
 def test_admin_scope_can_force_release_anyones_reservation(rig):
     port, _ = rig
-    device = _a_tiiny_device(port, gateway._key())
+    device = _a_tiiny_device()
     holder_key = _agent_key(["reserve"])
     status, body = _call(port, "POST", "/mesh/reservations", holder_key,
                          {"device": device, "agent": "holder", "ttl": 60})
@@ -222,7 +246,7 @@ def test_master_passes_every_scope_implicitly(rig):
     """Master is not a holder of each named scope - it is all of them."""
     port, _ = rig
     master_key = gateway._key()
-    device = _a_tiiny_device(port, master_key)
+    device = _a_tiiny_device()
     for path, body in (
         ("/mesh/lifecycle", {"action": "load", "box": "b1", "model": "m1"}),
         ("/mesh/reservations", {"device": device, "agent": "a1", "ttl": 60}),
@@ -268,7 +292,7 @@ def test_a_reservation_cannot_be_claimed_under_someone_elses_name(rig):
     """
     port, _ = rig
     attacker_key = _agent_key(["reserve"])
-    device = _a_tiiny_device(port, gateway._key())
+    device = _a_tiiny_device()
 
     status, body = _call(port, "POST", "/mesh/reservations", attacker_key,
                          {"device": device, "agent": "victim", "ttl": 60})
@@ -300,7 +324,7 @@ def test_the_master_key_may_still_claim_a_name_legacy(rig):
     """
     port, _ = rig
     master_key = gateway._key()
-    device = _a_tiiny_device(port, master_key)
+    device = _a_tiiny_device()
     status, body = _call(port, "POST", "/mesh/reservations", master_key,
                          {"device": device, "agent": "whoever", "ttl": 60})
     assert status == 201, body
