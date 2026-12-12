@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import meshclient as C  # noqa: E402
 
 CODER = "Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo"
-GENERAL = "Qwen/Qwen3.6-35B-A3B"
+GENERAL = "Qwen/Qwen4-35B-A3B"
 
 BOX = sys.argv[1] if len(sys.argv) > 1 else "tiiny-b"
 MODE = sys.argv[2] if len(sys.argv) > 2 else "park"

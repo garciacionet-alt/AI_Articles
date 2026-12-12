@@ -456,7 +456,7 @@ def run_task(task: dict, model: str, repeats: int, top_k: int,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tasks", default=str(HERE / "vault_eval_tasks.json"))
-    parser.add_argument("--model", default="tiiny-a/Qwen/Qwen3.6-35B-A3B")
+    parser.add_argument("--model", default="tiiny-a/Qwen/Qwen4-35B-A3B")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--top-k", type=int, default=4)
     parser.add_argument("--out", default=str(HOME / ".hermes" / "cache" / "scratch" /

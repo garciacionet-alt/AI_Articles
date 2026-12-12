@@ -71,7 +71,7 @@
     "384-dim model. Every embedding response carries its dimension."
   ],
   "defaults": {
-    "chat": "tiiny-a/Qwen/Qwen3.6-35B-A3B",
+    "chat": "tiiny-a/Qwen/Qwen4-35B-A3B",
     "embedding": "tiiny-a/Qwen/Qwen3-Embedding-0.6B",
     "asr": "tiiny-a/Qwen/Qwen3-ASR-1.7B",
     "image_gen": "tiiny-a/Qwen/Qwen-Image-2.1"

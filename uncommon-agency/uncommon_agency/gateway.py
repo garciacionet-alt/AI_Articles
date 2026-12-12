@@ -11,7 +11,7 @@ gateway serves one device; this serves all of them:
     POST /mesh/lifecycle         -> download / start / stop, on a Tiiny
 
 Model ids are namespaced as "target/model" so two boxes that both serve
-"Qwen/Qwen3.6-35B-A3B" stay distinguishable. A bare model id resolves
+"Qwen/Qwen4-35B-A3B" stay distinguishable. A bare model id resolves
 through the mesh's priority order.
 
 Standard library only, like the panel it sits beside.
