@@ -16,4 +16,4 @@ laid out so that ``pip install`` works: the modules import each other
 relatively here, and by bare name in the flat tree, so both layouts run.
 """
 
-__version__ = "0.10.6"
+__version__ = "0.10.7"
