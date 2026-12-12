@@ -402,6 +402,51 @@ html.embedded .shell {
   word-break: break-word;
 }
 
+/* --------------------------------------------------------- vault on-hold -- */
+.vault-on-hold {
+  margin-top: 14px;
+  padding: 11px 13px;
+  border-radius: var(--tm-radius-sm);
+  border: 1px solid color-mix(in oklab, var(--tm-warn, #f7b955) 40%, transparent);
+  background: var(--tm-warn-soft, #2a2216);
+  color: var(--tm-fg, #e9edf7);
+  font-size: var(--tm-step-0);
+  line-height: 1.5;
+}
+
+.vault-on-hold[hidden] {
+  display: none;
+}
+
+/* -------------------------------------------- act-df rows in donut-wrap --- */
+/* The df summary rows live inside the .donut-wrap flex container.
+   Without a flex rule they sit inline with the chart and legend and
+   overlap them in narrow cards.  Moving them out of the flex container
+   and into their own flex row solves the overlap without requiring
+   flex-wrap on the chart container. */
+.act-df {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: var(--tm-step--1);
+}
+
+.act-df .act-k {
+  color: var(--tm-muted, #98a3b8);
+  letter-spacing: 0.03em;
+}
+
+.act-df .act-v {
+  color: var(--tm-fg, #e9edf7);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .btn {
   flex: none;
   padding: 5px 11px;

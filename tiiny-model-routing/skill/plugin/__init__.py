@@ -312,13 +312,37 @@ def planned_models() -> dict[str, str]:
 def _pick_box(tier: str) -> str:
     """Choose the box for a task that did not name one.
 
-    The box that already holds the tier's model wins, because a resident
-    model answers immediately and a downloaded-but-not-resident one has to be
-    loaded first. When neither box holds it, the box with the most free NPU
-    takes it, and the default box breaks a tie.
+    An IDLE, unreserved box wins over a box that merely has the model
+    resident. A Tiiny appliance serves one generation at a time, so a box
+    already answering three requests does not get faster because it also
+    happens to have the right model loaded - it gets a fourth caller queued
+    behind three others, while a second, completely idle box sits unused.
+    That was the actual bug: the previous version asked only "is this box
+    reserved by somebody else, and does it hold the model" and never asked
+    "is this box busy right now" - so every unpinned dispatch piled onto
+    whichever box the mesh happens to keep warm, every single time, no
+    matter how many callers were already queued there.
 
-    Two children on one box starve each other, so a caller running several
-    children at once should name a box per child rather than let this pick.
+    The order of preference is:
+      1. idle + the tier's model (or a sibling candidate) already resident
+         - free to answer immediately, no load wait.
+      2. idle, nothing suitable resident yet - still better than queueing
+         behind a busy box; the caller pays a load, not a queue.
+      3. busy but not reserved, with something resident - every box is
+         doing real work, so residency is the only thing left to prefer.
+      4. busy but not reserved, nothing resident - last resort among
+         unreserved boxes.
+      5. the default box, if every box is reserved by somebody else - the
+         mesh will refuse with who holds it and for how long, which is an
+         actionable answer instead of a silent hang.
+
+    Two children dispatched at once will still often land on the same box
+    if nothing is busy yet when the second one is picked (this function has
+    no visibility into a sibling dispatch still being built in the same
+    breath) - a caller running several children in one batch should keep
+    naming a box per child for that reason, same as before. What this fixes
+    is the case this function CAN see: it no longer ignores a box's live
+    load that the mesh is already reporting.
     """
     candidates = [model for model, _npu, _ctx in TIER_CHOICES[tier]] + [GENERALIST]
     order = [tiers.DEFAULT_BOX] + [b for b in BOXES if b != tiers.DEFAULT_BOX]
@@ -330,31 +354,43 @@ def _pick_box(tier: str) -> str:
     me = agent_identity()
     availability = mesh_availability()
     reserved_elsewhere = set()
+    busy = set()
     for device, row in availability.items():
         if not isinstance(row, Mapping):
             continue
+        # The mesh names a box "tiiny-a"; the router calls it "a".
+        # BOXES carries the mapping, so the comparison is by mesh target.
+        box_names = [b for b, spec in BOXES.items() if spec.get("mesh_target") == device]
+        if not box_names:
+            box_names = [device]
         if row.get("reserved_by") and row.get("reserved_by") != me:
-            # The mesh names a box "tiiny-a"; the router calls it "a".
-            # BOXES carries the mapping, so the comparison is by mesh target.
-            for box_name, spec in BOXES.items():
-                if spec.get("mesh_target") == device:
-                    reserved_elsewhere.add(box_name)
-            else:
-                reserved_elsewhere.add(device)
+            reserved_elsewhere.update(box_names)
+        if row.get("busy") or (row.get("active_requests") or 0) > 0:
+            busy.update(box_names)
 
-    for box in order:
-        if box in reserved_elsewhere:
-            continue
+    usable = [box for box in order if box not in reserved_elsewhere]
+    if not usable:
+        # Every box is reserved by somebody else. The mesh will refuse the
+        # request with a message that says who holds it and for how long,
+        # so the caller gets an actionable answer instead of a silent hang.
+        return tiers.DEFAULT_BOX
+
+    def has_candidate(box: str) -> bool:
         resident = resident_models(box)
-        if resident is None:
-            continue
-        if any(model in resident for model in candidates):
+        return resident is not None and any(model in resident for model in candidates)
+
+    idle = [box for box in usable if box not in busy]
+    busy_usable = [box for box in usable if box in busy]
+
+    for box in idle:
+        if has_candidate(box):
             return box
-    # Every box is reserved by somebody else. The mesh will refuse the
-    # request with a message that says who holds it and for how long, so
-    # the caller gets an actionable answer instead of a silent hang. Fall
-    # back to the default box and let the mesh decide.
-    return tiers.DEFAULT_BOX
+    if idle:
+        return idle[0]
+    for box in busy_usable:
+        if has_candidate(box):
+            return box
+    return busy_usable[0] if busy_usable else usable[0]
 
 
 def choose_model(tier: str, goal: str = "", box: str = tiers.DEFAULT_BOX) -> tuple[str, str]:

@@ -495,3 +495,18 @@ def print_fingerprint(pem_path):
     print("Fingerprint (SSH style):  %s" % ssh_fp)
     print("Fingerprint (hex):        %s" % hex_fp)
     return ssh_fp
+
+
+if __name__ == "__main__":
+    # Standalone CLI helper: `python3 tls_pinning.py --fingerprint <cert.pem>`
+    # Prints the colon-hex fingerprint — the exact string that belongs in
+    # README / handoffs.  Never hand-transcribe a SHA-256 fingerprint.
+    import argparse
+    parser = argparse.ArgumentParser(description="Print the SHA-256 fingerprint of a PEM certificate")
+    parser.add_argument("cert", help="Path to the certificate .pem file")
+    parser.add_argument("--ssh", action="store_true", help="Print SSH-style (SHA256:base64) instead of hex")
+    args = parser.parse_args()
+    if args.ssh:
+        print(compute_fingerprint(args.cert))
+    else:
+        print(compute_fingerprint_hex(args.cert))

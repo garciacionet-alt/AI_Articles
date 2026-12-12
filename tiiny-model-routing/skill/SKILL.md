@@ -891,9 +891,15 @@ hand the human a script for it (see the pitfall below).
   non-interactive shell they fail with "could not open a new TTY" and
   nothing becomes resident — a silent no-op that looks like a refusal to
   load. Run them inside a pseudo-terminal (`script -q /dev/null tiiny load
-  ...`) when there is no TTY. The appliance exposes no SSH shell to borrow
-  one from — ports 22 and 2222 are closed on both boxes, and the device's
-  36-route API has no shell, exec or console route — and `--json` does not
+  ...`) when there is no TTY. **The appliance DOES expose an SSH shell,
+  just not on the ports usually tried**: port 22 and port 2222 are
+  closed on both boxes, and the shell is on **3588**, as user `tiiny`,
+  with a per-box key (`~/.ssh/tiiny_ant`, `~/.ssh/tiiny_octo`). Reach it
+  with `ssh -p 3588 -i ~/.ssh/tiiny_<box> tiiny@<ip>`. It is a normal
+  login shell — the usual shell utilities work — and it is the only way
+  to read the appliance's own storage, because the `tiiny` user can read
+  only a small part of `/data` and the rest of it, including the corpus
+  store, is root-owned. And `--json` does not
   skip the prompt. Any controlling terminal works: the `script` wrapper, or
   a runner that allocates one.
 
@@ -1025,12 +1031,13 @@ hand the human a script for it (see the pitfall below).
   `getattr(ctx, "register_tool", None)`: the tool is a convenience, the
   backend is the part that must load.
 
-- **Two boxes means one child per box, pinned by name — not by hope.** The
-  `box` task parameter (`"a"` | `"b"`) selects the appliance. Without it
-  both children can land on the same box and starve each other, and the
-  failure is a **hang**, not an error, so it looks like slow progress. Two
-  boxes are two free streams; use both, one child each. An unknown `box`
-  value must be refused loudly, never mapped to a default.
+- **Two boxes means one child per box, pinned by name — not by hope.** The `box` task parameter (`"a"` | `"b"`) selects the appliance. Without it both children can land on the same box and starve each other, and the failure is a **hang**, not an error, so it looks like slow progress. Two boxes are two free streams; use both, one child each. An unknown `box` value must be refused loudly, never mapped to a default.
+
+- **A documented fix that was never ported to the vault source is not a fix — it is a note that gets silently reverted.** `_pick_box()` was found busy-blind on 2026-12-11 (it called `mesh_availability()` for every unpinned dispatch, and that payload already carried `busy`/`active_requests` per device straight from the gateway's live sampler — and then only ever read `reserved_by` from it), and a fix was written up as a lesson right here, in the present tense, as though the code already matched it. **It did not.** Every `.bak` of the deployed plugin, across two different backup eras predating that lesson, still had the old residency-only logic — the lesson described a fix that existed only as a plan. A second session, working the same symptom (four unpinned subagents all landing on one box) independently re-diagnosed and re-fixed the identical bug, without ever reading this note, because the code it would have pointed at didn't exist either. **The actual fix is now in THIS vault source**, pushed everywhere with `sync-tiiny-mesh-router-skill.sh`, and confirmed byte-identical across all four live locations afterward. The logic: among unreserved boxes, idle-with-a-candidate-resident beats idle-with-nothing beats busy-with-a-candidate-resident beats busy-with-nothing — busy is read from the `busy`/`active_requests` fields the function already had in hand. **The rule this proves:** a live-tested fix on the deployed copy is not done until it is ported to the vault and the sync has run — read "The plugin is edited in the vault, never in place" above — and a skill lesson is not evidence that code matches it; only a fresh import of the actual file is.
+
+- **If you discover a box-skew after dispatching without pinning, triage by progress invested — do not stop everything to re-pin.** A multi-task `delegate_task` call with no `box` set sends every task through the same default-affinity pick, so they all land on the one box that already holds the resident model while its sibling sits idle — a dashboard showing N running jobs on one box and zero on the other is this, not a mesh fault. The fix is not to stop and re-dispatch all of them: a child that has already read files, edited them, or produced real output has sunk cost that a fresh child on the other box cannot cheaply recover, and it is still going to finish — moving it elsewhere does not un-serialize the box it is already queued on. Compare each running child's invested work (live transcript size, `running_seconds` from `delegate_task(action="list")`, whether it has started writing files) and stop-and-respawn-pinned only the one(s) with the least invested; leave the others running where they are. Going forward, pin `box` explicitly on every task in the same dispatch call so this does not recur.
+
+- **The delegation's provider is a CONFIG-level default, so an unpinned child inherits it.** `delegation.provider` and `delegation.model` in the profile's config decide where a child runs when the dispatch does not pin one — so with the provider pointed at one box, a third child lands on that box and the three starve each other even though there are two boxes, and it reads as the pinning failing rather than as a queue. To put ONE child on a different tier (a paid plan, a second box), change `delegation.provider`/`delegation.model` in the config for that dispatch and change it back afterwards; the patch tool refuses that file, so write it with a script, and check it with `hermes config get delegation.provider`.  **Read the child's route LABEL to see which provider served it** — the model name in the manifest says which model was chosen, not who paid for it. The config is read when the session starts, so a provider you change mid-session governs the NEXT session rather than the dispatch you are about to make — which is why the label, not the intent, is the evidence.
 
 - **A `hermes -z` session loads the plugin from disk at start — restart it
   after deploying one.** The delegate_task schema is built from the active

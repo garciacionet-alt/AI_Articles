@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -459,6 +460,126 @@ def _run_uninstall(config: str | None, rest: list) -> int:
     os.environ.setdefault("TIINY_VAULT_CONFIG", str(path))
     return uninstall.main(list(rest))
 
+
+def _run_upgrade(config: str | None, to: str | None) -> int:
+    """Handle the 'upgrade' subcommand.
+
+    Determines target version (PyPI latest if no --to given), checks
+    busy state, backs up metadata, runs the upgrade, then reports
+    rollback instructions.
+    """
+    from . import config_paths as cfg
+    from . import upgrade
+
+    if config:
+        os.environ["TIINY_MESH_CONFIG"] = str(Path(config).expanduser())
+
+    # Resolve target version
+    current = upgrade.current_version()
+    if to is None:
+        check = upgrade.check_for_updates(current)
+        if check["available"]:
+            to = check["latest"]
+        else:
+            print(f"Already up to date: {check['message']}")
+            return 0
+    print(f"Upgrading from {current} to {to}")
+
+    # Check busy
+    busy = upgrade.refuse_if_busy()
+    if not busy["allowed"]:
+        for item in busy["active"]:
+            print(f"  - {item}")
+        print(f"\n{busy['refuse_msg']}")
+        return 1
+
+    # Back up metadata
+    backup = upgrade.backup_metadata()
+    print(f"Backed up metadata to: {backup['backup_path']}")
+    print(f"  files: {', '.join(backup['files']) if backup['files'] else '(none)'}")
+
+    # Get install method
+    method = upgrade.detect_install_method()
+    print(f"Install method: {method['method']}")
+
+    # Run upgrade via pip
+    if method["method"] == "venv" and method["venv_path"]:
+        venv = method["venv_path"]
+        if hasattr(sys, "base_prefix"):
+            pip_cmd = [sys.executable, "-m", "pip", "install",
+                       f"uncommon-agency=={to}"]
+        else:
+            pip_cmd = [f"{venv}/bin/python", "-m", "pip",
+                       "install", f"uncommon-agency=={to}"]
+    else:
+        pip_cmd = [sys.executable, "-m", "pip", "install",
+                   f"uncommon-agency=={to}"]
+
+    print(f"Running: {' '.join(pip_cmd)}")
+    result = subprocess.run(pip_cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"Upgrade failed: {result.stderr[:500]}")
+        # Show rollback instructions
+        rb = upgrade.rollback_instruction(current, backup["backup_path"])
+        print(f"\n{rb}")
+        return 1
+
+    # The package is upgraded. That is NOT the same as "the new code is
+    # serving", and reporting the first as if it were the second is how
+    # an upgrade ends up being a lie. So: check what is actually running,
+    # restart it if it belongs to the package, and verify.
+    print(f"Installed {to}.")
+    rb = upgrade.rollback_instruction(current, backup["backup_path"])
+    url = upgrade.gateway_url()
+    plan = upgrade.gateway_restart_plan(to, current)
+
+    if plan["mode"] == "package":
+        ok_all = True
+        for label in plan["restart_labels"]:
+            ok, message = upgrade.restart_gateway(label)
+            print(f"  {message}")
+            ok_all = ok_all and ok
+        if not ok_all:
+            print("\nThe gateway could not be restarted automatically.")
+            print(f"\n{rb}")
+            return 1
+        matched, payload = upgrade.verify_running_version(url, to)
+        if not matched:
+            print("\nThe upgrade installed, but the running gateway did not "
+                  "verify as %s:" % to)
+            print("  %s" % payload.get("error", payload))
+            print("\nThe upgrade is NOT complete. Roll back now with:")
+            print(f"\n{rb}")
+            return 1
+        print(f"Gateway health OK, running version {payload.get('version')}.")
+        print(f"\nSuccessfully upgraded to {to}.")
+        print(f"Rollback to {current}: pip install 'uncommon-agency=={current}'")
+        return 0
+
+    # The gateway is NOT the installed package - it is a separately
+    # deployed copy. The package was replaced; the file that serves was
+    # not. Say so, and give the exact step that actually changes it.
+    print("\nNOTE: the gateway is running a separately deployed copy of "
+          "gateway.py,")
+    print("not the installed package, so the package upgrade did not change "
+          "the")
+    print("code that is serving. To finish:")
+    if plan["mode"] == "deployed":
+        for job in plan["jobs"]:
+            print("  1. deploy the new gateway.py to the path the job runs:")
+            for arg in job["command"]:
+                if arg.endswith("gateway.py"):
+                    print("       %s" % arg)
+            print("  2. restart it:  launchctl kickstart -k gui/$(id -u)/%s"
+                  % job["label"])
+    else:
+        print("  1. restart the gateway that is serving (no launchd job was "
+              "found,")
+        print("     so start it the way you normally do)")
+    print(f"\nThen check it answers with the new version: {url}/mesh/health")
+    print(f"\nRollback to {current}: pip install 'uncommon-agency=={current}'")
+    return 0
+
 def _agent_issue(args, agent_registry) -> int:
     """Issue a key. It is printed once and is never stored.
 
@@ -563,6 +684,10 @@ def main(argv=None) -> int:
     parser.add_argument("--mcp", action="store_true",
                         help="run as an MCP stdio server exposing the Tiiny Vault "
                              "(OWASP, DevDocs, OSV) as tools, instead of serving HTTP")
+    parser.add_argument("--version", action="store_true",
+                        help="print the current version and exit")
+    parser.add_argument("--check-updates", action="store_true",
+                        help="query PyPI and report current/latest version")
     parser.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8767, help="bind port (default: 8767)")
 
@@ -570,7 +695,7 @@ def main(argv=None) -> int:
     # second one, so every flag above keeps working exactly as it did:
     # without a subcommand, nothing below is reached.
     sub = parser.add_subparsers(
-        dest="command", metavar="{uninstall,agent}",
+        dest="command", metavar="{uninstall,upgrade}",
         help="an operator command; without one, the gateway starts")
     p_uninstall = sub.add_parser(
         "uninstall", add_help=False,
@@ -578,6 +703,12 @@ def main(argv=None) -> int:
              "default; --help after it shows the uninstall's own flags)")
     p_uninstall.add_argument("--config", default=argparse.SUPPRESS,
                              help="path to the mesh config JSON")
+    p_upgrade = sub.add_parser(
+        "upgrade", help="upgrade the package; check first with --check-updates")
+    p_upgrade.add_argument("--config", default=argparse.SUPPRESS,
+                           help="path to the mesh config JSON")
+    p_upgrade.add_argument("--to", default=None,
+                           help="target version; defaults to latest on PyPI")
     p_agent = sub.add_parser(
         "agent", help="issue and revoke the agent keys the gateway enforces")
     agent_sub = p_agent.add_subparsers(dest="agent_command", required=True)
@@ -603,6 +734,8 @@ def main(argv=None) -> int:
 
     if args.command == "uninstall":
         return _run_uninstall(args.config, extra)
+    if args.command == "upgrade":
+        return _run_upgrade(args.config, getattr(args, "to", None))
     if args.command == "agent":
         if extra:
             parser.error("unrecognized arguments: %s" % " ".join(extra))
@@ -614,6 +747,19 @@ def main(argv=None) -> int:
         from . import tls_pinning
 
         tls_pinning.print_fingerprint(args.fingerprint)
+        return 0
+    if args.version:
+        from .upgrade import current_version
+        print(current_version())
+        return 0
+    if args.check_updates:
+        from .upgrade import check_for_updates
+        result = check_for_updates()
+        print(result["message"])
+        if result.get("available"):
+            print(f"  current:  {result['current']}")
+            print(f"  latest:   {result['latest']}")
+            print(f"  upgrade:  {result['message']}")
         return 0
     if args.check:
         return _check(args.config)

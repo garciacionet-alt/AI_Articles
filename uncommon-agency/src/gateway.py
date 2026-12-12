@@ -429,6 +429,55 @@ _PUBLIC_READS = {"/", "/ui", "/mesh/ui", "/ui/data", "/ui/background",
                  "/mesh/activity", "/activity", "/mesh/find", "/find",
                  "/mesh/storage", "/storage"}
 
+def _version() -> str:
+    """The version of the code that is actually running.
+
+    This file lives in two layouts, and they answer "what version are
+    you" differently:
+
+      * the installed package - the package's ``__init__.py`` declares
+        it, and the installer's metadata says what it actually put on
+        disk. These agree, and the installer's word wins.
+      * a separately deployed copy - a file next to this one, named
+        VERSION, written by whoever deployed it. There is no package
+        around it, and the installed distribution's version says what
+        PIP has, not what is SERVING. On a machine where the two differ
+        - which is exactly the machine where an upgrade can half-work -
+        reading the wrong one is how you report a false success.
+
+    So: the stamp next to the running file first, then the package's own
+    declaration, then the installer's metadata.
+    """
+    import re
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        with open(os.path.join(here, "VERSION"), encoding="utf-8") as fh:
+            stamp = fh.read().strip()
+        if stamp:
+            return stamp
+    except OSError:
+        pass
+    try:
+        from . import __version__        # the installed package
+        return __version__
+    except ImportError:
+        pass
+    for candidate in (os.path.join(here, "__init__.py"),
+                      os.path.join(here, "uncommon_agency", "__init__.py")):
+        try:
+            with open(candidate, encoding="utf-8") as fh:
+                found = re.search(r'^__version__\s*=\s*"([^"]+)"', fh.read(), re.M)
+        except OSError:
+            continue
+        if found:
+            return found.group(1)
+    try:
+        from importlib.metadata import version as _dist_version
+        return _dist_version("uncommon-agency")
+    except Exception:
+        return "unknown"
+
+
 def _load_mesh():
     return M.Mesh.load(CONFIG)
 
@@ -1732,8 +1781,15 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path in ("/mesh/health", "/health"):
+            # The version goes in the health answer because "is the right
+            # code running?" is a health question. An upgrade that leaves
+            # the old process serving looks perfectly healthy - it answers
+            # 200 and everything works - and nothing in the response says
+            # which version is actually on the wire. This is the field
+            # that lets a reader check.
             self._send(200, {"ok": True, "targets": len(m.targets),
-                              "models": len(m.available())})
+                              "models": len(m.available()),
+                              "version": _version()})
             return
 
         if path == "/mesh/vault/status":

@@ -708,6 +708,12 @@ var STORAGE = {};
     });
     wrap.appendChild(legend);
 
+    // The chart and its legend go in FIRST. The two summary rows below
+    // are a summary OF the chart, so they belong under it - and DOM order
+    // is visual order, so appending them first would draw them above the
+    // donut they describe.
+    card.disk.appendChild(wrap);
+
     // The appliance's own df output, so the reader can compare the
     // breakdown against the appliance's total/used/free.
     //
@@ -725,7 +731,7 @@ var STORAGE = {};
         fmtBytes(rec.total_bytes) + " total \u00b7 " +
         fmtBytes(rec.used_bytes) + " used \u00b7 " +
         fmtBytes(rec.remaining_bytes) + " available"));
-      wrap.appendChild(df);
+      card.disk.appendChild(df);
     }
 
     // WHEN the reading was taken.  A storage figure with no time on it
@@ -737,10 +743,8 @@ var STORAGE = {};
       // fmtClock expects a Date, not epoch milliseconds - it calls
       // getHours() on what it is given.
       stamp.appendChild(make("span", "act-v", fmtClock(new Date(STORAGE._fetched_at))));
-      wrap.appendChild(stamp);
+      card.disk.appendChild(stamp);
     }
-
-    card.disk.appendChild(wrap);
   }
 
   function fetchStorage() {
@@ -1940,21 +1944,79 @@ var STORAGE = {};
     keyField.placeholder = "paste the gateway key";
     keyField.autocomplete = "off";
     keyField.spellcheck = false;
+    keyField.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        keySave.click();
+      }
+    });
     keyRow.appendChild(keyField);
 
     var keySave = make("button", "btn", "Save key");
     keySave.type = "button";
     keySave.addEventListener("click", function () {
       var value = keyField.value.trim();
-      writeKey(value);
       keyField.value = "";
-      setApStatus(
-        value ? "Key saved in this browser." : "Key cleared.",
-        value ? "ok" : ""
-      );
+      if (!value) {
+        writeKey("");
+        setApStatus("Key cleared.", "");
+        return;
+      }
+      // Validate the key against the gateway before persisting.
+      // Use /mesh/storage since it's a light GET endpoint that returns
+      // appliance storage data when the key is accepted, or 401 when
+      // rejected. Avoid using /mesh/ui here to not interfere with the
+      // main poll that carries the shared authHeaders().
+      var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 10000) : null;
+      var opts = {
+        method: "GET",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          "Authorization": "Bearer " + value
+        },
+        signal: ctrl ? ctrl.signal : undefined
+      };
+      fetch(API_BASE + "/mesh/storage", opts).then(function (res) {
+        if (timer) clearTimeout(timer);
+        return res.text().then(function (text) {
+          if (res.ok) {
+            writeKey(value);
+            keyField.value = "";
+            setApStatus("Key saved and validated.", "ok");
+            // Reload all panels that depend on auth so a correct key
+            // that was entered after a 401 will populate previously
+            // empty sections (Tiiny Status, Vaults, Week, Management).
+            try { fetchMesh(); } catch (e) { /* non-fatal */ }
+            try { fetchActivity(); } catch (e) { /* non-fatal */ }
+            try { fetchStorage(); } catch (e) { /* non-fatal */ }
+            // Reset the Vaults tab's "loaded once" guard so it
+            // re-fetches with the new key on the next tab visit.
+            if (vaultTab) { vaultTab.loaded = false; }
+          } else {
+            keyField.value = value;
+            setApStatus(
+              (res.status === 401 || res.status === 403)
+                ? "Key rejected by the gateway. Please check the value."
+                : "Key did not validate (HTTP " + res.status + ").",
+              "err"
+            );
+          }
+        });
+      }).catch(function (err) {
+        keyField.value = value;
+        setApStatus("Key validation failed: " + describeError(err), "err");
+      });
     });
     keyRow.appendChild(keySave);
     keyCard.appendChild(keyRow);
+
+    // Status line for key validation feedback.
+    var keyStatus = make("p", "ap-status");
+    keyStatus.id = "ap-key-status";
+    keyStatus.textContent = "";
+    keyCard.appendChild(keyStatus);
 
     keyCard.appendChild(
       make(
@@ -4767,9 +4829,19 @@ var STORAGE = {};
       return;
     }
 
+    // --- on-hold banner ---
+    // The RAG management page may stay visible in the public beta, but
+    // the unload feature is on hold while we work with Tiiny to resolve
+    // data storage management issues. No unload actions are enabled
+    // while this banner is shown.
+    var banner = make("div", "vault-on-hold");
+    banner.textContent = "This feature is on hold while we work with Tiiny to resolve data storage management issues.";
+    wrap.appendChild(banner);
+
     // --- plan refresh ---
     var planBtn = make("button", "btn", "plan refresh");
     planBtn.title = "Work out what a refresh would do. This changes nothing.";
+    planBtn.disabled = true;
     planBtn.addEventListener("click", function () {
       vaultMsg($("#vault-action-msg"), "Planning…", null);
       apiWrite("/mesh/vault/refresh", { corpus: corpus, apply: false })
@@ -4790,6 +4862,7 @@ var STORAGE = {};
     // --- apply refresh ---
     var applyBtn = make("button", "btn", "apply refresh");
     applyBtn.title = "Re-index the corpus. Needs the box to be free.";
+    applyBtn.disabled = true;
     applyBtn.addEventListener("click", function () {
       vaultArm(applyBtn, "apply refresh", {
         armedLabel: "yes, apply the refresh",
@@ -4814,6 +4887,7 @@ var STORAGE = {};
     // --- evict corpus ---
     var evictBtn = make("button", "btn", "evict corpus");
     evictBtn.title = "Remove this corpus from the vault: its vectors and its documents. Your originals are not touched.";
+    evictBtn.disabled = true;
     // The eviction is a two-step: the first click fetches the preview and
     // says what would go; the second click does it. There is no path that
     // evicts without a preview, because the preview is what carries the
@@ -4869,6 +4943,7 @@ var STORAGE = {};
     // and only the operator knows what they are loading.
     var loadBtn = make("button", "btn btn-primary", "load corpus");
     loadBtn.title = "Load a corpus into the vault. This runs in the background.";
+    loadBtn.disabled = true;
     loadBtn.addEventListener("click", function () {
       var bundle = window.prompt(
         "Load which bundle into " + corpus + "?\n\n" +
