@@ -281,6 +281,240 @@ def _print_capabilities(report: list[dict]) -> bool:
     return not broken
 
 
+def _runnable_report(mesh) -> list[dict]:
+    """What each appliance can actually RUN, and where the config and the
+    appliance disagree.
+
+    A catalogue says what can be DOWNLOADED. It does not say what will
+    RUN. The appliance's own vocabulary already carries the difference -
+    a model is ``running`` here, or merely ``downloaded`` here - and the
+    mesh uses it, but only in one direction: a downloaded model is
+    treated as a candidate to serve with.
+
+    That is the hole this checks. On 2026-12-12 Tiiny gained models
+    (Qwen4-35B-A3B, Inkling-2-Mini) that need an operating system
+    upgrade to RUN. The catalogue lists them on both appliances,
+    identically, and so a mesh that trusts "downloaded" will pull ~48 GB
+    to a box that cannot start it - and can push a working model out of
+    the NPU pool on the way.
+
+    So the rule the doctor enforces is:
+
+        **A model is a capability on a box only once that box has run
+        it. Downloaded means the bytes are on disk and says nothing
+        about whether they will start.**
+
+    Three states, and the third is the one that needs a human:
+
+    * ``running``    - this box has started it. Proven.
+    * ``downloaded`` - the bytes are here; it has never started here.
+      UNKNOWN, not a capability. Do not route to it, do not assume.
+    * absent        - not on this box at all.
+
+    The mesh argument is untyped on purpose: the tests state the three
+    states with a fake, and a fake is the only way to be exact about what
+    "running" and "downloaded" mean.
+
+    A target can DECLARE the models it cannot run (``unsupported_models``),
+    which is what stops the 48 GB download. The doctor then checks that
+    declaration against the appliance, because a hand-written list goes
+    stale the moment the appliance is upgraded - and a stale declaration
+    is worse than none: it refuses a model the box can now run.
+    """
+    rows: list[dict] = []
+    try:
+        catalogue = mesh.catalogue(full=False)
+    except Exception as exc:                      # a mesh that cannot be read
+        return [{"target": "", "kind": "unknown",
+                 "problem": "could not read the catalogue: %s" % exc}]
+
+    by_target: dict[str, list[dict]] = {}
+    for row in catalogue:
+        by_target.setdefault(row.get("target") or "", []).append(row)
+
+    for target in mesh.targets:
+        if target.kind != "tiiny":
+            continue
+        declared = list(getattr(target, "unsupported_models", None) or [])
+        keep = list(target.keep_resident or [])
+        entries = by_target.get(target.id) or []
+        if not entries:
+            continue
+
+        running, downloaded, absent = [], [], []
+        for row in entries:
+            mid = row.get("model_id") or ""
+            status = (row.get("status") or "").lower()
+            if status == "running":
+                running.append(mid)
+            elif status in ("downloaded", "pending", "loading"):
+                downloaded.append(mid)
+            else:
+                absent.append(mid)
+
+        # How the resident models SHARE the pool. A Tiiny's NPU memory
+        # holds, for each resident model, the weights AND the prompt cache
+        # AND the KV session cache; the appliance evicts the session cache
+        # first and the prompt cache second when memory runs short. So a
+        # pool whose weights nearly fill it is a box that is slow for
+        # reasons no error message explains.
+        #
+        # The operator's own guidance, which is the shape of the truth:
+        # two SMALL models with 40% free trade turns nicely; one 35B
+        # lives comfortably with a 4B embedding model; a 35B does NOT
+        # live nicely with a 20B or 30B; and two 35Bs is the case that
+        # latched a PCIe transfer timeout on tiiny-a on 2026-12-12.
+        weights_pct = 0.0
+        big_models = 0
+        for row in entries:
+            mid = row.get("model_id") or ""
+            if (row.get("status") or "").lower() != "running":
+                continue
+            share = row.get("npu_usage")
+            if isinstance(share, (int, float)):
+                weights_pct += float(share)
+                if float(share) >= 25.0:
+                    big_models += 1
+        free_pct = max(0.0, 100.0 - weights_pct)
+        headroom_pct = float(getattr(target, "cache_headroom_pct", 20.0) or 0.0)
+        # ONE rule decides this, and it is the same rule the restore
+        # enforces: the free memory has to hold the prompt cache and the KV
+        # session cache of everything resident. There is no second rule
+        # about how many models are resident - "two small models with 40%
+        # free" is good and "a 35B with a 30B" is not, and the free memory
+        # is what tells them apart.
+        if free_pct < headroom_pct:
+            pairing = "bad"
+        elif free_pct < headroom_pct + 10.0:
+            pairing = "tight"
+        else:
+            pairing = "good"
+
+        entry = {
+            "target": target.id,
+            "kind": "ok",
+            "problem": "",
+            "proven": sorted(running),
+            "unknown": sorted(downloaded),
+            "declared_unsupported": sorted(declared),
+            "keep_resident": sorted(keep),
+            "weights_pct": round(weights_pct, 1),
+            "free_pct": round(free_pct, 1),
+            "headroom_pct": headroom_pct,
+            "pairing": pairing,
+            "problems": [],
+        }
+
+        if pairing == "bad":
+            entry["problems"].append({
+                "kind": "co-residency-bad",
+                "model": "",
+                "problem": ("%s%% of the NPU is in model weights with only %s%% "
+                            "free, and the floor for the prompt and KV caches "
+                            "is %s%% - the appliance would evict the session "
+                            "cache and then the prompt cache, and the machine "
+                            "would be slow without ever raising an error; "
+                            "uncommon-agency automates loading and unloading "
+                            "so resident models take turns instead"
+                            % (round(weights_pct), round(free_pct),
+                               round(headroom_pct))),
+            })
+        elif pairing == "tight":
+            entry["problems"].append({
+                "kind": "co-residency-tight",
+                "model": "",
+                "problem": ("only %s%% of the NPU is free, against a %s%% floor "
+                            "- the caches fit, but there is little room for a "
+                            "long prompt"
+                            % (round(free_pct), round(headroom_pct))),
+            })
+
+        for mid in declared:
+            if mid in running:
+                entry["problems"].append({
+                    "kind": "stale-declaration",
+                    "model": mid,
+                    "problem": ("%s is declared as unable to run here, but this "
+                                "appliance has it RUNNING - the declaration is "
+                                "stale; remove it" % mid),
+                })
+            elif mid in downloaded:
+                npu = next((r.get("npu_usage") for r in entries
+                            if r.get("model_id") == mid), None)
+                entry["problems"].append({
+                    "kind": "wasted-disk",
+                    "model": mid,
+                    "problem": ("%s is declared as unable to run here and is "
+                                "downloaded anyway - it is occupying the disk and "
+                                "cannot be used%s"
+                                % (mid, (" (%s%% of the NPU)" % npu) if npu else "")),
+                })
+        for mid in keep:
+            if mid in declared:
+                entry["problems"].append({
+                    "kind": "keep-resident-cannot-run",
+                    "model": mid,
+                    "problem": ("keep_resident names %s, which this appliance is "
+                                "declared unable to run - the restore will fail "
+                                "every time" % mid),
+                })
+            elif mid in downloaded:
+                entry["problems"].append({
+                    "kind": "keep-resident-unproven",
+                    "model": mid,
+                    "problem": ("keep_resident names %s, which is on disk but has "
+                                "never been started on this appliance - the "
+                                "restore will try to load it, and a box with no "
+                                "headroom will not manage a second model"
+                                % mid),
+                })
+        if entry["problems"]:
+            entry["kind"] = "problem"
+            entry["problem"] = entry["problems"][0]["problem"]
+        rows.append(entry)
+    return rows
+
+
+def _print_runnable(rows: list[dict]) -> bool:
+    """Print what each appliance can run, and what the config gets wrong."""
+    if not rows:
+        return True
+    print()
+    print("WHAT EACH APPLIANCE CAN RUN")
+    print()
+    ok = True
+    for row in rows:
+        if row.get("kind") == "unknown":
+            print("  %s" % row.get("problem"))
+            ok = False
+            continue
+        print("  %s" % row["target"])
+        proven = row.get("proven") or []
+        unknown = row.get("unknown") or []
+        print("    proven here (has been started): %s"
+              % (", ".join(proven) if proven else "nothing"))
+        print("    on disk, never started here (UNKNOWN): %d model(s)"
+              % len(unknown))
+        # A model the appliance will happily DOWNLOAD but cannot RUN is the
+        # most confusing thing in the catalogue: the store lists it on every
+        # box, and only the box's operating system knows the difference.
+        unsupported = row.get("declared_unsupported") or []
+        if unsupported:
+            print("    CANNOT RUN HERE (this appliance's OS does not support "
+                  "it): %s" % ", ".join(unsupported))
+        print("    NPU: %s%% in weights, %s%% free (floor %s%%) - pairing: %s"
+              % (row.get("weights_pct"), row.get("free_pct"),
+                 row.get("headroom_pct"), row.get("pairing")))
+        for p in row.get("problems") or []:
+            print("    ! %s" % p["problem"])
+            ok = False
+    print()
+    print("  A model is a capability on a box only once that box has RUN it.")
+    print("  Downloaded means the bytes are on disk and says nothing about")
+    print("  whether they will start.")
+    return ok
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="uncommon-agency doctor")
     parser.add_argument("--config", default=None,
@@ -381,6 +615,7 @@ def main(argv=None) -> int:
 
     local = _find_local_servers()
     report = _capability_report(mesh)
+    runnable = _runnable_report(mesh)
     unfilled = [r for r in report if r.get("kind") == "not-configured"]
 
     if args.json:
@@ -393,6 +628,7 @@ def main(argv=None) -> int:
             "disabled": mesh.disabled_targets,
             "local_servers": local,
             "capabilities": report,
+            "runnable": runnable,
         }, indent=2))
         return 0
 
@@ -403,6 +639,7 @@ def main(argv=None) -> int:
     print()
     _print_target_table(mesh, local)
     ok = _print_capabilities(report)
+    runnable_ok = _print_runnable(runnable)
 
     print()
     if not ok:
@@ -421,7 +658,7 @@ def main(argv=None) -> int:
                   + ", ".join(missing))
             print("  add one with:  uncommon-agency doctor --add "
                   + missing[0] + " --write")
-    return 0 if ok else 1
+    return 0 if (ok and runnable_ok) else 1
 
 
 def _save(path: Path, doc: dict) -> dict:

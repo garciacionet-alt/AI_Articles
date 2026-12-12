@@ -621,9 +621,17 @@ class TiinyRouterDelegationProvider(DelegationProvider):
         # key that arrives is that box's own bearer — the Ant's key answers
         # 401 on the Octo, and the reverse.
         route = {k: v for k, v in config.items() if k != "service_tier"}
-        route["model"] = model
+        # The model is TARGET-QUALIFIED on the way out: "tiiny-a/<model>".
+        # The router has already chosen the box, and naming it tells the
+        # gateway which box is meant - so the request lands on the box the
+        # router picked, and the gateway still records it, still checks the
+        # reservation, and still knows which target served it.
+        route["model"] = "%s/%s" % (BOXES[box]["mesh_target"], model)
         route["label"] = label
-        route["provider"] = BOXES[box]["provider"]
+        # The GATEWAY, not the box. A child that talks straight to an
+        # appliance is invisible: no ledger row, no reservation check, no
+        # auto-load, and nothing to recover when the box reboots empty.
+        route["provider"] = BOXES[box]["infer_provider"]
 
         # No fallback chain on the route.  An inherited chain would answer a
         # cold-box 404 from the paid provider — invisibly, and with a bill.

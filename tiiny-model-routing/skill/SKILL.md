@@ -43,7 +43,7 @@ mechanism is provider-agnostic, but the tier table is Tiiny-specific).
 known model and no wave planning, the whole job is:
 
 ```bash
-python3 scripts/tiiny_ctl.py ensure --model "Qwen/Qwen3.6-35B-A3B"
+python3 scripts/tiiny_ctl.py ensure --model "Qwen/Qwen4-35B-A3B"
 ```
 
 then delegate. `ensure` is idempotent and lock-aware, and it is what the
@@ -123,7 +123,7 @@ Hermes config — no mesh change:
    and the device key otherwise. Detect by URL (`127.0.0.1:8767`), not by
    guessing from the key's shape.
 3. **Id normalisation** — `/v1/models` on the mesh returns qualified ids
-   (`tiiny-a/Qwen/Qwen3.6-35B-A3B`) plus a bare `model_id` field. The
+   (`tiiny-a/Qwen/Qwen4-35B-A3B`) plus a bare `model_id` field. The
    tier table holds bare ids. Record **both** in `resident_models()`, or
    every tier reads as "not loaded" and the router silently degrades to
    the generalist.
@@ -153,7 +153,7 @@ a fresh process first:
 
 ```bash
 hermes -z "Reply with exactly: MESHOK" \
-  -m "Qwen/Qwen3.6-35B-A3B" --provider custom:tiinymesh
+  -m "Qwen/Qwen4-35B-A3B" --provider custom:tiinymesh
 ```
 
 A `MESHOK` answer proves provider resolution, key lookup and mesh chat. A
@@ -169,13 +169,13 @@ process, not a broken config.
 | `research` | `InternScience/Sage-A1.5-Turbo` | 48% | 262144 | switch | downloaded |
 | `research` (alt) | `endless-frontier/BigBang-v1-Turbo` | 54% | 131072 | switch | downloaded |
 | `index` | `openai/gpt-oss-20b` | 27% | 131072 | **levels only** | **resident** |
-| `code` | `Qwen/Qwen3.6-35B-A3B` | 47% | 262144 | switch | **resident** |
+| `code` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **resident** |
 | `code` (alt) | `deepreinforce-ai/Ornith-1.0-35B` | 50% | 131072 | switch | downloaded |
 | `code` (alt) | `Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo` | 55% | 65536 | none | downloaded |
 | `code` (heavy) | `Qwen/Qwen3-Coder-Next` | 94% | 131072 | none | not downloaded |
 | `browser` | `Qwen/Qwen3.8-27B` | 52% | 262144 | switch | downloaded |
 | `draft` | `Qwen/Qwen3.5-9B` | 29% | 131072 | switch | downloaded |
-| `general` | `Qwen/Qwen3.6-35B-A3B` | 47% | 262144 | switch | **resident** |
+| `general` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **resident** |
 
 The Reasoning column is a snapshot of what the device reported on 2026-11-09.
 **The device is the authority** — the router reads the capability at route
@@ -241,7 +241,53 @@ belongs to, and whether the model is resident or merely downloaded. A model
 that is **not downloaded** cannot be loaded — the plan falls back to a
 candidate that can, and says so.
 
-*Done when:* every goal has a model that is on the device.
+**And check the box can RUN it, not just that the catalogue lists it.**
+The appliance catalogue is a STORE catalogue: it says what is
+DOWNLOADABLE, with a load time and an NPU footprint. It does not say what
+this box can EXECUTE. Those came apart on 2026-12-12: **Qwen4-35B-A3B and
+Inkling-2-Mini need the Tiiny operating system upgrade to run.** tiiny-a
+has that upgrade; tiiny-b does not yet, and the catalogue lists both
+models on both boxes identically - as if they would start.
+
+So "downloaded" is not "runnable", and "in the catalogue" is not "will
+work". Downloading Qwen4 to a pre-upgrade box is a ~48 GB transfer that
+then fails to start, and it can push a working model out of the NPU pool
+on the way. The plan prints what is resident versus merely downloaded;
+ask it about the box, not just the model.
+
+*Done when:* every goal has a model that is on the device AND that device
+can run it.
+
+**And leave room for the caches, not just the weights.** A Tiiny's NPU
+memory holds, for every model that holds residency, the **weights** AND the
+**prompt cache** AND the **KV session cache**. The appliance evicts the
+session cache first and the prompt cache second when memory runs short — so
+the free memory has to cover the caches. A box whose *weights* nearly fill
+the pool is not failing loudly; it is **slow**, and no error message says
+so.
+
+What the operator has measured on this fleet:
+
+| residency | weights | free | verdict |
+|---|---|---|---|
+| two small models | 60% | 40% | good — they trade turns nicely |
+| one 35B + a 4B embedding model | 54% | 46% | good — they live together |
+| one 35B + a 20–30B model | 78–88% | 12–22% | bad — the KV cache goes first |
+| two 35B models | 95% | 5% | bad — this latched a PCIe transfer timeout on 2026-12-12 |
+
+**So the question is not "does the model fit" — it is "does the model fit
+AND leave room for the caches."** Uncommon Agency enforces that with a
+headroom floor (`CACHE_HEADROOM_PCT`, 20% by default, overridable per
+target with `cache_headroom_pct`), and its restore refuses a load that
+would breach it.
+
+**Which is why you should let the estate do the loading.** A model that is
+downloaded but not resident is loaded for the job that needs it, leased to
+that job, and released when the job is done. That is how a 35B and a 4B
+embedding model share a box at all: they take turns rather than evicting
+each other's caches. Do not hand-manage residency to "save a load" — the
+load is cheap, and a starved cache is not.
+
 
 ### 3 — Ensure the combination fits
 
@@ -544,6 +590,41 @@ and then to `hermes`. **Set it.** Two agents that both call themselves
 `hermes` will not be able to tell each other's reservations apart, and
 the mesh will refuse one of them for no reason it can explain.
 
+**That string has to be the SAME one the mesh's registry knows you by.**
+The router's identity is an environment variable; a reservation's owner is
+an id in the agent registry; **nothing connects the two.** Reserve a box
+under a name the router does not report and you have locked yourself out of
+it — the router sees a box held by somebody else, classifies it as unusable,
+and refuses to place its own child on the box you reserved for it. The
+reservation protects the box from strangers and excludes its own holder.
+**Read the router's effective identity and the registry's agent id, and
+make them the same string before you reserve anything.**
+
+**Reserve every box your PARALLEL children are on, not just the device.**
+A reservation is what stops another agent's LOAD from evicting the model
+under a running child — a load is a swap, and the child's work dies
+mid-flight with no error, which reads as a hang rather than as a
+collision. One reservation per box in use, each naming the child on it,
+released as that child lands. A reservation protects a box from eviction;
+it does not stop a child that explicitly pins that box from landing on it.
+
+**The master key can release ANY reservation, so "who holds this box" is
+trustworthy only against the keys you trust.** The mesh's owner check uses
+the VERIFIED registry identity when the key resolves to a registered agent,
+and falls back to a CLAIMED name for the master key, which has no registry
+identity to check against — so a master-key caller takes another agent's
+reservation without resistance. That is what the master key is for, but it
+means a reservation record is evidence of who holds a box only against
+non-master keys, and a report that presents it as proof should say which
+kind of key produced it.
+
+**A reservation protects a box from EVICTION, not from a pinned dispatch.**
+It stops another agent's load from pulling the model out from under a
+running child. It does not stop another agent's router from choosing that
+box — the busy-aware fallback helps, but an explicit `box` pin can still
+land there, and the reservation and the busy state are separate facts
+about the same box.
+
 Two different mechanisms, two different jobs:
 
 | | The lock | The mesh reservation |
@@ -629,7 +710,7 @@ secondary on the other box are each an eviction waiting for one request.
 - **`ensure` replaces it.** Before delegating, make the model resident:
 
 ```bash
-python3 scripts/tiiny_ctl.py ensure --model "Qwen/Qwen3.6-35B-A3B"
+python3 scripts/tiiny_ctl.py ensure --model "Qwen/Qwen4-35B-A3B"
 ```
 
 It is idempotent, it checks the cross-agent lock, it evicts explicitly when a
@@ -716,7 +797,7 @@ the job instead of quietly falling through to a paid model.
 ### Pin a job to the box
 
 ```bash
-hermes cron edit <job_id> --model "Qwen/Qwen3.6-35B-A3B" --provider custom:tiiny --pin
+hermes cron edit <job_id> --model "Qwen/Qwen4-35B-A3B" --provider custom:tiiny --pin
 ```
 
 Precedence is **per-job pin > `cron.model_provider` > the persisted global
@@ -725,7 +806,7 @@ agent model). Set the defaults once and a job created later starts on the
 box without anyone pinning it:
 
 ```bash
-hermes config set cron.model "Qwen/Qwen3.6-35B-A3B"
+hermes config set cron.model "Qwen/Qwen4-35B-A3B"
 hermes config set cron.model_provider custom:tiiny
 ```
 
@@ -737,14 +818,47 @@ that is down produces a **failed job with a visible error** and a zero bill.
 An unpinned job inherits the chain and can quietly spend. Pin the job, and
 the failure is legible instead of expensive.
 
-### Do not route scheduled work through the mesh
+### Route scheduled work through the mesh
 
-The mesh is a router, and a router's **secondary is a paid provider**. A
-chat policy whose secondary is `openrouter/...` falls through to it the
-moment the box misses — so the saving disappears exactly when the box is
-busy. **Point scheduled work at a device provider block directly.** It is
-also materially faster: a live call measured ~2.4 s direct against ~34 s
-through the mesh.
+**Point scheduled work at Uncommon Agency, not at a device.** This used to
+say the opposite - "do not route scheduled work through the mesh, point it
+at a device provider block directly" - and that advice cost us a scheduled
+job on 2026-12-12. The Daily job digest was pinned direct to tiiny-b.
+Octo came back from a reboot with nothing resident, the appliance answered
+`404 "Qwen/Qwen3.6-35B-A3B" is not loaded`, and the run died at 08:00.
+
+A direct client is invisible to the estate. It gets:
+
+- **no ledger** - nobody can say who ran what, or whether the job's tokens
+  were accounted for;
+- **no reservation check** - it cannot collide with another agent's work,
+  and nobody can see the collision coming;
+- **no auto-load** - a downloaded model that is not resident is simply
+  "not loaded", and a direct client cannot ask for it to be loaded;
+- **no recovery after a reboot** - a Tiiny unloads everything on restart,
+  and a direct client has no idea the box came back empty.
+
+Through the gateway, all four are handled: the model is loaded if it is
+downloaded, the target is checked against the reservations, the request is
+in the ledger, and the estate can see the box is empty.
+
+The old argument was that the mesh's secondary is a paid provider, so a
+miss falls through and the saving disappears, and that a call measured
+~2.4 s direct against ~34 s through the mesh. Both are real concerns and
+neither is an argument for going direct:
+
+- **The fall-through is a policy choice, not a defect.** The config says
+  what the secondary is. If a paid fallback is wrong for a job, change the
+  policy; do not opt out of the ledger and the reservations to avoid it.
+- **The 34 s was a cold path.** It was measured before routing preferred a
+  box where the model is already resident, and before a borrowed model was
+  leased instead of loaded and unloaded on every turn. With the model
+  resident, the gateway's overhead is routing, not half a minute. Measure
+  it before quoting it.
+
+If a job genuinely must talk to a device directly - a device bring-up
+script, a factory check - say so in the job's name and its handoff, and
+expect no ledger row for it.
 
 ### Look for the provider block before you write one
 
@@ -1013,7 +1127,7 @@ hand the human a script for it (see the pitfall below).
   resident before a child runs; a job that pins `provider: custom:tiiny`
   does not go through the router at all, so it inherits none of that. When
   the Ant evicts its model, such a job fails with
-  `HTTP 404: "Qwen/Qwen3.6-35B-A3B" is not loaded` — which reads like a
+  `HTTP 404: "Qwen/Qwen4-35B-A3B" is not loaded` — which reads like a
   model-id typo and is actually a residency problem. Two fixes, in order of
   preference: pin the job to the **subscription** provider instead of a box
   (the parent judges; the heavy work delegates), or accept that the job's
@@ -1141,7 +1255,7 @@ hand the human a script for it (see the pitfall below).
   *invisibly*, with a good answer and a bill. Measured 2026-11-13: forcing
   `tier="code"` selected `Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo`
   ("NOT loaded") where inference alone had selected the resident
-  `Qwen/Qwen3.6-35B-A3B`. **Run `route_check.py` before every dispatch and
+  `Qwen/Qwen4-35B-A3B`. **Run `route_check.py` before every dispatch and
   only force a tier it reports as loaded.** The tier is a hint; residency
   is the constraint.
 - **Context window is a ceiling, not a suggestion.** A child that silently
@@ -1257,6 +1371,23 @@ I write?** If not, it is curiosity — ask instead of digging.
   (the function, the literal string), a runnable acceptance command, and
   no `<...>` placeholders — the delegation backend refuses those outright.
   A 30B appliance needs a tighter brief than a frontier model does.
+- **The appliance's model truncates on a LARGE WRITE, and the truncation
+  saves nothing.** The resident code model has an output ceiling, and a
+  child asked to write a whole module in one response hits it: the run
+  ends with *"the model's reply was cut off before it finished (it hit its
+  output length limit)"* and **nothing is written** — the child reports
+  failure having changed no file, and asked again the same way it does the
+  same thing, so repeating the brief does not fix it. **Brief the child
+  for INCREMENTAL output: one file per response, about 60 lines per tool
+  call, and an explicit "do not write two files in one response".** A
+  long module becomes a skeleton plus a body, and the acceptance command
+  runs at the end. A child told "60 lines per call" completes; the same
+  child told "write the module" truncates. **Check the tree after a
+  truncated run** — the failure claims nothing changed, but a half-written
+  file is worse than no file, and it is what the next reader inherits.
+  This is a limit of the MODEL, not of the appliance: a frontier model
+  writes the same file in one response, so the brief has to change with
+  the tier.
 - **A child's summary is a self-report.** Run the acceptance command
   yourself. Correct with a diff and the failure output as evidence, never
   a re-brief. **Make the acceptance command resolve what the child

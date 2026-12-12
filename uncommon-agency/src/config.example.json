@@ -84,7 +84,7 @@
       "key_env": "TIINY_API_KEY",
       "priority": 10,
       "keep_resident": [
-        "Qwen/Qwen3.6-35B-A3B"
+        "Qwen/Qwen4-35B-A3B"
       ],
       "capabilities": [
         "chat",
@@ -134,8 +134,12 @@
           "enable_thinking": false
         }
       },
-      "note": "the flex box - specialists. Switched off by default. Set \"enabled\": true, and point it at your second box, to scale from one Tiiny to several.",
-      "enabled": false
+      "note": "the flex box - specialists. Switched off by default. Set \"enabled\": true, and point it at your appliance. Qwen4-35B-A3B and Inkling-2-Mini need the Tiiny OS upgrade to RUN: this box has not had it yet, so they are listed as unsupported_models - the mesh will not route to them or download them here. REMOVE THEM FROM THIS LIST WHEN THE UPGRADE LANDS.",
+      "enabled": false,
+      "unsupported_models": [
+        "Qwen/Qwen4-35B-A3B",
+        "Inkling-2-Mini"
+      ]
     },
     "ogad": {
       "kind": "openai",

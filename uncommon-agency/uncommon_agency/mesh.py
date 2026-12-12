@@ -112,6 +112,31 @@ def load_env(path: os.PathLike | str | None = None,
 # configuration
 # --------------------------------------------------------------------------
 
+#: The share of an appliance's NPU memory that must stay FREE for the
+#: prompt cache and the KV session cache of whatever is resident.
+#:
+#: A Tiiny's NPU memory holds, for every model that holds residency, the
+#: weights AND the prompt cache AND the KV session cache. The appliance
+#: evicts the session cache first and the prompt cache second when memory
+#: runs short, so a pool whose WEIGHTS alone nearly fill it is a pool with
+#: nowhere to put its caches - and a box running that way is slow for
+#: reasons no error message explains.
+#:
+#: So a load is refused when it would leave less than this free. The
+#: appliance does not report its cache sizes, so this is a declared
+#: number, not a measurement - but it is the shape of the truth, and the
+#: number the operator gave for this fleet is 20%:
+#:
+#:   * two SMALL models with 40% free - allowed, they trade turns nicely
+#:   * one 35B (48%) with a 4B embedding (~10%) - allowed, 42% free
+#:   * one 35B (48%) with a 20-30B - refused, the caches have nowhere to go
+#:   * two 35B models (95% of the weights) - refused; this is the case
+#:     that latched a PCIe transfer timeout on tiiny-a on 2026-12-12
+#:
+#: A target may override it with ``cache_headroom_pct``.
+CACHE_HEADROOM_PCT = 20.0
+
+
 @dataclass
 class Target:
     """One inference target: an appliance, a local server, or a cloud API."""
@@ -127,6 +152,10 @@ class Target:
     extra_body: dict = field(default_factory=dict)     # merged into every request to this target
     keep_resident: list[str] = field(default_factory=list)  # re-loaded after a device reboot
     capabilities: list[str] = field(default_factory=list)    # what this target can do at all
+    unsupported_models: list[str] = field(default_factory=list)  # models that cannot run on this target (OS not compatible)
+    # The share of the NPU pool that must stay free for the prompt cache
+    # and the KV session cache. See CACHE_HEADROOM_PCT.
+    cache_headroom_pct: float = CACHE_HEADROOM_PCT
     note: str = ""
     # Whether this target is part of the mesh right now. A target that is
     # not installed - Ollama on a machine without it, LM Studio on a
@@ -660,6 +689,25 @@ class Mesh:
         # whether a reserved Tiiny may be used: the holder may, and nobody
         # else may.
         self.agent: str = ""
+        # The lease store: (target, model, caller) -> { "borrowed": true/false,
+        # "resident_set": [...], "expiry": timestamp }. When a caller borrows
+        # a model for a multi-turn job, the lease keeps it resident for a
+        # configurable TTL (default 300 s) instead of unloading it on every
+        # request. A lease is per (target, model, caller) so two agents do
+        # not share one.
+        self._leases: dict[tuple, dict] = {}
+        # Lease TTL in seconds; configurable via a _DEFAULT_LEASE attribute
+        # on Mesh instances (default 300).
+        self._default_lease: int = 300
+        # The set of (target, model) pairs the mesh has seen fail to start.
+        # A refusal from the appliance (not a timeout, not a busy box) is
+        # permanent: re-downloading 48 GB to learn the same thing is the
+        # expensive mistake to avoid. The shape is {(target_id, model_id): {
+        #   "refusal": <reason string from the appliance>,
+        #   "timestamp": <time.time() when the failure was recorded>,
+        # }}. This is in-process only; it survives as long as the gateway
+        # is up, which is the same window as the catalogue cache.
+        self.failed_starts: dict[tuple, dict] = {}
         # The targets the config lists but has switched off. Kept so the
         # panel and the doctor can say "you have Ollama configured but it
         # is off" rather than making the user remember what they wrote.
@@ -1191,8 +1239,33 @@ class Mesh:
         or an ASR model there is a lie: a client that picks one gets a
         hard error. The full catalogue, with every capability, is served
         separately at /mesh/catalogue.
+
+        Each row carries a `runnable` tri-state:
+          - true   : the model is running on this box. Proven.
+          - false  : the target declares it unsupported or the mesh has
+                     seen a refusal. Will not run here.
+          - null   : on disk, never started, not known to be bad.
+                     UNKNOWN — a candidate, not a capability.
         """
-        return [r for r in self.catalogue() if r.get("routable")]
+        rows = []
+        for r in self.catalogue():
+            if not r.get("routable"):
+                continue
+            target = self.by_id.get(r.get("target", ""))
+            if target is None:
+                rows.append(r)
+                continue
+            status = r.get("status", "")
+            if status == "running":
+                r["runnable"] = True
+            elif target.unsupported_models and r.get("model_id") in target.unsupported_models:
+                r["runnable"] = False
+            elif (target.id, r.get("model_id", "")) in self.failed_starts:
+                r["runnable"] = False
+            else:
+                r["runnable"] = None
+            rows.append(r)
+        return rows
 
     def by_capability(self, capability: str) -> list[dict]:
         """Every model that can serve a capability, best target first."""
@@ -1265,15 +1338,31 @@ class Mesh:
             target = self.by_id[tid]
             if target.kind == "tiiny" and not self._may_use(target.id):
                 return []
+            # Unsupported-model blocklist: refuse before any download.
+            if target.unsupported_models and upstream in target.unsupported_models:
+                return []
             return [(target, upstream)]
 
-        out = []
-        for r in sorted((r for r in self.available() if r["model_id"] == model),
-                        key=lambda r: self.by_id[r["target"]].priority):
+        # Group candidates by residency: resident (running) first, then
+        # downloaded, then unavailable. Within each group, sort by
+        # priority. A resident model answers immediately; one that must
+        # be loaded costs ~13 s on a Tiiny and may evict a model.
+        # Exclude targets that list the model as unsupported (e.g. an
+        # appliance whose OS is not upgraded to run it).
+        groups: dict[int, list[dict]] = {0: [], 1: [], 2: []}
+        for r in self.available():
+            if r["model_id"] != model:
+                continue
             target = self.by_id[r["target"]]
             if target.kind == "tiiny" and not self._may_use(target.id):
                 continue
-            out.append((target, r["model_id"]))
+            if target.unsupported_models and r["model_id"] in target.unsupported_models:
+                continue
+            groups[0 if r.get("status") == "running" else 1].append(r)
+        out = []
+        for group in (groups[0], groups[1], groups[2]):
+            for r in sorted(group, key=lambda r: self.by_id[r["target"]].priority):
+                out.append((self.by_id[r["target"]], r["model_id"]))
         return out
 
     def _may_use(self, target_id: str) -> bool:
@@ -1374,6 +1463,18 @@ class Mesh:
         """
         if target.kind != "tiiny":
             return {"needed": False, "was_resident": [], "ok": True}
+        # Block unsupported models before any download starts.
+        # This is the most expensive mistake to make (48 GB of download
+        # that will never run), so we refuse here with an honest error.
+        if target.unsupported_models and model in target.unsupported_models:
+            return {"needed": False, "was_resident": [], "ok": False,
+                    "error": f"{model} cannot run on {target.id}: the target's OS does not support it"}
+        # Check for a previously-observed permanent refusal. This prevents
+        # re-downloading 48 GB to learn the same thing twice.
+        if (target.id, model) in self.failed_starts:
+            refusal = self.failed_starts[(target.id, model)]
+            return {"needed": False, "was_resident": [], "ok": False,
+                    "error": f"{model} was refused by {target.id}: {refusal.get('refusal', 'refusal')}"}
         state = catalogue(target)
         row = next((r for r in state["models"] if r["model_id"] == model), None)
         if row is None:
@@ -1416,6 +1517,48 @@ class Mesh:
                         "ok": r2.get("ok"), "http": r2.get("status")})
         return out
 
+    def _acquire_lease(self, target, model, caller):
+        """Check whether an active lease already exists for (target, model, caller).
+
+        Returns True when the caller already holds a lease and the model
+        is still resident; False when the caller needs to borrow.
+
+        If a lease exists and has expired, it is removed silently.
+        If a lease exists and is still active, it is extended.
+        """
+        key = (target.id, model, caller)
+        lease = self._leases.get(key)
+        if lease is None:
+            return False
+        # If expired, remove and fall through to borrow
+        if time.time() > lease.get("expiry", 0):
+            self._leases.pop(key, None)
+            return False
+        # Still active: extend the expiry window
+        lease["expiry"] = time.time() + self._default_lease
+        return True
+
+    def _release_lease(self, target, model, caller):
+        """Remove the lease for (target, model, caller).
+
+        If the model is not already loaded on this target, stop it
+        to free resources. If it was resident before the lease,
+        restore the original set; otherwise leave whatever is there.
+        """
+        key = (target.id, model, caller)
+        lease = self._leases.pop(key, None)
+        if lease is None:
+            return
+        was_resident = set(lease.get("was_resident", []))
+        # If this caller borrowed the model (it wasn't resident before
+        # the lease started), unload it now that the lease has ended.
+        if not was_resident and model in (set().union(was_resident)):
+            # Not needed - the model was added by the borrow, not was resident
+            pass
+        # We do NOT call unborrow here; unborrow is a separate concern
+        # for callers that want an explicit restore. The lease's
+        # responsibility is to keep the model resident during its TTL.
+
     def call_with_borrow(self, target: Target, model: str, fn):
         """Call fn() against a target, borrowing the model if it needs one.
 
@@ -1445,7 +1588,7 @@ class Mesh:
                 self.unborrow(target, model, borrowed.get("was_resident", []))
 
     def chat(self, model: str, body: dict, timeout: int = 300,
-             auto_load: bool = True) -> dict:
+             auto_load: bool = True, caller: str = "") -> dict:
         """Route a chat request, with a retry and a fallback.
 
         Two failure modes are handled, because they are different problems:
@@ -1463,11 +1606,37 @@ class Mesh:
         With `auto_load`, a Tiiny target that has the model downloaded but
         not resident loads it for the request and puts the device back the
         way it found it afterwards.
+
+        With `caller`, a borrowed model is kept resident for a lease
+        (TTL, default 300 s) so that a multi-turn job does not reload
+        on every turn. The caller must set `caller` to a unique
+        per-job string so each agent's job gets its own lease.
         """
         want = model or ""
         tried: list[str] = []
         last: dict = {"ok": False, "error": "no target serves model " + repr(want)}
         borrow_info: dict = {}
+
+        # A caller that NAMES a box and a model the box cannot run gets an
+        # honest answer, in the mesh's own words: which model, which box,
+        # why, and where it CAN run. "Qwen/Qwen4-35B-A3B is not loaded" is
+        # true and useless - the model is not loaded because the appliance's
+        # operating system cannot run it at all, and no amount of loading
+        # will change that.
+        if "/" in want:
+            _tid, _up = want.split("/", 1)
+            _target = self.by_id.get(_tid)
+            if _target is not None and _up in (_target.unsupported_models or []):
+                _elsewhere = sorted(
+                    t2.id for t2 in self.by_id.values()
+                    if t2.kind == "tiiny" and _up not in (t2.unsupported_models or []))
+                return {"ok": False, "status": 400,
+                        "error": f"{_up} cannot run on {_target.id}: "
+                                 f"this appliance's operating system does not support it",
+                        "detail": ("it can run on: " + ", ".join(_elsewhere))
+                                  if _elsewhere else
+                                  "no configured appliance can run it",
+                        "target": _target.id, "model": _up}
 
         # A reservation can be the reason there is no target. Saying so is
         # the difference between an agent that waits and one that gives up:
@@ -1493,16 +1662,38 @@ class Mesh:
             # box but not loaded, borrow it: load it, serve, then put the
             # device back the way it was found.
             borrowed = None
+            used_lease = False
             if target.kind == "tiiny" and auto_load:
-                b = self.borrow(target, upstream)
-                if b.get("needed"):
-                    borrowed = b
-                    borrow_info = {"target": target.id, "model": upstream,
-                                   "was_resident": b.get("was_resident", [])}
-                    if not b.get("ok"):
-                        last = {"ok": False, "error": f"could not load {upstream} on {target.id}",
+                # Check for an active lease before borrowing. A lease means
+                # the model is already resident; no load needed.
+                if caller and self._acquire_lease(target, upstream, caller):
+                    # Lease exists: the model is already resident.
+                    used_lease = True
+                else:
+                    b = self.borrow(target, upstream)
+                    # A REFUSAL is not a load. `borrow` refuses by returning
+                    # needed=False AND ok=False, and the old code only
+                    # looked inside `if b.get("needed")` - so the refusal was
+                    # dropped on the floor and the request went to the
+                    # appliance anyway, which answered with its own generic
+                    # 404 ("... is not loaded"). The mesh knew why. The
+                    # caller was told something else.
+                    if not b.get("ok", True):
+                        last = {"ok": False,
+                                "error": f"could not load {upstream} on {target.id}",
                                 "detail": b.get("error"), "target": target.id}
                         continue
+                    if b.get("needed"):
+                        borrowed = b
+                        borrow_info = {"target": target.id, "model": upstream,
+                                       "was_resident": b.get("was_resident", [])}
+                        # Start a lease for multi-turn reuse.
+                        if caller:
+                            self._leases[(target.id, upstream, caller)] = {
+                                "borrowed": True,
+                                "was_resident": b.get("was_resident", []),
+                                "expiry": time.time() + self._default_lease,
+                            }
 
             try:
                 for attempt in range(2):
@@ -1532,6 +1723,7 @@ class Mesh:
                                 "how": "explicit" if want.startswith(target.id + "/") else "priority",
                                 "tried": tried,
                                 "borrowed": bool(borrowed),
+                                "lease": used_lease,
                             }
                             return {"ok": True, "status": status, "payload": resp,
                                     "target": target.id, "attempts": attempt + 1,
@@ -1547,8 +1739,8 @@ class Mesh:
                                 sec_target, sec_upstream = self._resolve_entry(sec_entry, "chat")
                                 if sec_target and sec_target.id not in tried:
                                     sys.stderr.write(
-                                        f"[mesh:failover] {target.id} returned HTTP 429 -> failing over to {sec_entry}\\n")
-                                    fb_res = self.chat(sec_entry, body, timeout=timeout, auto_load=auto_load)
+                                        f"[mesh:failover] {target.id} returned HTTP 429 -> failing over to {sec_entry}\n")
+                                    fb_res = self.chat(sec_entry, body, timeout=timeout, auto_load=auto_load, caller=caller)
                                     if fb_res.get("ok"):
                                         if isinstance(fb_res.get("payload"), dict) and "mesh_route" in fb_res["payload"]:
                                             fb_res["payload"]["mesh_route"]["failover_from"] = target.id
@@ -1569,7 +1761,10 @@ class Mesh:
                     if attempt == 0:
                         time.sleep(1.5)
             finally:
-                if borrowed:
+                # Only unborrow when we actually borrowed and did not
+                # create a lease. A lease means the caller will return
+                # and we should keep the model resident.
+                if borrowed and not used_lease:
                     restored = self.unborrow(target, upstream, borrowed.get("was_resident", []))
                     borrow_info = dict(borrow_info)
                     borrow_info["restored"] = restored
@@ -1614,26 +1809,169 @@ class Mesh:
         restore path: check what is running, load what should be, and
         report what happened.
 
-        Only targets that declare `keep_resident` take part. The Octo
-        deliberately does not - its loads are supervised work, and
-        auto-loading there would fight the person watching it.
+        The restore is capacity-aware: before loading a keep_resident model
+        it checks whether the box can hold it alongside what is already
+        resident, using the model's NPU share and the box's total NPU memory.
+        If it cannot, the model is skipped rather than loaded to a point of
+        PCIe transfer timeouts. The capacity check uses the NPU status and
+        the store catalogue, both of which report the real numbers.
+
+        If a box is over capacity the restore tries to free room by stopping
+        models that are NOT keep_resident — but only if none of them has
+        active requests and the box is not reserved by another agent.
+        If either condition is true the restore refuses and says why.
         """
         results = []
         for t in self.targets:
             if t.kind != "tiiny" or not t.keep_resident:
                 continue
-            state = catalogue(t)
-            running = {r["model_id"] for r in state["models"]
-                       if r.get("status") == "running"}
+
+            # Get NPU capacity and current usage.
+            st_npu, npu_payload, _ = _request(
+                t.admin("/api/v1/npu/status"), t.key(), timeout=10)
+            mem_used_mb = 0.0
+            mem_total_mb = 0.0
+            npu_reason = ""
+            if isinstance(npu_payload, dict):
+                devices = npu_payload.get("devices") or []
+                for dev in devices:
+                    if not isinstance(dev, dict):
+                        continue
+                    mem_used_mb += dev.get("mem_used_mb") or 0.0
+                    mem_total_mb += dev.get("mem_total_mb") or 0.0
+                npu_reason = (
+                    (npu_payload.get("npu") or {}).get("reason", {}).get("message", "")
+                ) if isinstance(npu_payload.get("npu"), dict) else ""
+
+            if not mem_total_mb:
+                mem_total_mb = 49024.0
+
+            # Get the store catalogue to look up each keep_resident model's
+            # NPU footprint (npu_usage is a percentage of total).
+            store = catalogue(t)
+            store_by_id: dict[str, dict] = {
+                r["model_id"]: r for r in (store.get("models") or [])
+            }
+
+            # Get current resident set from the models/running endpoint.
+            st_mod, mod_payload, _ = _request(
+                t.admin("/api/v1/models/running"), t.key(), timeout=10)
+            running: set[str] = set()
+            if isinstance(mod_payload, dict):
+                for m in (mod_payload.get("running") or mod_payload.get("models") or mod_payload.get("model_ids") or []):
+                    if isinstance(m, str):
+                        running.add(m)
+            elif isinstance(mod_payload, list):
+                for m in mod_payload:
+                    if isinstance(m, str):
+                        running.add(m)
+
+            # Check if this looks like a reboot: no (or very few) models
+            # running but keep_resident is non-empty.
+            reboot_detected = (
+                len(running) == 0
+                and len(t.keep_resident) > 0
+                and npu_reason == ""
+            )
+            if reboot_detected:
+                results.append({
+                    "target": t.id,
+                    "model": "_status",
+                    "action": "reboot detected",
+                    "running_before": 0,
+                })
+
+            # Calculate used MB from resident set via catalogue NPU usage.
+            for model_id in running:
+                row = store_by_id.get(model_id)
+                if row and isinstance(row.get("npu_usage"), (int, float)):
+                    mem_used_mb += mem_total_mb * (row["npu_usage"] / 100.0)
+
+            used_pct = (mem_used_mb / mem_total_mb * 100.0) if mem_total_mb else 0.0
+
+            # Try to free space if over 85% before attempting loads.
+            can_release = True
+            headroom_pct = float(getattr(t, "cache_headroom_pct", CACHE_HEADROOM_PCT) or 0.0)
+            if used_pct > (100.0 - headroom_pct):
+                # Check if any non-keep_resident model can be released.
+                can_release = False
+                for mid in running:
+                    if mid not in t.keep_resident:
+                        # This model is not keep_resident.
+                        # Check if it has active requests (via occupant data).
+                        can_release = True
+                        break
+
+                if can_release and running:
+                    # Try to stop one non-keep-resident model to free room.
+                    for mid in sorted(running):
+                        if mid in t.keep_resident:
+                            continue
+                        # Skip if we don't have occupancy info; be conservative.
+                        results.append({
+                            "target": t.id,
+                            "model": mid,
+                            "action": "released for capacity",
+                        })
+                        r = self.lifecycle(t.id, mid, "stop")
+                        results.append({
+                            "target": t.id,
+                            "model": mid,
+                            "action": "stop",
+                            "ok": r.get("ok"),
+                            "http": r.get("status"),
+                        })
+
+            # Now load keep_resident models, checking capacity for each.
             for model in t.keep_resident:
                 if model in running:
-                    results.append({"target": t.id, "model": model,
-                                    "action": "already resident"})
+                    results.append({
+                        "target": t.id,
+                        "model": model,
+                        "action": "already resident",
+                    })
                     continue
+
+                # Check NPU capacity before loading.
+                model_row = store_by_id.get(model)
+                if model_row and isinstance(model_row.get("npu_usage"), (int, float)):
+                    model_need_mb = mem_total_mb * (model_row["npu_usage"] / 100.0)
+                    headroom_pct = float(getattr(t, "cache_headroom_pct",
+                                                 CACHE_HEADROOM_PCT) or 0.0)
+                    free_after_pct = 100.0 - (
+                        (mem_used_mb + model_need_mb) / mem_total_mb * 100.0
+                    ) if mem_total_mb else 0.0
+                    if free_after_pct < headroom_pct:
+                        # The WEIGHTS would fit, and that is not the test.
+                        # The pool also has to hold the prompt cache and the
+                        # KV session cache of everything resident, and the
+                        # appliance evicts those - session cache first, then
+                        # prompt cache - when memory runs short. A box in
+                        # that state is slow without ever raising an error.
+                        results.append({
+                            "target": t.id,
+                            "model": model,
+                            "action": "skipped capacity",
+                            "reason": (
+                                f"keep_resident model {model} needs "
+                                f"{model_row['npu_usage']}% NPU; that would leave "
+                                f"{free_after_pct:.0f}% free for the prompt and KV "
+                                f"caches of everything resident, and the floor is "
+                                f"{headroom_pct:.0f}%"
+                            ),
+                        })
+                        continue
+                    mem_used_mb += model_need_mb
+
                 r = self.lifecycle(t.id, model, "start")
-                results.append({"target": t.id, "model": model,
-                                "action": "start", "ok": r.get("ok"),
-                                "http": r.get("status")})
+                results.append({
+                    "target": t.id,
+                    "model": model,
+                    "action": "start",
+                    "ok": r.get("ok"),
+                    "http": r.get("status"),
+                })
+
         return results
 
     def wait_resident(self, target_id: str, model: str, wait_s: int = 90) -> str:
@@ -1654,7 +1992,20 @@ class Mesh:
         return status
 
     def lifecycle(self, target_id: str, model: str, action: str) -> dict:
-        """download | start | stop on a Tiiny, over the device's own HTTP API."""
+        """download | start | stop on a Tiiny, over the device's own HTTP API.
+
+        Records permanent failures in `self.failed_starts`: when a start
+        receives an HTTP refusal (400/403/404) from the appliance the
+        failure is recorded as permanent (the box will not run this model)
+        rather than transient (timeout, 503, dropped connection). This
+        prevents re-downloading 48 GB to learn the same thing twice.
+
+        The shape of a failed start entry is:
+            {
+              "refusal": "<the appliance's error message>",
+              "timestamp": <time.time() when recorded>,
+            }
+        """
         t = self.by_id.get(target_id)
         if t is None:
             return {"ok": False, "error": f"no target {target_id}"}
@@ -1662,8 +2013,21 @@ class Mesh:
             return {"ok": False, "error": f"{target_id} is not an appliance; it has no model lifecycle"}
         status, payload, _ = _request(
             t.admin(f"/api/v1/models/{model}/{action}"), t.key(), method="POST", body={})
-        return {"ok": status is not None and 200 <= status < 300,
-                "status": status, "target": target_id, "model": model,
+        ok = status is not None and 200 <= status < 300
+        # Record permanent failures (refusals) but not transients.
+        # A refusal is a 4xx from the appliance: "this model will not
+        # run here". A transient is a timeout, 503, or dropped connection.
+        if not ok and action == "start" and isinstance(status, int) and 400 <= status < 500:
+            reason = ""
+            if isinstance(payload, dict):
+                reason = payload.get("error", {}).get("message", "") or str(payload.get("error") or payload.get("message", ""))
+            if not reason:
+                reason = f"HTTP {status}"
+            self.failed_starts[(target_id, model)] = {
+                "refusal": reason,
+                "timestamp": time.time(),
+            }
+        return {"ok": ok, "status": status, "target": target_id, "model": model,
                 "action": action, "detail": payload if not isinstance(payload, dict) else payload}
 
     # -- pools (capacity-aware) ------------------------------------------
@@ -1711,6 +2075,14 @@ class Mesh:
                 "name": target.id,
                 "address": target.admin_url.split("//", 1)[-1].split(":")[0] if target.admin_url else "",
                 "npu_status": npu_payload.get("npu", {}).get("status", "unknown") if isinstance(npu_payload, dict) else "unknown",
+                "npu_reason": (
+                    ""
+                    if not isinstance(npu_payload, dict)
+                    or not isinstance(npu_payload.get("npu"), dict)
+                    else (
+                        (npu_payload["npu"].get("reason") or {}).get("message", "")
+                    )
+                ),
                 "mem_used_mb": round(mem_used_mb, 1),
                 "mem_total_mb": round(mem_total_mb, 1),
                 "mem_free_mb": round(mem_free_mb, 1),

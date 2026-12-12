@@ -43,6 +43,31 @@ Home and away fail differently, which is why the distinction earns a name. Home 
 
 ---
 
+## It manages the NPU for you
+
+A Tiiny's NPU memory holds, for every model that holds residency, the
+**weights**, the **prompt cache** and the **KV session cache**. The
+appliance evicts the session cache first and the prompt cache second when
+memory runs short — so a pool whose weights nearly fill it has nowhere to
+put its caches, and the result is not an error, it is **slowness**.
+
+Two small models with 40% free trade turns nicely. One 35B lives
+comfortably with a 4B embedding model. A 35B does **not** live nicely with a
+20B or 30B, and two 35Bs is how you get a PCIe transfer timeout.
+
+**Uncommon Agency automates loading and unloading so resident models take
+turns instead of evicting each other's caches.** A model is loaded when a
+job needs it, leased to that job, and released when the job is done — so
+models that do not fit together at the same moment can still be useful on
+the same appliance. The keep-resident restore is capacity-aware and refuses,
+with a reason, rather than filling the pool and starving the caches.
+
+It also refuses what an appliance cannot do at all: a model the box's
+operating system does not support is rejected **before any download**, in
+words that name the model, the box, and the box that can run it.
+
+Full story: [`docs/MODEL-RESIDENCY.md`](docs/MODEL-RESIDENCY.md).
+
 ## Modules
 
 | Module | Does |

@@ -69,6 +69,14 @@ BOXES: dict[str, dict[str, str]] = {
         "provider": "custom:tiiny",
         "key_env": "TIINY_API_KEY",
         "mesh_target": "tiiny-a",
+        # INFERENCE goes through Uncommon Agency, not straight at the box.
+        # A direct client is invisible to the estate: no ledger row, no
+        # reservation check, no auto-load, and no recovery when the box
+        # comes back from a reboot empty. The box's own address above is
+        # still used for the things only the box can answer - the model
+        # store catalogue, and the lifecycle calls that load and stop a
+        # model.
+        "infer_provider": "custom:tiinymesh",
     },
     "b": {
         "base_url": _env("TIINY_BASE_URL_2", "http://198.51.100.192/v1").rstrip("/"),
@@ -76,6 +84,7 @@ BOXES: dict[str, dict[str, str]] = {
         "provider": "custom:tiiny2",
         "key_env": "TIINY_API_KEY_2",
         "mesh_target": "tiiny-b",
+        "infer_provider": "custom:tiinymesh",
     },
 }
 
@@ -89,7 +98,10 @@ TIINY_BASE_URL = BOXES[DEFAULT_BOX]["base_url"]
 TIINY_HOST = BOXES[DEFAULT_BOX]["host"]
 
 #: Provider name as configured in ``providers:`` in config.yaml.
-TIINY_PROVIDER = BOXES[DEFAULT_BOX]["provider"]
+#: This is the INFERENCE provider, and it is Uncommon Agency - the whole
+#: point of the router is that the work goes through the gateway, where it
+#: is in the ledger and checked against the reservations.
+TIINY_PROVIDER = BOXES[DEFAULT_BOX]["infer_provider"]
 
 #: Task tier -> (model id, NPU share, context window).
 #:
@@ -109,6 +121,7 @@ TIER_CHOICES: dict[str, tuple[tuple[str, int, int], ...]] = {
         ("openai/gpt-oss-20b", 27, 131072),
     ),
     "code": (
+        ("Qwen/Qwen4-35B-A3B", 48, 262144),
         ("Qwen/Qwen3.6-35B-A3B", 47, 262144),
         ("deepreinforce-ai/Ornith-1.0-35B", 50, 131072),
         ("Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo", 55, 65536),
@@ -121,6 +134,7 @@ TIER_CHOICES: dict[str, tuple[tuple[str, int, int], ...]] = {
         ("Qwen/Qwen3.5-9B", 29, 131072),
     ),
     "general": (
+        ("Qwen/Qwen4-35B-A3B", 48, 262144),
         ("Qwen/Qwen3.6-35B-A3B", 47, 262144),
     ),
 }
@@ -135,7 +149,7 @@ VALID_TIERS = tuple(sorted(TIER_MODEL))
 
 #: The generalist. Every tier falls back to it when nothing else is resident,
 #: because the generalist is what the watchdog keeps resident.
-GENERALIST = "Qwen/Qwen3.6-35B-A3B"
+GENERALIST = "Qwen/Qwen4-35B-A3B"
 
 #: Shape signals. These are matched against the task goal, lowercased.
 #:

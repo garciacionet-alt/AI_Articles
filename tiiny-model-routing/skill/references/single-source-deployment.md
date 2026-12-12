@@ -93,10 +93,42 @@ project's `./.hermes/plugins/`. It never scans `skills/`. So the copy inside
 the skill is *source material*, not the running plugin — and a change made
 there changes nothing at run time.
 
-**Rule: edit the vault source, then sync.** Never hand-edit a deployed copy —
+**Rule: edit the vault source, then sync.** Never hand-edit a deployed copy -
 a copy is overwritten by the next sync, and the edit disappears silently,
 which is worse than a failure because the tool keeps working with the old
 behaviour and no error explains why.
+
+### The sync OVERWRITES; it does not merge - so diff before you run it
+
+The deploy is one-directional: vault -> every live copy. Nothing flows
+back. That has a consequence that is easy to get wrong: **if the vault
+is behind a live copy, running the sync destroys the live copy's newer
+content and replaces it with the vault's older version.** It looks like a
+successful deploy - the script reports every file as deployed - and the
+loss is only visible by diffing afterwards.
+
+This is how a correct fact gets reverted into a false one: a lesson
+written into a live skill copy, not carried back to the vault, is erased
+by the next deploy, and the skill then states the opposite of what it
+knew.
+
+So, before every sync:
+
+1. **Diff the vault against the live copies** and read what the vault is
+   missing.
+2. **Port anything the vault lacks into the vault first** - including
+   corrections that make a live copy's claim FALSE (a live copy that
+   says "the appliance exposes no SSH shell" when it does is worse than
+   a missing lesson, because it is believed).
+3. Only then run the sync.
+4. **Re-verify after**: hash every deployed file, and grep the live
+   copies for the facts you just ported, so the check is on the CONTENT
+   and not on the script's exit code.
+
+The vault is the canonical source, so "the vault wins" is the right
+default for a conflict - but the vault wins only because it is kept
+complete. A canonical source that is behind is not canonical, it is just
+the copy that happens to be in the deploy path.
 
 ```bash
 # 1. edit the canonical source ($VAULT_HOME is the vault root)
