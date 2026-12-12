@@ -3471,3 +3471,14 @@ input.control[type="password"] {
 @keyframes agent-spin {
   to { transform: rotate(360deg); }
 }
+
+/* The description under an option. The setting is only half the feature:
+   a switch with no explanation is a switch nobody can decide about. */
+.opt-desc {
+  margin: 8px 0 0;
+  font-size: var(--tm-step--2);
+  line-height: 1.5;
+  color: var(--tm-muted, #98a3b8);
+  max-width: 78ch;
+}
+.opt-desc strong { color: var(--tm-fg, #e9edf7); font-weight: 600; }

@@ -416,6 +416,10 @@ def _ui_payload(m) -> dict:
             "current": "openrouter" if "openrouter" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "minimax" if "minimax" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "other",
             "model": ((m.policy.get("chat") or {}).get("secondary") or "").strip(),
         },
+        # The switch, its meaning, and its current value, so the panel can
+        # show the setting WITHOUT inventing a second description of it
+        # somewhere else.
+        "auto_restore": m.auto_restore_state(),
     }
 
 #: GET paths that need no key. Read-only, loopback-only, and carrying no
@@ -427,7 +431,8 @@ _PUBLIC_READS = {"/", "/ui", "/mesh/ui", "/ui/data", "/ui/background",
                  "/mesh/amc", "/mesh/readme", "/readme", "/mesh/fallback",
                  "/mesh/minimax/quota", "/mesh/minimax", "/mesh/pools", "/pools",
                  "/mesh/activity", "/activity", "/mesh/find", "/find",
-                 "/mesh/storage", "/storage"}
+                 "/mesh/storage", "/storage",
+                 "/mesh/config/auto_restore"}
 
 def _version() -> str:
     """The version of the code that is actually running.
@@ -1273,6 +1278,10 @@ _ADMIN_SCOPE_PREFIXES = ("/mesh/vault/unload/cancel/", "/mesh/vault/unload/resum
 _MASTER_SCOPE_PATHS = frozenset({
     "/mesh/policy", "/mesh/config", "/mesh/config/policy",
     "/mesh/config/policy/targets", "/mesh/fallback",
+    # Turning the restore on makes the gateway load models onto an
+    # appliance - which spends NPU memory that somebody else may be using.
+    # It is a master-level change for the same reason the fallback is.
+    "/mesh/config/auto_restore",
     "/ui/background", "/mesh/background",
 })
 
@@ -1735,6 +1744,13 @@ class Handler(BaseHTTPRequestHandler):
                 "defaults": m.defaults,
                 "policy": m.policy,
             })
+            return
+
+        if path == "/mesh/config/auto_restore":
+            # The switch, its meaning, and what it is set to. Read-only and
+            # unauthenticated like the rest of the dashboard's data: it is a
+            # setting, not a credential.
+            self._send(200, m.auto_restore_state())
             return
 
         if path in ("/mesh/policy", "/mesh/config/policy"):
@@ -2436,6 +2452,15 @@ class Handler(BaseHTTPRequestHandler):
                 "hermes_synced": synced,
                 "hermes_fallback": {"provider": hermes_prov, "model": hermes_mod},
             })
+            return
+
+        if path == "/mesh/config/auto_restore":
+            b = self._body()
+            if "enabled" not in b:
+                self._send(400, {"error": "enabled is required (true or false)"})
+                return
+            result = m.set_auto_restore(bool(b.get("enabled")))
+            self._send(200 if result.get("ok") else 400, result)
             return
 
         if path in ("/mesh/policy", "/mesh/config/policy"):

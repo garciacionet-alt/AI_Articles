@@ -136,6 +136,23 @@ def load_env(path: os.PathLike | str | None = None,
 #: A target may override it with ``cache_headroom_pct``.
 CACHE_HEADROOM_PCT = 20.0
 
+#: The default for `auto_restore`. A Tiiny unloads everything on reboot,
+#: so without this the routes 404 until somebody loads a model. It is
+#: opt-out because a delegated run may want to decide what stays resident.
+AUTO_RESTORE_DEFAULT = True
+
+#: What `auto_restore` actually does, in ONE place, so the API, the panel
+#: and the doctor all say the same thing. A setting nobody can read the
+#: meaning of is a setting nobody can decide about.
+AUTO_RESTORE_DESCRIPTION = (
+    "Re-load the models each appliance is supposed to keep resident. "
+    "A Tiiny unloads everything on reboot, so without this the routes 404 "
+    "until a model is loaded. The restore waits for the boxes to come up, "
+    "checks the pool can hold what it loads, and skips what it cannot - so a "
+    "restore never leaves the NPU without room for its caches. It does not "
+    "yet restore a box that reboots while the gateway stays up."
+)
+
 
 @dataclass
 class Target:
@@ -964,6 +981,51 @@ class Mesh:
                 "model": upstream or None,
             }
         return out
+
+    def auto_restore_state(self) -> dict:
+        """The auto_restore setting, as an operator sees it.
+
+        One method so the panel, the API and the doctor cannot drift apart
+        about what the switch means or what it is currently set to.
+        """
+        enabled = bool(self.raw.get("auto_restore", AUTO_RESTORE_DEFAULT))
+        targets = [t.id for t in self.targets if getattr(t, "keep_resident", None)]
+        if enabled:
+            effect = ("at startup the gateway re-loads the keep_resident models on: "
+                      + (", ".join(targets) if targets else "no target (none has keep_resident)"))
+        else:
+            effect = ("the gateway leaves the appliances alone at startup; "
+                      "after a reboot their routes 404 until a model is loaded")
+        return {
+            "enabled": enabled,
+            "default": AUTO_RESTORE_DEFAULT,
+            "targets": targets,
+            "description": AUTO_RESTORE_DESCRIPTION,
+            "effect": effect,
+        }
+
+    def set_auto_restore(self, enabled: bool) -> dict:
+        """Write `auto_restore` back to the config file, in place.
+
+        The config is the user's: a change made in the panel has to survive
+        a restart, and every other key has to come through untouched. The
+        file is backed up first, because the one thing worse than a wrong
+        setting is a config that cannot be parsed.
+        """
+        p = Path(self.config_path).expanduser()
+        try:
+            raw = json.loads(p.read_text())
+        except Exception as e:
+            return {"ok": False, "error": f"cannot read {p}: {e}"}
+        raw["auto_restore"] = bool(enabled)
+        try:
+            backup = p.with_suffix(p.suffix + ".bak")
+            shutil.copy2(p, backup)
+            p.write_text(json.dumps(raw, indent=2) + "\n")
+        except Exception as e:
+            return {"ok": False, "error": f"cannot write {p}: {e}"}
+        self.raw = raw
+        return {"ok": True, "auto_restore": self.auto_restore_state()}
 
     def set_policy(self, capability: str, primary=None, secondary=None) -> dict:
         """Write the policy back to the config file.

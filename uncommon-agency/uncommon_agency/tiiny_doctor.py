@@ -222,6 +222,17 @@ def _capability_report(mesh: "M.Mesh") -> list[dict]:
 def _print_target_table(mesh: "M.Mesh", local: list[dict]) -> None:
     print("CONFIGURED TARGETS")
     print("-" * 78)
+    # The restore switch is a SETTING, and the operator has to be able to
+    # see it and read what it does without opening the config file.
+    _state = mesh.auto_restore_state()
+    print("  auto_restore: %s" % ("ON " if _state["enabled"] else "off"))
+    print("      %s" % _state["effect"])
+    print("      targets with a keep_resident model: %s"
+          % (", ".join(_state["targets"]) if _state["targets"] else "none"))
+    print("      default is %s; change it in the panel under Routing policy,"
+          % ("on" if _state["default"] else "off"))
+    print("      or set \"auto_restore\" in the config file.")
+    print()
     if not mesh.targets and not mesh.disabled_targets:
         print("  (no targets configured)")
     for t in mesh.targets:

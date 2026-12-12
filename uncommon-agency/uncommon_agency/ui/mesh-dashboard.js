@@ -2471,6 +2471,68 @@ var STORAGE = {};
   }
 
 
+  /* ------------------------------------------------- restore on startup -- */
+
+  // The restore switch is a SETTING, and a setting is only half the
+  // feature: a switch nobody can read the meaning of is a switch nobody
+  // can decide about. So the description is not written here - it comes
+  // from the gateway, which is the same place the panel learns what the
+  // switch is currently set to. One source of truth for both.
+
+  function updateAutoRestoreButtons(enabled) {
+    var on = $("#ar-btn-on");
+    var off = $("#ar-btn-off");
+    if (on) on.classList.toggle("active", !!enabled);
+    if (off) off.classList.toggle("active", !enabled);
+  }
+
+  function renderAutoRestoreToggle(state) {
+    if (!state) return;
+    updateAutoRestoreButtons(!!state.enabled);
+    var status = $("#ar-status");
+    if (status) {
+      setText(status, state.enabled
+        ? ("On - " + (state.effect || "the gateway will re-load the keep_resident models"))
+        : ("Off - " + (state.effect || "the gateway leaves the appliances alone at startup")));
+    }
+    var desc = $("#ar-desc");
+    if (desc) {
+      var targets = state.targets && state.targets.length ? state.targets.join(", ") : "no target";
+      desc.innerHTML = "<strong>" + (state.enabled ? "On." : "Off.") + "</strong> " +
+        (state.description || "") +
+        " <em>Currently: " + (state.enabled ? "on" : "off") +
+        " (default: " + (state.default ? "on" : "off") + "). Targets with a keep_resident model: " +
+        targets + ".</em>";
+    }
+    if (!arInitialized) {
+      arInitialized = true;
+      var btnOn = $("#ar-btn-on");
+      if (btnOn) btnOn.addEventListener("click", function () { switchAutoRestore(true); });
+      var btnOff = $("#ar-btn-off");
+      if (btnOff) btnOff.addEventListener("click", function () { switchAutoRestore(false); });
+    }
+  }
+
+  var arInitialized = false;
+  function switchAutoRestore(enabled) {
+    var status = $("#ar-status");
+    if (status) setText(status, "Saving…");
+    apiWrite("/mesh/config/auto_restore", { enabled: !!enabled }).then(function (res) {
+      if (!res || !res.ok) {
+        if (status) setText(status, "Error: " + ((res && res.error) || "the change was refused"));
+        return;
+      }
+      // apiWrite nests the body under `data` - the top level carries only
+      // ok/status/error.
+      var payload = res.data || {};
+      renderAutoRestoreToggle(payload.auto_restore);
+      fetchMesh();
+    }).catch(function (err) {
+      if (status) setText(status, "Error: " + describeError(err));
+    });
+  }
+
+
   /* ------------------------------------------------------------------ tabs -- */
 
   // The dashboard answers three questions - where work goes, what it
@@ -3427,6 +3489,7 @@ var STORAGE = {};
     renderTotals(data.totals, targets, policy);
     renderPolicy(policy, capabilities);
     renderFallbackToggle(data.cloud_fallback);
+    renderAutoRestoreToggle(data && data.auto_restore);
     renderTargets(targets, computeRoles(policy));
     renderAMC(data.amc);
     renderMiniMaxQuota(data.minimax_quota);
