@@ -53,6 +53,29 @@ import gateway  # noqa: E402
 import lan_keys  # noqa: E402
 
 
+def _scratch_config(tmp_path):
+    """A config with NO appliances, and a pointer to it.
+
+    ``/mesh/targets`` health-probes every target it is given, so a
+    test that reads the operator's real config makes a NETWORK CALL
+    per Tiiny. That is two ways to fail for a reason that has
+    nothing to do with what is being tested:
+
+    - a reader who has no Tiiny at all, or has one that is busy, gets
+      a failed suite in a package that is supposed to be installable
+      and runnable anywhere;
+    - on a loaded machine a probe can outlast the client's timeout,
+      and the suite goes red for load, not for a defect.
+
+    The suite is about the GATE - does the gateway refuse a public
+    read without a key - and the gate does not need an appliance to
+    exist to be tested. So the tests read an empty config.
+    """
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"appliances": [], "servers": [], "cloud": {}}))
+    return path
+
+
 def _serve(exposed: bool):
     """Run the gateway's REAL handler on a scratch port.
 
@@ -89,6 +112,7 @@ def lan(monkeypatch, tmp_path):
                         lambda: tmp_path / "device_keys.json")
     monkeypatch.setattr(lan_keys, "audit_path",
                         lambda: tmp_path / "lan_audit.jsonl")
+    monkeypatch.setattr(gateway, "CONFIG", str(_scratch_config(tmp_path)))
     server, port, original = _serve(exposed=True)
     try:
         yield port
@@ -105,6 +129,7 @@ def loopback(monkeypatch, tmp_path):
                         lambda: tmp_path / "device_keys.json")
     monkeypatch.setattr(lan_keys, "audit_path",
                         lambda: tmp_path / "lan_audit.jsonl")
+    monkeypatch.setattr(gateway, "CONFIG", str(_scratch_config(tmp_path)))
     server, port, original = _serve(exposed=False)
     try:
         yield port
