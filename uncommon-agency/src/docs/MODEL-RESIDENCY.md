@@ -72,6 +72,22 @@ described, and it replaces a rule that was quietly wrong: a check on the
 weights alone allowed 95%, and 95% is not *greater than* 95%, so the two-35B
 case got through.
 
+**How far the guard reaches, stated honestly (Pax, 13:45).** This is a
+**declared guard on the paths that check it — not a proven pool invariant.**
+The check runs where a load is decided; it is not a background auditor of
+the pool. Two things follow, and both are open work rather than settled:
+
+- **A model that is already resident is not double-counted** against the
+  floor. The restore path has to subtract what is already loaded, or a box
+  already at 48% would refuse its own resident model.
+- **The restore path must honour the same floor**, or the guard means one
+  thing on the load path and another on the restore path. That belongs to
+  the restore work.
+
+Until both are proven, the honest claim is: *the mesh refuses a load that
+would leave less than the floor free.* Not: *the mesh guarantees the pool
+always has room for its caches.*
+
 ## What Uncommon Agency does about it
 
 **This is the product's answer, and it is the reason the estate can hold
