@@ -121,16 +121,20 @@ TIER_CHOICES: dict[str, tuple[tuple[str, int, int], ...]] = {
         ("openai/gpt-oss-20b", 27, 131072),
     ),
     "code": (
-        # **The resident model comes first.** Qwen3.6-35B-A3B is the
-        # generalist the estate keeps resident on every Tiiny, so asking
-        # for it first means the work runs on the model that is already
-        # loaded - no eviction dance, no NPU thrash, and no second model
-        # competing for the pool.
+        # **Each box keeps its OWN best generalist, and the catalogue's
+        # runnable tri-state decides which one a given box can serve.**
         #
-        # Qwen4 is the same class of model and stays as the fallback for
-        # the box that cannot serve the resident one.
-        ("Qwen/Qwen3.6-35B-A3B", 47, 262144),
+        # tiiny-a holds Qwen4 and runs it (`runnable: true`); tiiny-b
+        # holds Qwen3.6 and runs it (`runnable: true`), and its operating
+        # system cannot run Qwen4 at all (`runnable: false`). So the
+        # first candidate that the chosen box can actually serve is the
+        # one the box already holds - no load, no eviction, no churn.
+        #
+        # This is why the list is not "the same model everywhere": the
+        # two job classes overlap, so two agents can spread across the
+        # boxes, and each box answers with the model it is holding.
         ("Qwen/Qwen4-35B-A3B", 48, 262144),
+        ("Qwen/Qwen3.6-35B-A3B", 47, 262144),
         ("deepreinforce-ai/Ornith-1.0-35B", 50, 131072),
         ("Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo", 55, 65536),
         ("Qwen/Qwen3-Coder-Next", 94, 131072),
