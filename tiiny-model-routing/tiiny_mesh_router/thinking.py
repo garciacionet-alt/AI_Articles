@@ -1,21 +1,15 @@
 """Reasoning-mode control for the Tiiny routing backend.
 
 The device publishes what each model can do with reasoning. It is read from
-the device **at route time** rather than kept in the tier table, because the
+Uncommon Agency's catalogue **at route time** rather than kept in the tier table, because the
 Model Store changes with every TiinyOS update and a hand-maintained table
 goes stale quietly — a table that says a model reasons when it no longer does
 is worse than no table, because it is believed.
 
-Two endpoints carry the capability:
-
-``GET /v1/models``
-    Every model that is resident, with a ``thinking`` block. Small, and it is
-    the same read the router already makes for residency.
-
-``GET /api/v1/models/online_models``
-    Every model in the store, with the same ``thinking`` block. Large — the
-    entries carry full descriptions — so it is only read when a model that is
-    not resident has to be resolved.
+One read carries the capability: ``GET /mesh/catalogue`` on the
+Uncommon Agency gateway, whose appliance rows carry the device's
+``thinking`` block through. Every agent goes through the gateway;
+this module never reads an appliance directly.
 
 The block looks like this::
 
@@ -98,12 +92,6 @@ def _env(name: str, default: str) -> str:
     return default
 
 
-#: The device's OpenAI-compatible endpoint. Local, on the LAN.
-TIINY_BASE_URL = _env("TIINY_BASE_URL", "http://198.51.100.198/v1").rstrip("/")
-
-#: The device's management host. Serves the full Model Store catalogue.
-TIINY_HOST = _env("TIINY_HOST", "http://198.51.100.198").rstrip("/")
-
 #: Reasoning levels, cheapest first. Used only to pick the cheapest and the
 #: most expensive level out of the ones a model declares. A level the device
 #: does not name here still sorts — it just sorts after the named ones.
@@ -129,41 +117,20 @@ _capability_cache: tuple[float, dict[str, dict[str, Any]]] | None = None
 _catalogue_cache: tuple[float, dict[str, dict[str, Any]]] | None = None
 
 
-def device_key() -> str:
-    """Return the device API key, or an empty string if it cannot be found.
-
-    Hermes keeps its secrets in ``~/.hermes/.env`` and resolves them through
-    its own accessor — they are **not** in the process environment. Reading
-    ``os.environ`` alone therefore finds nothing, and the router would
-    silently fail open on every call. Read it the way Hermes reads it, fall
-    back to the environment, and fall back to the dotenv file itself so the
-    standalone checker works outside Hermes.
-    """
-    value = ""
-    try:
-        from hermes_cli.config import get_env_value_prefer_dotenv
-
-        value = get_env_value_prefer_dotenv("TIINY_API_KEY") or ""
-    except Exception:
-        value = ""
-    value = (value or os.environ.get("TIINY_API_KEY", "") or "").strip()
-    if value:
-        return value
-    try:
-        path = os.path.expanduser("~/.hermes/.env")
-        with open(path, "r", encoding="utf-8") as handle:
-            for line in handle:
-                line = line.strip()
-                if line.startswith("TIINY_API_KEY"):
-                    _, _, raw = line.partition("=")
-                    return raw.strip().strip('"').strip("'")
-    except Exception:
-        pass
-    return ""
+def _gateway_root() -> str:
+    """The Uncommon Agency gateway root (its OpenAI base minus ``/v1``)."""
+    url = _env("TIINY_MESH_URL", "http://127.0.0.1:8767").rstrip("/")
+    return url[:-3] if url.endswith("/v1") else url
 
 
-def _read_json(url: str, key: str, timeout: float) -> Any:
-    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+def _gateway_catalogue(timeout: float = 15.0) -> Any:
+    """``GET /mesh/catalogue`` from the gateway, with the gateway key."""
+    headers = {"Accept": "application/json"}
+    key = _env("TIINY_MESH_KEY", "")
+    if key:
+        headers["X-Mesh-Key"] = key
+    request = urllib.request.Request(_gateway_root() + "/mesh/catalogue",
+                                     headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
 
@@ -202,55 +169,35 @@ def _model_id(entry: Mapping[str, Any]) -> str:
     return ""
 
 
-def _resident_capabilities(refresh: bool = False) -> dict[str, dict[str, Any]]:
-    """Return the capability of every resident model."""
-    global _capability_cache
-    now = time.monotonic()
-    if not refresh and _capability_cache is not None:
-        if now - _capability_cache[0] < CAPABILITY_TTL:
-            return _capability_cache[1]
-
-    key = device_key()
-    caps: dict[str, dict[str, Any]] = {}
-    if key:
-        try:
-            payload = _read_json(TIINY_BASE_URL + "/models", key, 3.0)
-            for entry in _entries(payload):
-                model_id = entry.get("id") or _model_id(entry)
-                if isinstance(model_id, str) and model_id:
-                    caps[model_id] = _capability_of(entry)
-        except Exception:
-            caps = {}
-
-    _capability_cache = (now, caps)
-    return caps
-
-
 def _catalogue_capabilities(refresh: bool = False) -> dict[str, dict[str, Any]]:
-    """Return the capability of every model in the store.
+    """Reasoning capability of every model in the gateway catalogue.
 
-    The catalogue entries carry full descriptions, so this is a heavy read.
-    It is only made when a model that is not resident has to be resolved, and
-    the answer is cached for ``CAPABILITY_TTL``.
+    Cached for ``CAPABILITY_TTL``: the store changes on an OS update,
+    not on a heartbeat. A row with no ``thinking`` block contributes
+    nothing - unknown stays unknown rather than becoming a guess.
     """
     global _catalogue_cache
     now = time.monotonic()
     if not refresh and _catalogue_cache is not None:
         if now - _catalogue_cache[0] < CAPABILITY_TTL:
             return _catalogue_cache[1]
-
-    key = device_key()
     caps: dict[str, dict[str, Any]] = {}
-    if key:
-        try:
-            payload = _read_json(TIINY_HOST + "/api/v1/models/online_models", key, 20.0)
-            for entry in _entries(payload):
+    try:
+        payload = _gateway_catalogue()
+        targets = payload.get("targets") if isinstance(payload, dict) else []
+        for target in targets or []:
+            if not isinstance(target, Mapping):
+                continue
+            for entry in target.get("models") or []:
+                if not isinstance(entry, Mapping):
+                    continue
+                if not isinstance(entry.get("thinking"), Mapping) or not entry["thinking"]:
+                    continue
                 model_id = _model_id(entry)
                 if model_id:
                     caps.setdefault(model_id, _capability_of(entry))
-        except Exception:
-            caps = {}
-
+    except Exception:
+        caps = {}
     _catalogue_cache = (now, caps)
     return caps
 
@@ -263,9 +210,6 @@ def thinking_capability(model: str) -> dict[str, Any] | None:
     """
     if not model:
         return None
-    capability = _resident_capabilities().get(model)
-    if capability is not None:
-        return capability
     return _catalogue_capabilities().get(model)
 
 

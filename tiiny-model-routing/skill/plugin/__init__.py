@@ -46,7 +46,7 @@ seeing.
 What the request asks for and what the model does are not the same thing, and
 the route reports the difference. Some models have a working on/off switch;
 some have no switch and can only be moved between named reasoning levels;
-some do not reason at all. So the router reads the device's own capability
+some do not reason at all. So the router reads the gateway catalogue's capability
 for the model it picked, applies the control that model actually honours, and
 puts the **achieved** state in the route label — ``off`` when the switch
 worked, ``off→low`` when the model could only be turned down to its cheapest
@@ -74,32 +74,20 @@ goal, and this plugin routes that goal to that model. Without the plan the
 router falls back to the residency-only rule below, which is safe but cannot
 use a specialist that is not loaded yet.
 
-However, when **no plan is used** (a single task, or ad-hoc delegation), the
-router calls ``ctl.ensure_model()`` automatically after choosing the model.
-This puts the specialist on the device before the child runs, without an extra
-manual step. The call is idempotent — when the model is already resident, it
-costs one HTTP round-trip.
+When no plan is used, the gateway does the loading: the request goes
+through Uncommon Agency, whose borrow loads a downloaded model and
+refuses what will not run. This plugin never reads or starts an
+appliance directly.
 
-The two halves therefore compose like this:
-
-    controller: plan -> reserve -> load      |  plugin: route_task + ensure
-    controller: release                      |  child runs on the plan's model
-
-Residency is read, never changed
---------------------------------
-The plugin does read the device's resident set, and it uses it. A model that
-is not resident cannot answer — the device replies ``404 "is not loaded"``,
-which Hermes classifies as terminal and falls back to the paid provider. On a
-device whose shared NPU pool holds only a few models at a time, that turns a
-routing decision into a silent move off the local device.
-
-So the router picks a model that is actually resident when it can: the plan's
-assignment if there is one, then the tier's own first choice, then another
-candidate from the same tier, then the generalist the watchdog keeps resident.
-The label on the route records any substitution (``code→generalist``), so the
-operator can see that the specialist was not available. When residency cannot
-be determined at all the router behaves exactly as it did before: the tier's
-first choice.
+The catalogue is read from the gateway
+---------------------------------------
+Residency and the runnable tri-state come from Uncommon Agency's
+``/mesh/catalogue``: ``true`` is running and proven, ``null`` is on
+disk and never started (a candidate, not a capability), ``false`` is
+unsupported, refused before, or not on the box. A proven model always
+beats an unknown one, and a false or missing row is never picked; if
+every candidate is false the route fails visibly. The label records
+any substitution (``code→generalist``).
 """
 
 from __future__ import annotations
@@ -161,8 +149,8 @@ THINKING_MAX_TOKENS = thinking.THINKING_MAX_TOKENS
 #: keeps the routing path cheap.
 RESIDENCY_TTL = 30
 
-#: Cached residency lookup, per box: (monotonic timestamp, frozenset of model ids).
-_residency_cache: dict[str, tuple[float, frozenset[str]]] = {}
+#: Cached gateway catalogue, per box: (monotonic timestamp, model id -> row).
+_catalogue_cache: dict[str, tuple[float, dict[str, dict]]] = {}
 
 #: The plan the lifecycle controller writes. It lives in the BASE Hermes home
 #: on purpose: every profile's manager agent must see the same plan, and the
@@ -170,17 +158,6 @@ _residency_cache: dict[str, tuple[float, frozenset[str]]] = {}
 PLAN_FILE = Path(
     os.environ.get("TIINY_PLAN_FILE", "~/.hermes/tiiny-plan.json")
 ).expanduser()
-
-#: Whether the router calls ``ensure`` on every route.  When ``True`` the
-#: router silently loads any model that is not yet resident (idempotent, so
-#: a resident model costs only an HTTP round-trip).  When ``False`` the
-#: router behaves as before — picking what is resident, falling back on
-#: what is not, with no loading.
-#:
-#: This is the config toggle for Stage 3.  The default is ``True`` — the
-#: ``ensure`` call makes the device ready for the child without an extra
-#: manual step.
-ENSURE_ON_ROUTE = os.environ.get("TIINY_ENSURE_ON_ROUTE", "true").lower() != "false"
 
 #: The controller module. Loaded by path (see ``tiers.py`` for why a
 #: relative import would break under the Hermes plugin loader).
@@ -198,83 +175,44 @@ else:
         ctl = None
 
 
-def device_key(box: str = tiers.DEFAULT_BOX) -> str:
-    """Return the bearer for one box, or an empty string if it cannot be found.
+def catalogue_models(box: str = tiers.DEFAULT_BOX, refresh: bool = False) -> dict[str, dict] | None:
+    """One box's catalogue rows from Uncommon Agency, keyed by model id.
 
-    Each appliance issues its own device-scoped bearer, so the key has to
-    match the box the request will go to: the Ant's key answers 401 on the
-    Octo. Hermes keeps these in ``~/.hermes/.env`` and resolves them
-    through its own accessor — they are **not** in the process environment,
-    so ``os.environ`` alone finds nothing and the router would silently
-    fail open on every call.
+    Every agent goes through Uncommon Agency: residency, the runnable
+    tri-state and routing are the gateway's answers, and inference goes
+    through the gateway too. This plugin does not read or start an
+    appliance directly - the gateway's borrow loads a downloaded model
+    when the request arrives, and refuses what will not run.
+
+    ``None`` when the gateway cannot be read. That is not a licence to
+    guess a model is runnable; the caller keeps the old generalist
+    fallback and the gateway request then fails visibly if it is down.
     """
+    now = time.monotonic()
+    cached = _catalogue_cache.get(box)
+    if not refresh and cached is not None and now - cached[0] < RESIDENCY_TTL:
+        return cached[1]
     spec = tiers.BOXES.get(box) or tiers.BOXES[tiers.DEFAULT_BOX]
-    name = spec["key_env"]
-    value = ""
-    try:
-        from hermes_cli.config import get_env_value_prefer_dotenv
-
-        value = get_env_value_prefer_dotenv(name) or ""
-    except Exception:
-        value = ""
-    value = (value or os.environ.get(name, "") or "").strip()
-    if value:
-        return value
-    try:
-        with open(os.path.expanduser("~/.hermes/.env"), "r", encoding="utf-8") as handle:
-            for line in handle:
-                line = line.strip()
-                if line.startswith(name + "="):
-                    return line.partition("=")[2].strip().strip('"').strip("'")
-    except Exception:
-        pass
-    return ""
+    target = spec.get("mesh_target") or box
+    ok, payload = _mesh_get("/mesh/catalogue", timeout=15)
+    if not ok or not isinstance(payload, Mapping):
+        return None
+    for entry in payload.get("targets") or []:
+        if not isinstance(entry, Mapping) or entry.get("id") != target:
+            continue
+        rows = {row["model_id"]: dict(row) for row in entry.get("models") or []
+                if isinstance(row, Mapping) and row.get("model_id")}
+        _catalogue_cache[box] = (now, rows)
+        return rows
+    return None
 
 
 def resident_models(box: str = tiers.DEFAULT_BOX, refresh: bool = False) -> frozenset[str] | None:
-    """Return the model ids currently resident on one box.
-
-    Residency is read from the SAME box the request will go to. The two
-    appliances carry the same catalogue but different resident sets, so a
-    residency read against one and a request to the other picks a model the
-    target cannot serve — which the device answers with a 404 that Hermes
-    treats as terminal, moving the work to a paid provider silently.
-
-    Returns ``None`` when residency cannot be determined — the box is
-    offline, the key is missing, or the lookup timed out. The caller then
-    falls back to the tier's default choice, which is exactly the behaviour
-    from before residency was considered. This path must never raise: a
-    routing decision is not a place to fail.
-    """
-    now = time.monotonic()
-    cached = _residency_cache.get(box)
-    if not refresh and cached is not None and now - cached[0] < RESIDENCY_TTL:
-        return cached[1]
-
-    spec = tiers.BOXES.get(box) or tiers.BOXES[tiers.DEFAULT_BOX]
-    key = device_key(box)
-    if not key:
+    """The models the gateway says are running (``runnable: true``) here."""
+    rows = catalogue_models(box, refresh=refresh)
+    if rows is None:
         return None
-    try:
-        request = urllib.request.Request(
-            spec["base_url"] + "/models",
-            headers={"Authorization": "Bearer " + key},
-        )
-        with urllib.request.urlopen(request, timeout=3) as response:
-            payload = json.load(response)
-    except Exception:
-        return None
-
-    ids: set[str] = set()
-    for entry in payload.get("data") or []:
-        if not isinstance(entry, dict):
-            continue
-        value = entry.get("id")
-        if isinstance(value, str) and "/" in value:
-            ids.add(value)
-    resident = frozenset(ids)
-    _residency_cache[box] = (now, resident)
-    return resident
+    return frozenset(mid for mid, row in rows.items() if row.get("runnable") is True)
 
 
 def _normalise_goal(goal: str) -> str:
@@ -375,87 +313,78 @@ def _pick_box(tier: str) -> str:
         # so the caller gets an actionable answer instead of a silent hang.
         return tiers.DEFAULT_BOX
 
-    def has_candidate(box: str) -> bool:
-        resident = resident_models(box)
-        return resident is not None and any(model in resident for model in candidates)
+    def best_state(box: str):
+        """True if a candidate is proven here, None if one is only
+        unknown, False if every candidate is false or missing. A
+        catalogue that cannot be read is unknown, not a refusal."""
+        rows = catalogue_models(box)
+        if rows is None:
+            return None
+        states = [rows[model].get("runnable") for model in candidates if model in rows]
+        if any(state is True for state in states):
+            return True
+        if any(state is None for state in states):
+            return None
+        return False
 
-    idle = [box for box in usable if box not in busy]
-    busy_usable = [box for box in usable if box in busy]
+    # A box where every candidate is false is not eligible at all, idle
+    # or not: picking it can only produce a refusal the catalogue
+    # already published. If no box is eligible, keep the usable order so
+    # choose_model raises the visible error naming the box.
+    states = {box: best_state(box) for box in usable}
+    eligible = [box for box in usable if states[box] is not False] or usable
+    idle = [box for box in eligible if box not in busy]
+    busy_usable = [box for box in eligible if box in busy]
 
-    for box in idle:
-        if has_candidate(box):
-            return box
-    if idle:
-        return idle[0]
-    for box in busy_usable:
-        if has_candidate(box):
-            return box
-    return busy_usable[0] if busy_usable else usable[0]
+    for group in (idle, busy_usable):
+        for box in group:
+            if states[box] is True:
+                return box
+        if group:
+            return group[0]
+    return eligible[0]
 
 
 def choose_model(tier: str, goal: str = "", box: str = tiers.DEFAULT_BOX) -> tuple[str, str]:
     """Pick the model for a task and say how it was picked.
 
-    Returns ``(model, label)``.
+    The gateway catalogue's runnable tri-state decides: a proven model
+    (``true``) always beats an unknown one (``null`` - on disk, never
+    started), and a ``false`` or missing row is never picked. Within a
+    state the order is the plan's assignment, the tier's choices in
+    order, then the generalist. The gateway loads a downloaded unknown
+    when the request arrives; this plugin starts nothing itself.
 
-    The order is: the plan's assignment for this goal, if there is one and
-    the model is resident; then the tier's own first choice if it is
-    resident; then any other candidate in the tier that is resident; then the
-    generalist, if it is resident; then the tier's first choice regardless.
-
-    The point of the later steps is that a model which is not resident cannot
-    answer — the device answers ``404 "is not loaded"``, which Hermes treats as
-    terminal and falls back to the paid provider. On a device whose NPU pool
-    holds only a few models at a time, routing to a specialist that is not
-    loaded would quietly move the work off the device. Preferring a resident
-    model keeps the work local, and the label records the substitution so the
-    operator can see it happened.
+    If every candidate is false or missing, that is a visible routing
+    error, not a silent hop to another provider.
     """
     choices = TIER_CHOICES[tier]
     default_model = choices[0][0]
-
-    resident = resident_models(box)
-    plan = planned_models()
-    planned = plan.get(_normalise_goal(goal)) if goal else None
-
-    # The plan wins, but only if what it names is actually there. A plan is a
-    # promise about the device's state, and the device is the authority: if
-    # the planned model is gone, something evicted it and the plan is stale.
-    if planned and (resident is None or planned in resident):
-        if planned == default_model:
-            return planned, tier
-        return planned, f"{tier}→{planned.split('/')[-1]}"
-
-    if resident is None:
-        # Residency unknown - the lookup timed out, the key was missing,
-        # or the device answered with something unreadable.
-        #
-        # The generalist is the device's own default model and the one it
-        # serves, so it is the safest thing to ask for. Returning the
-        # tier's first choice here is what made a lookup failure turn
-        # into "not a valid model ID" on the device.
+    rows = catalogue_models(box)
+    if rows is None:
+        # The gateway could not be read, so no model is known false.
+        # Keep the old safest ask; the gateway request fails visibly
+        # if the gateway is really down.
         return GENERALIST, f"{tier}->generalist"
-
-    for model, _npu, _ctx in choices:
-        if model in resident:
+    planned = planned_models().get(_normalise_goal(goal)) if goal else None
+    ordered = ([planned] if planned else []) + [m for m, _n, _c in choices] + [GENERALIST]
+    ordered = list(dict.fromkeys(ordered))
+    for wanted in (True, None):
+        for model in ordered:
+            row = rows.get(model)
+            if row is None or row.get("runnable") is not wanted:
+                continue
             if model == default_model:
                 return model, tier
+            if model == GENERALIST:
+                return model, f"{tier}→generalist"
             return model, f"{tier}→{model.split('/')[-1]}"
-
-    if GENERALIST in resident:
-        return GENERALIST, f"{tier}→generalist"
-
-    # Nothing on the box is resident. Ask for the generalist - the model
-    # the device is built to serve - and not the tier's first choice.
-    #
-    # The tier's first choice is a model the ESTATE has, not necessarily
-    # a model THIS box has. A box with nothing resident has not been
-    # loaded with anything, and the tier model may not even be downloaded
-    # on it: the device answers 404 "is not loaded", Hermes treats that as
-    # terminal, and the work hops to the paid provider invisibly. The
-    # generalist is the safest thing to ask for, and the loader will put
-    # it on the box if it is not there already.
-    return GENERALIST, f"{tier}->generalist"
+    raise DelegationRouteError(
+        f"No {tier} model can run on {box}: every candidate is "
+        "runnable: false or missing from the Uncommon Agency catalogue "
+        f"({', '.join(ordered)}). Name another box, or download a "
+        "candidate on this one."
+    )
 
 
 def merge_request_overrides(
@@ -593,13 +522,9 @@ class TiinyRouterDelegationProvider(DelegationProvider):
         box = requested_box or _pick_box(tier)
         model, label = choose_model(tier, goal, box)
 
-        # Ensure the chosen model is resident on THIS box.  Idempotent — when the model
-        # is already running this is one HTTP round-trip; when it is not, the load
-        # happens and is verified before returning.  Exceptions are caught inside the
-        # helper so a load failure cannot break the routing decision — the device will
-        # return 404, and because this route carries no fallback chain, that surfaces
-        # as a visible failure rather than a silent hop to a paid provider.
-        _ensure_model(model, box)
+        # No direct start: the request goes through Uncommon Agency,
+        # whose borrow loads a downloaded model and refuses what will
+        # not run. The catalogue choice above already excluded false.
 
         # Return the delegation section's own shape and override the model and the
         # provider — the way the default backend returns ``dict(config)``.
@@ -687,56 +612,6 @@ class TiinyRouterDelegationProvider(DelegationProvider):
             if isinstance(configured, int) and not isinstance(configured, bool) and configured > 0:
                 floor = configured
         return floor
-
-
-def _ensure_model(model: str, box: str = tiers.DEFAULT_BOX) -> None:
-    """Make the model resident on one box, over the device's own HTTP API.
-
-    The device publishes the model lifecycle as POST
-    ``/api/v1/models/<id>/start``, authorised with that box's bearer and
-    needing no CLI session — so this works for either appliance, and for a
-    box that is not the signed-in one. The controller's ``ensure`` drives
-    one box through the CLI and needs a session, so it cannot be the path
-    here.
-
-    Idempotent — a resident model costs one HTTP round-trip. Exceptions are
-    caught and ignored so a routing decision is never broken by a load
-    failure: the device then answers 404, and the route fails visibly
-    rather than falling through to a paid provider.
-    """
-    if not ENSURE_ON_ROUTE:
-        return
-    spec = tiers.BOXES.get(box) or tiers.BOXES[tiers.DEFAULT_BOX]
-    key = device_key(box)
-    if not key:
-        return
-
-    resident = resident_models(box, refresh=True)
-    if resident is not None and model in resident:
-        return
-
-    url = spec["host"] + "/api/v1/models/" + quote(model, safe="") + "/start"
-    request = urllib.request.Request(
-        url,
-        data=b"{}",
-        method="POST",
-        headers={
-            "Authorization": "Bearer " + key,
-            "Content-Type": "application/json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            response.read()
-    except Exception:
-        return
-
-    deadline = time.monotonic() + 180.0
-    while time.monotonic() < deadline:
-        resident = resident_models(box, refresh=True)
-        if resident is None or model in resident:
-            return
-        time.sleep(5)
 
 
 # ---------------------------------------------------------------------------

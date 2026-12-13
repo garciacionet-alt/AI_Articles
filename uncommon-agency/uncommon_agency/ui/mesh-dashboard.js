@@ -2533,6 +2533,149 @@ var STORAGE = {};
   }
 
 
+
+  /* ----------------------------------------------------- keep resident -- */
+
+  // The LIST half of the restore feature. The switch half is the row above
+  // it, and they have to be read together: a list with the switch off
+  // restores nothing. So they live on one screen and the description says
+  // so in as many words.
+  //
+  // The gateway is the only writer. The panel never writes the config
+  // file directly and never loads a model - it asks the gateway, which is
+  // the thing that knows what a box can hold.
+
+  function renderKeepResident(state) {
+    krState = state;
+    var list = $("#kr-list");
+    var desc = $("#kr-desc");
+    var empty = $("#kr-empty");
+    if (!list) return;
+    if (!state) {
+      list.innerHTML = "";
+      if (desc) setText(desc, "");
+      if (empty) empty.hidden = true;
+      return;
+    }
+    if (desc) setText(desc, (state.description || "") + " " + (state.effect || ""));
+    var targets = state.targets || {};
+    var ids = Object.keys(targets);
+    if (empty) empty.hidden = ids.length > 0;
+    var html = "";
+    ids.forEach(function (tid) {
+      var row = targets[tid] || {};
+      var models = row.models || [];
+      var available = (state.available || {})[tid] || [];
+      html += '<div class="kr-box" data-target="' + tid + '">';
+      html += '<span class="kr-box-name">' + tid + '</span>';
+      if (!models.length) {
+        html += '<span class="kr-note">nothing kept resident</span>';
+      }
+      models.forEach(function (mid) {
+        html += '<span class="kr-chip">' + mid +
+                '<button type="button" data-remove="' + mid + '" data-target="' + tid +
+                '" title="Stop keeping this model resident" aria-label="Remove ' + mid + '">&times;</button></span>';
+      });
+      var choices = available.filter(function (a) { return models.indexOf(a.model_id) < 0; });
+      if (choices.length) {
+        html += '<span class="kr-add"><select data-pick="' + tid + '">';
+        choices.forEach(function (a) {
+          html += '<option value="' + a.model_id + '">' + a.model_id +
+                  ' (' + a.status + ', ' + a.npu_usage + '%)</option>';
+        });
+        html += '</select><button type="button" class="kr-btn" data-add="' + tid + '">Keep</button></span>';
+      }
+      html += '</div>';
+    });
+    list.innerHTML = html;
+    bindKeepResident(state);
+  }
+
+  // The CURRENT state, not the one captured when the handler was bound.
+  // The handler is bound once, so a closure over the first state would
+  // write a stale list - remove a chip that was just added and it would
+  // send back the list from before the add.
+  var krState = null;
+  var krBound = false;
+  function bindKeepResident(state) {
+    krState = state;
+    if (!krBound) {
+      krBound = true;
+      var list = $("#kr-list");
+      if (!list) return;
+      list.addEventListener("click", function (ev) {
+        var t = ev.target;
+        var add = t.getAttribute && t.getAttribute("data-add");
+        var rem = t.getAttribute && t.getAttribute("data-remove");
+        if (!add && !rem) return;
+        var tid = add || t.getAttribute("data-target");
+        var current = (krState && krState.targets) || {};
+        var models = (current[tid] || {}).models || [];
+        if (add) {
+          var sel = list.querySelector('select[data-pick="' + tid + '"]');
+          if (!sel || !sel.value) return;
+          models = models.concat([sel.value]);
+        } else {
+          models = models.filter(function (m) { return m !== rem; });
+        }
+        saveKeepResident(tid, models);
+      });
+    }
+  }
+
+  function saveKeepResident(tid, models) {
+    apiWrite("/mesh/config/keep_resident", { target: tid, models: models })
+      .then(function (res) {
+        if (!res || !res.ok) {
+          var d = $("#kr-desc");
+          if (d) setText(d, "Error: " + ((res && res.error) || "the change was refused"));
+          return;
+        }
+        var payload = res.data || {};
+        var st = payload.state || {};
+        showKeepWarnings(payload, tid);
+        renderKeepResident(st);
+        fetchMesh();
+      }).catch(function (err) {
+        var d = $("#kr-desc");
+        if (d) setText(d, "Error: " + describeError(err));
+      });
+  }
+
+  // The write is warn-and-save: the list IS saved, and the warnings are
+  // shown. They are not a footnote - a list that is saved but cannot
+  // restore is a setting that only fails later, at 3am.
+  function showKeepWarnings(payload, tid) {
+    var box = $("#kr-warn");
+    if (!box) return;
+    var warns = payload.warnings || [];
+    if (!warns.length) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    var html = '<span class="kr-warn-head">Saved, with ' +
+               (warns.length === 1 ? "one thing to know:" : warns.length + " things to know:") +
+               "</span><ul>";
+    warns.forEach(function (w) { html += "<li>" + w + "</li>"; });
+    html += "</ul>";
+    box.innerHTML = html;
+    box.hidden = false;
+  }
+
+  function loadKeepResident() {
+    fetch(API_BASE + "/mesh/config/keep_resident", {
+      cache: "no-store",
+      headers: authHeaders()
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) { renderKeepResident(data); })
+      .catch(function (err) {
+        var d = $("#kr-desc");
+        if (d) setText(d, "Error: " + describeError(err));
+      });
+  }
+
   /* ------------------------------------------------------------------ tabs -- */
 
   // The dashboard answers three questions - where work goes, what it
@@ -3490,6 +3633,7 @@ var STORAGE = {};
     renderPolicy(policy, capabilities);
     renderFallbackToggle(data.cloud_fallback);
     renderAutoRestoreToggle(data && data.auto_restore);
+    loadKeepResident();
     renderTargets(targets, computeRoles(policy));
     renderAMC(data.amc);
     renderMiniMaxQuota(data.minimax_quota);

@@ -239,12 +239,12 @@ def run_test(name, agent, availability):
 
     Returns the box name the router chose, or None on error.
     """
-    router._residency_cache.clear()
+    router._catalogue_cache.clear()
 
     with (
         patch.object(router, "agent_identity", return_value=agent),
         patch.object(router, "mesh_availability", return_value=availability),
-        patch.object(router, "resident_models", return_value=frozenset([router.GENERALIST])),
+        patch.object(router, "catalogue_models", return_value={router.GENERALIST: {"model_id": router.GENERALIST, "runnable": True}}),
     ):
         try:
             return router._pick_box("code")
@@ -262,7 +262,7 @@ def run_test(name, agent, availability):
 
 def test_1_ant_reserved_by_other_agent_picks_octo():
     """ant reserved by 'other-agent' → pick octo."""
-    router._residency_cache.clear()
+    router._catalogue_cache.clear()
     result = run_test(
         "test_1",
         "our-agent",
@@ -273,7 +273,7 @@ def test_1_ant_reserved_by_other_agent_picks_octo():
 
 def test_2_ant_reserved_by_us_picks_ant():
     """ant reserved by 'our-agent' → pick ant."""
-    router._residency_cache.clear()
+    router._catalogue_cache.clear()
     result = run_test(
         "test_2",
         "our-agent",
@@ -284,7 +284,7 @@ def test_2_ant_reserved_by_us_picks_ant():
 
 def test_3_both_reserved_by_other_agent_falls_back_to_ant():
     """both reserved by other → falls back to ant."""
-    router._residency_cache.clear()
+    router._catalogue_cache.clear()
     result = run_test(
         "test_3",
         "our-agent",
@@ -297,7 +297,7 @@ def test_3_both_reserved_by_other_agent_falls_back_to_ant():
 
 def test_4_no_reservations_picks_default_ant():
     """no reservations → default box (ant)."""
-    router._residency_cache.clear()
+    router._catalogue_cache.clear()
     result = run_test(
         "test_4",
         "our-agent",
@@ -308,7 +308,7 @@ def test_4_no_reservations_picks_default_ant():
 
 def test_5_neither_ours_both_reserved_by_rivals_falls_back():
     """neither ours, both reserved → ant (mesh handles)."""
-    router._residency_cache.clear()
+    router._catalogue_cache.clear()
     result = run_test(
         "test_5",
         "my-agent",
@@ -321,7 +321,7 @@ def test_5_neither_ours_both_reserved_by_rivals_falls_back():
 
 def test_6_octo_reserved_by_us_ant_by_rival_picks_octo():
     """octo reserved by us, ant by rival → pick octo."""
-    router._residency_cache.clear()
+    router._catalogue_cache.clear()
     result = run_test(
         "test_6",
         "our-agent",

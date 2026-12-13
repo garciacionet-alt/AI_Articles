@@ -432,7 +432,8 @@ _PUBLIC_READS = {"/", "/ui", "/mesh/ui", "/ui/data", "/ui/background",
                  "/mesh/minimax/quota", "/mesh/minimax", "/mesh/pools", "/pools",
                  "/mesh/activity", "/activity", "/mesh/find", "/find",
                  "/mesh/storage", "/storage",
-                 "/mesh/config/auto_restore"}
+                 "/mesh/config/auto_restore",
+                 "/mesh/config/keep_resident"}
 
 def _version() -> str:
     """The version of the code that is actually running.
@@ -586,14 +587,29 @@ def _post_raw(url: str, bearer: str, body: bytes, ctype: str, timeout: int = 60)
 def _caller_agent(handler) -> str:
     """The agent identity behind a request.
 
-    The mesh key says "this is a trusted client". It does not say who that
-    client is. The agent name does, and it arrives as a header, because the
-    router plugin sets it on every request it makes.
+    A VERIFIED KEY WINS. An issued agent key says which client this is,
+    and it cannot be forged. The `X-Tiiny-Agent` header is a CLAIM - it
+    is what the router plugin sets on every request, and anybody can send
+    it - so it is the fallback, not the answer.
 
-    Identity is not authentication: anybody holding the mesh key can claim
-    any name. That is fine here. The reservation protects a box from
-    accidental collisions between cooperating agents, not from an adversary.
+    The order matters, and it was the wrong way round for a while: the
+    header was read and the registry was not, so a scheduled job
+    presenting its own issued key was written into the ledger as
+    whoever it said it was, or as nobody at all - which is what
+    `"agent": ""` means in a ledger line. The registry existed, and
+    `_resolve_agent_id` existed to use it, and neither was called from
+    here.
+
+    The header stays, because the mesh key is shared by everything that
+    talks to the gateway and the plugin still labels its requests with
+    it. It is the label for a human; the key is the identity.
     """
+    try:
+        verified = (handler._identity() or {}).get("agent")
+    except Exception:
+        verified = ""
+    if verified:
+        return str(verified)
     name = handler.headers.get("X-Tiiny-Agent") or ""
     if not name:
         # A query parameter is the fallback for clients that cannot set
@@ -672,6 +688,20 @@ def _record_usage(m, agent: str, requested: str, result: dict) -> None:
         "status": result.get("status"),
         "counted": usage is not None,
     }
+    # A scheduled job names itself in the ledger, not just its agent id:
+    # job_id/job_name come from the registry metadata, with the agent-id
+    # parse as the fallback for a row that predates the metadata. An
+    # unknown job name is omitted rather than written empty - the same
+    # rule as an unknown token count. A non-cron agent gets neither
+    # field, so the absence stays meaningful.
+    try:
+        meta = agent_registry.metadata_for(agent) if agent else {}
+    except Exception:
+        meta = {}
+    if meta.get("job_id"):
+        row["job_id"] = meta["job_id"]
+        if meta.get("job_name"):
+            row["job_name"] = meta["job_name"]
     if usage:
         row["prompt"] = usage.get("prompt_tokens")
         row["completion"] = usage.get("completion_tokens")
@@ -1282,6 +1312,10 @@ _MASTER_SCOPE_PATHS = frozenset({
     # appliance - which spends NPU memory that somebody else may be using.
     # It is a master-level change for the same reason the fallback is.
     "/mesh/config/auto_restore",
+    # The keep-resident list decides what the gateway loads onto an
+    # appliance - NPU memory somebody else may be using. Master scope, for
+    # the same reason the restore switch is.
+    "/mesh/config/keep_resident",
     "/ui/background", "/mesh/background",
 })
 
@@ -1744,6 +1778,48 @@ class Handler(BaseHTTPRequestHandler):
                 "defaults": m.defaults,
                 "policy": m.policy,
             })
+            return
+
+        if path == "/mesh/config/keep_resident":
+            # The keep-resident feature whole: the switch AND the per-box
+            # lists, plus what each box actually offers, so the panel can
+            # offer a choice instead of asking the operator to type a model
+            # id from memory.
+            state = m.keep_resident_state()
+            available: dict[str, list[dict]] = {}
+            unavailable: dict[str, str] = {}
+            for tgt in m.targets:
+                if tgt.kind != "tiiny":
+                    continue
+                rows: list[dict] = []
+                try:
+                    rows = M.catalogue(tgt).get("models") or []
+                except Exception as e:
+                    # Not swallowed: a picker with nothing in it looks like
+                    # "this box has no models", which is a different and
+                    # wrong answer.
+                    unavailable[tgt.id] = str(e)
+                declared = set(tgt.unsupported_models or [])
+                available[tgt.id] = [
+                    {"model_id": r.get("model_id"), "status": r.get("status"),
+                     "npu_usage": r.get("npu_usage"),
+                     "runnable": r.get("runnable")}
+                    for r in rows
+                    if r.get("model_id")
+                    and r.get("status") in ("downloaded", "running")
+                    # A model the box's operating system cannot run is
+                    # not a choice.
+                    and r.get("model_id") not in declared
+                    # And a model the catalogue has marked not-runnable is
+                    # not one to offer: the router will not pick it either,
+                    # so offering it is offering something that does not
+                    # work.
+                    and r.get("runnable") is not False
+                ]
+            state["available"] = available
+            if unavailable:
+                state["unavailable"] = unavailable
+            self._send(200, state)
             return
 
         if path == "/mesh/config/auto_restore":
@@ -2454,12 +2530,27 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
+        if path == "/mesh/config/keep_resident":
+            b = self._body()
+            if "target" not in b:
+                self._send(400, {"error": "target is required"})
+                return
+            if "models" not in b:
+                self._send(400, {"error": "models is required (a list, possibly empty)"})
+                return
+            result = m.set_keep_resident(str(b.get("target") or ""), b.get("models"))
+            self._send(200 if result.get("ok") else 400, result)
+            return
+
         if path == "/mesh/config/auto_restore":
             b = self._body()
             if "enabled" not in b:
                 self._send(400, {"error": "enabled is required (true or false)"})
                 return
-            result = m.set_auto_restore(bool(b.get("enabled")))
+            # NOT bool(...): `bool("false")` is True, and the string
+            # "false" is what a client that is careless sends. The mesh
+            # refuses anything that is not a real boolean.
+            result = m.set_auto_restore(b.get("enabled"))
             self._send(200 if result.get("ok") else 400, result)
             return
 
@@ -2698,6 +2789,24 @@ class Handler(BaseHTTPRequestHandler):
             agent = _caller_agent(self)
             result = m.chat(want, b, timeout=300)
             _record_usage(m, agent, want, result)
+            if result.get("loading"):
+                # The model is still loading on the appliance. That is not a
+                # broken gateway, and a bare 502 says it is - which sends
+                # the caller off to look for a fault that is not there.
+                # Name the model, name the box, say when to come back.
+                _retry = int(result.get("retry_after_s") or 20)
+                self._send(503, {
+                    "error": result.get("error") or "the model is still loading",
+                    "loading": True,
+                    "model": result.get("model"),
+                    "target": result.get("target"),
+                    "retry_after_s": _retry,
+                    "detail": result.get("detail"),
+                    "mesh_route": {"requested": want,
+                                   "loading_on": result.get("target"),
+                                   "model": result.get("model")},
+                }, headers={"Retry-After": str(_retry)})
+                return
             if not result.get("ok"):
                 status = result.get("status") or 502
                 payload = result.get("payload")

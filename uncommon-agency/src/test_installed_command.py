@@ -301,7 +301,11 @@ def test_issue_and_revoke_work_from_the_command(home):
 
     known = _python(_VERIFY_KEY, key, home=home)
     assert known.returncode == 0, known.stdout + known.stderr
-    assert json.loads(known.stdout) == {"agent": "coder-1", "scopes": ["route"]}
+    # A registry entry carries metadata now - what the agent IS, in the
+    # operator's terms (a cron job's id and name). It is empty for an
+    # agent that is not a job.
+    assert json.loads(known.stdout) == {"agent": "coder-1", "scopes": ["route"],
+                                        "metadata": {}}
 
     revoked = _run(home, "agent", "revoke", "coder-1")
     assert revoked.returncode == 0, revoked.stdout + revoked.stderr

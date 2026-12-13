@@ -145,6 +145,23 @@ AUTO_RESTORE_DEFAULT = True
 #: What `auto_restore` actually does, in ONE place, so the API, the panel
 #: and the doctor all say the same thing. A setting nobody can read the
 #: meaning of is a setting nobody can decide about.
+#: What `keep_resident` is, in ONE place, so the API, the panel and the
+#: doctor all say the same thing. It is the LIST half of the same feature
+#: whose SWITCH half is `auto_restore`: the switch says whether the
+#: appliance is re-loaded at all, and the list says which models.
+#:
+#: The two halves have to be read together, and that is why they live on
+#: one screen: a list with the switch off restores nothing, and an operator
+#: who cannot see that will conclude the feature is broken.
+KEEP_RESIDENT_DESCRIPTION = (
+    "The models each appliance should keep resident. A Tiiny unloads "
+    "everything on reboot, so with the restore switch on, these are "
+    "re-loaded when the gateway starts - and, once the restore is wired "
+    "to an appliance reboot, when the box comes back. Set a list here and "
+    "the switch on, and the estate brings those models back by itself. "
+    "Set the switch off and no list does anything."
+)
+
 AUTO_RESTORE_DESCRIPTION = (
     "Re-load the models each appliance is supposed to keep resident. "
     "A Tiiny unloads everything on reboot, so without this the routes 404 "
@@ -269,6 +286,11 @@ _SSL = _ssl_context()
 # reasons (chat_template_kwargs does not apply to it) and returns nothing
 # at max_tokens=64, but answers normally at 512. The Qwen family accepts
 # enable_thinking=false and never needs the extra room.
+#: How long a caller should wait before asking again when a model is
+#: still loading on an appliance. Loading a 48 GB model is measured in
+#: minutes, so the answer says "come back", not "give up".
+LOADING_RETRY_S = 20
+
 THINKING_BUDGET = 512
 
 def _thinking_starved(resp) -> bool:
@@ -511,6 +533,10 @@ def _norm_tiiny_store(payload, full: bool = False) -> list[dict]:
             "params": m.get("params"),
             "capabilities": m.get("capabilities") or [],
             "load_time": m.get("load_time"),
+            # The reasoning block, carried through so a client can ask
+            # the GATEWAY what a model honours instead of reading the
+            # appliance directly.
+            "thinking": m.get("thinking") if isinstance(m.get("thinking"), dict) else {},
         }
         if full:
             row.update({
@@ -929,6 +955,276 @@ class Mesh:
             return self.by_id[row["target"]], row["target_model_id"]
         return None, entry
 
+    def keep_resident_state(self) -> dict:
+        """The keep-resident feature whole: the switch AND the per-box lists.
+
+        They are one feature, so they are read together. A list with the
+        switch off restores nothing, and an operator who cannot see that
+        will conclude the feature is broken.
+        """
+        enabled = bool(self.raw.get("auto_restore", AUTO_RESTORE_DEFAULT))
+        targets: dict[str, dict] = {}
+        for t in self.targets:
+            if t.kind != "tiiny":
+                continue
+            targets[t.id] = {
+                "models": list(t.keep_resident),
+                "note": t.note,
+            }
+        if enabled:
+            effect = ("the gateway re-loads these models at startup: "
+                      + (", ".join(f"{k}: {', '.join(v['models'])}"
+                                   for k, v in targets.items() if v["models"])
+                         or "no target has a keep_resident model yet"))
+        else:
+            effect = ("the restore switch is OFF, so nothing is re-loaded; "
+                      "the lists below are what WOULD be re-loaded")
+        return {
+            "enabled": enabled,
+            "switch": "auto_restore",
+            "targets": targets,
+            "description": KEEP_RESIDENT_DESCRIPTION,
+            "effect": effect,
+        }
+
+    def _sibling_config(self) -> Path | None:
+        """The other estate config on this machine, if there is one.
+
+        Two gateways serve this estate: the loopback one on
+        `config.json` and the LAN one on `config-lan.json`. They are two
+        files holding the same estate, and a setting written in one
+        panel and not the other means **the panel answers differently
+        depending on which address you opened** - which is the worst kind
+        of disagreement, because both answers look right.
+
+        So a mesh-level variable - the switch, a keep-resident list - is
+        written to BOTH, and the answer names the files it touched.
+        """
+        p = Path(self.config_path).expanduser()
+        if p.name == "config.json":
+            sib = p.with_name("config-lan.json")
+        elif p.name == "config-lan.json":
+            sib = p.with_name("config.json")
+        else:
+            return None
+        return sib if sib.exists() and sib != p else None
+
+    def _write_sibling(self, mutate) -> list[str]:
+        """Apply the same change to the sibling config. Returns the files written."""
+        sib = self._sibling_config()
+        if sib is None:
+            return []
+        try:
+            raw = json.loads(sib.read_text())
+        except Exception:
+            return []
+        try:
+            mutate(raw)
+        except Exception:
+            return []
+        try:
+            shutil.copy2(sib, sib.with_suffix(sib.suffix + ".bak"))
+            sib.write_text(json.dumps(raw, indent=2) + "\n")
+        except Exception:
+            return []
+        return [str(sib)]
+
+    def _keep_resident_check(self, target: Target, wanted: list[str]) -> dict:
+        """What this appliance can and cannot do with this list.
+
+        Three questions, and they are different questions:
+
+          * **Can the box run the model at all?** Its operating system may
+            not support it. That is a fact about the appliance, and a list
+            that can never restore is a broken setting - so it is refused.
+          * **Did the model run when it was tried?** The catalogue says
+            `runnable: false`. That is an observation, and one attempt is
+            not a verdict, so it is reported rather than refused.
+          * **Is the model even on the box?** It may have to be fetched,
+            and a 48 GB download is a surprise worth naming.
+
+        The capacity question is answered here too, before restore time:
+        the weights plus the cache headroom have to fit, or the restore
+        will skip what does not fit and the operator will only find out
+        from a failed restore.
+        """
+        unsupported: list[str] = []
+        not_runnable: list[str] = []
+        not_in_store: list[str] = []
+        weights = 0.0
+        known = False
+        # The unsupported check comes FIRST, and deliberately so: it is a
+        # fact the mesh already holds, and it must not depend on the
+        # appliance answering. A catalogue call that fails would
+        # otherwise swallow the one refusal that is certain.
+        declared = set(target.unsupported_models or [])
+        unsupported = [mid for mid in wanted if mid in declared]
+        checkable = [mid for mid in wanted if mid not in declared]
+        try:
+            store = catalogue(target)
+            rows = store.get("models") or []
+            by_id = {r.get("model_id"): r for r in rows}
+            for mid in checkable:
+                row = by_id.get(mid)
+                if row is None:
+                    not_in_store.append(mid)
+                    continue
+                known = True
+                if row.get("runnable") is False:
+                    not_runnable.append(mid)
+                try:
+                    weights += float(row.get("npu_usage") or 0)
+                except (TypeError, ValueError):
+                    pass
+        except Exception:
+            # The appliance cannot be asked right now. Say so; do not
+            # pretend the list was checked.
+            not_in_store = list(checkable)
+            known = False
+        needed = weights + CACHE_HEADROOM_PCT
+        return {
+            "unsupported": unsupported,
+            "not_runnable": not_runnable,
+            "not_in_the_store": not_in_store,
+            "capacity": {
+                "weights_pct": round(weights, 1),
+                "headroom_pct": CACHE_HEADROOM_PCT,
+                "needed_pct": round(needed, 1),
+                "fits": known and needed <= 100.0,
+                "known": known,
+                "detail": ("the weights are %.0f%% of the NPU and the caches "
+                           "need %.0f%% more, so this list needs %.0f%% of a "
+                           "pool that has 100%%"
+                           % (weights, CACHE_HEADROOM_PCT, needed)),
+            },
+        }
+
+    def set_keep_resident(self, target_id: str, models: list[str]) -> dict:
+        """Set the models one appliance keeps resident.
+
+        A narrow write, on purpose: the panel changes ONE box's list, and a
+        whole-config write for that would be a foot-gun - every other key
+        would have to be sent back perfectly or it would be lost. So this
+        rewrites the one target's list in the config file and leaves
+        everything else exactly as it was.
+
+        The model is checked against the appliance's own catalogue, and a
+        model the box does not have is reported rather than refused: the
+        restore may well be able to download it, and the restore path
+        reports per model anyway. But the operator is told, because a
+        keep_resident model that has to be fetched is a 48 GB surprise.
+        """
+        tid = str(target_id or "").strip()
+        if not tid:
+            return {"ok": False, "error": "target is required"}
+        target = self.by_id.get(tid)
+        if target is None:
+            return {"ok": False, "error": f"no target named {tid!r}"}
+        if target.kind != "tiiny":
+            return {"ok": False,
+                    "error": f"{tid} is not an appliance; only an appliance keeps models resident"}
+        if not isinstance(models, list):
+            return {"ok": False, "error": "models must be a list"}
+        wanted: list[str] = []
+        for m in models:
+            if not isinstance(m, str) or not m.strip():
+                return {"ok": False, "error": "each model must be a non-empty string"}
+            mid = m.strip()
+            if mid not in wanted:
+                wanted.append(mid)
+
+        # Checked BEFORE the write, not after it. A model the appliance
+        # can never run is refused outright, because a keep_resident list
+        # that can never restore is a setting that only ever fails, and
+        # the operator would find out from a failed restore at 3am.
+        check = self._keep_resident_check(target, wanted)
+        if check["unsupported"]:
+            return {"ok": False,
+                    "error": ("%s cannot run on %s: this appliance's operating "
+                              "system does not support it"
+                              % (", ".join(check["unsupported"]), tid)),
+                    "unsupported": check["unsupported"],
+                    "state": self.keep_resident_state()}
+
+        p = Path(self.config_path).expanduser()
+        try:
+            raw = json.loads(p.read_text())
+        except Exception as e:
+            return {"ok": False, "error": f"cannot read {p}: {e}"}
+        targets = raw.get("targets")
+        if not isinstance(targets, dict) or tid not in targets:
+            return {"ok": False, "error": f"no target named {tid!r} in the config"}
+        spec = dict(targets[tid])
+        spec["keep_resident"] = wanted
+        targets[tid] = spec
+        raw["targets"] = targets
+        try:
+            backup = p.with_suffix(p.suffix + ".bak")
+            shutil.copy2(p, backup)
+            p.write_text(json.dumps(raw, indent=2) + "\n")
+        except Exception as e:
+            return {"ok": False, "error": f"cannot write {p}: {e}"}
+        self.raw = raw
+        # adopt it, so the next request uses what was just saved
+        rebuilt = []
+        for name, sp in (raw.get("targets") or {}).items():
+            sp = dict(sp); sp["id"] = name
+            try:
+                rebuilt.append(Target(**sp))
+            except Exception:
+                pass
+        self.targets = rebuilt
+        self.by_id = {t.id: t for t in rebuilt}
+
+        written = [str(p)] + self._write_sibling(
+            lambda doc: (doc.setdefault("targets", {}).setdefault(tid, {})
+                         .__setitem__("keep_resident", wanted)))
+
+        # What was warned about, said plainly. The write HAPPENED - the
+        # operator asked for it - but the warnings travel with the answer,
+        # so the panel can show them instead of leaving the first signal
+        # to a failed restore.
+        warnings: list[str] = []
+        if check["not_in_the_store"]:
+            warnings.append(
+                "not on the box yet: %s - the restore will have to download "
+                "it first" % (", ".join(check["not_in_the_store"])))
+        if check["not_runnable"]:
+            warnings.append(
+                "refused when last tried on %s: %s - it may work now, but "
+                "the appliance has said no before"
+                % (tid, ", ".join(check["not_runnable"])))
+        cap = check["capacity"]
+        if cap["known"] and not cap["fits"]:
+            warnings.append(
+                "the list does not fit: %s - the restore will skip what "
+                "does not fit" % cap["detail"])
+        if not cap["known"]:
+            warnings.append(
+                "the appliance could not be asked about capacity, so this "
+                "list is saved unverified")
+
+        confirmed = [m for m in wanted
+                     if m not in check["not_in_the_store"]
+                     and m not in check["not_runnable"]
+                     and m not in check["unsupported"]]
+
+        return {
+            "ok": True,
+            "target": tid,
+            "written": written,
+            "keep_resident": wanted,
+            "confirmed": confirmed,
+            "not_in_the_store": check["not_in_the_store"],
+            "not_runnable": check["not_runnable"],
+            "capacity": cap,
+            "warnings": warnings,
+            "state": self.keep_resident_state(),
+            "note": ("the restore switch is OFF, so this list does nothing "
+                     "until it is on" if not self.raw.get("auto_restore", AUTO_RESTORE_DEFAULT)
+                     else ""),
+        }
+
     def save_config(self, doc: dict) -> dict:
         """Write a whole new config, validated first.
 
@@ -1082,20 +1378,30 @@ class Mesh:
             "effect": effect,
         }
 
-    def set_auto_restore(self, enabled: bool) -> dict:
+    def set_auto_restore(self, enabled) -> dict:
         """Write `auto_restore` back to the config file, in place.
 
         The config is the user's: a change made in the panel has to survive
         a restart, and every other key has to come through untouched. The
         file is backed up first, because the one thing worse than a wrong
         setting is a config that cannot be parsed.
+
+        `enabled` must be a real boolean. `bool("false")` is True, so a
+        client that sent the STRING "false" would turn the restore ON when
+        it meant to turn it off - and the switch decides whether the
+        estate re-loads itself after a reboot. A value that is not a
+        boolean is refused rather than guessed at.
         """
+        if not isinstance(enabled, bool):
+            return {"ok": False,
+                    "error": "auto_restore must be true or false, not %r"
+                             % (enabled,)}
         p = Path(self.config_path).expanduser()
         try:
             raw = json.loads(p.read_text())
         except Exception as e:
             return {"ok": False, "error": f"cannot read {p}: {e}"}
-        raw["auto_restore"] = bool(enabled)
+        raw["auto_restore"] = enabled
         try:
             backup = p.with_suffix(p.suffix + ".bak")
             shutil.copy2(p, backup)
@@ -1103,7 +1409,10 @@ class Mesh:
         except Exception as e:
             return {"ok": False, "error": f"cannot write {p}: {e}"}
         self.raw = raw
-        return {"ok": True, "auto_restore": self.auto_restore_state()}
+        written = [str(p)] + self._write_sibling(
+            lambda doc: doc.__setitem__("auto_restore", enabled))
+        return {"ok": True, "auto_restore": self.auto_restore_state(),
+                "written": written}
 
     def set_policy(self, capability: str, primary=None, secondary=None) -> dict:
         """Write the policy back to the config file.
@@ -1253,6 +1562,7 @@ class Mesh:
                 row["mesh_id"] = f"{t.id}/{m['model_id']}"
                 row["capabilities"] = self._capabilities_for(m, t)
                 row["routable"] = self._routable(t, row)
+                row["runnable"] = self._runnable(t, row)
                 rows.append(row)
         self._catalogue_cache = (now, list(rows))
         return rows
@@ -1418,6 +1728,30 @@ class Mesh:
             return row.get("status") in ("running", "downloaded")
         return row.get("status") == "available"
 
+    def _runnable(self, target: "Target", row: dict) -> bool | None:
+        """The runnable tri-state for one catalogue row.
+
+        * ``True``  - running here. Proven.
+        * ``False`` - declared unsupported, refused by the appliance
+          before, or not on the box at all. It cannot run here now,
+          and the row says so rather than staying silent: silence
+          reads as "nobody said no", and the rows that used to be
+          silent were exactly the ones this field exists for.
+        * ``None``  - on disk, or listed by a non-appliance target, and
+          never proven here. Unknown - never started. A candidate,
+          not a capability.
+        """
+        status = (row.get("status") or "").lower()
+        if status == "running":
+            return True
+        if target.unsupported_models and row.get("model_id") in target.unsupported_models:
+            return False
+        if (target.id, row.get("model_id", "")) in self.failed_starts:
+            return False
+        if status in ("downloaded", "pending", "loading", "available"):
+            return None
+        return False
+
     def chat_catalogue(self) -> list[dict]:
         """The models a chat client can actually use.
 
@@ -1426,31 +1760,19 @@ class Mesh:
         hard error. The full catalogue, with every capability, is served
         separately at /mesh/catalogue.
 
-        Each row carries a `runnable` tri-state:
-          - true   : the model is running on this box. Proven.
-          - false  : the target declares it unsupported or the mesh has
-                     seen a refusal. Will not run here.
-          - null   : on disk, never started, not known to be bad.
-                     UNKNOWN — a candidate, not a capability.
+        Each row carries the same `runnable` tri-state as the full
+        catalogue (see `_runnable`): true is proven, false will not run
+        here, null is unknown - never started.
         """
         rows = []
         for r in self.catalogue():
             if not r.get("routable"):
                 continue
-            target = self.by_id.get(r.get("target", ""))
-            if target is None:
-                rows.append(r)
-                continue
-            status = r.get("status", "")
-            if status == "running":
-                r["runnable"] = True
-            elif target.unsupported_models and r.get("model_id") in target.unsupported_models:
-                r["runnable"] = False
-            elif (target.id, r.get("model_id", "")) in self.failed_starts:
-                r["runnable"] = False
-            else:
-                r["runnable"] = None
-            rows.append(r)
+            row = dict(r)
+            target = self.by_id.get(row.get("target", ""))
+            if target is not None:
+                row["runnable"] = self._runnable(target, row)
+            rows.append(row)
         return rows
 
     def by_capability(self, capability: str) -> list[dict]:
@@ -1678,6 +2000,19 @@ class Mesh:
         if ok:
             status = self.wait_resident(target.id, model, wait_s=180)
             ok = status == "running"
+            if not ok:
+                # The appliance ACCEPTED the start and the model has not
+                # become resident yet. That is not a failure and it is not
+                # a refusal - it is a model that is still loading. The
+                # difference matters: a refusal means "this will never
+                # work here", and a load in progress means "ask again in
+                # a minute". Collapsing the two into one error is what
+                # turns a two-minute wait into a lost job.
+                return {"needed": True, "was_resident": was, "ok": False,
+                        "loading": True, "status": "loading",
+                        "model": model, "target": target.id,
+                        "retry_after_s": LOADING_RETRY_S,
+                        "error": f"{model} is still loading on {target.id}"}
         return {"needed": True, "was_resident": was, "ok": ok,
                 "status": r.get("status"), "model": model, "target": target.id}
 
@@ -1868,6 +2203,17 @@ class Mesh:
                         last = {"ok": False,
                                 "error": f"could not load {upstream} on {target.id}",
                                 "detail": b.get("error"), "target": target.id}
+                        if b.get("loading"):
+                            # Keep the distinction all the way out. A model
+                            # that is loading is a model that will be there
+                            # shortly; the caller is told to come back
+                            # rather than given a dead end.
+                            last.update({
+                                "loading": True, "status": 503,
+                                "model": upstream,
+                                "retry_after_s": b.get("retry_after_s", LOADING_RETRY_S),
+                                "error": b.get("error"),
+                            })
                         continue
                     if b.get("needed"):
                         borrowed = b

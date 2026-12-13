@@ -3482,3 +3482,58 @@ input.control[type="password"] {
   max-width: 78ch;
 }
 .opt-desc strong { color: var(--tm-fg, #e9edf7); font-weight: 600; }
+
+/* The keep-resident lists. One row per appliance: what it keeps, and what
+   it could keep. */
+.kr-list { display: flex; flex-direction: column; gap: 10px; flex: 1 1 100%; }
+.kr-box {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: var(--tm-surface-2, #161b28);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: 6px; padding: 8px 12px;
+}
+.kr-box-name { font-size: var(--tm-step--2); font-weight: 600; color: var(--tm-fg, #e9edf7); }
+.kr-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: var(--tm-surface, #111623);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: 999px; padding: 2px 8px;
+  font-size: var(--tm-step--2); color: var(--tm-muted, #98a3b8);
+}
+.kr-chip button {
+  background: none; border: none; cursor: pointer; padding: 0;
+  color: var(--tm-muted, #98a3b8); font-size: 13px; line-height: 1;
+}
+.kr-chip button:hover { color: var(--tm-fg, #e9edf7); }
+.kr-add { display: inline-flex; align-items: center; gap: 6px; }
+.kr-add select {
+  background: var(--tm-surface, #111623); color: var(--tm-fg, #e9edf7);
+  border: 1px solid var(--tm-border, #212a3c); border-radius: 6px;
+  padding: 4px 8px; font-size: var(--tm-step--2);
+}
+.kr-btn {
+  background: var(--tm-accent, #38bdf8); color: #0b101b; border: none;
+  border-radius: 6px; padding: 4px 12px; cursor: pointer;
+  font-size: var(--tm-step--2); font-weight: 650;
+}
+.kr-note { font-size: var(--tm-step--2); color: var(--tm-muted, #98a3b8); }
+
+/* The warn-and-save contract, shown unmistakably.
+   A keep-resident list that is saved but cannot restore is a setting
+   that only fails later, so the warning is loud and it is not a
+   footnote. */
+.kr-warn {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #b8860b;
+  border-left-width: 4px;
+  border-radius: 6px;
+  background: rgba(184, 134, 11, 0.14);
+  color: var(--tm-fg, inherit);
+  font-size: var(--tm-step--2);
+  line-height: 1.5;
+}
+.kr-warn[hidden] { display: none; }
+.kr-warn ul { margin: 4px 0 0; padding-left: 1.2rem; }
+.kr-warn li { margin: 2px 0; }
+.kr-warn .kr-warn-head { font-weight: 600; display: block; margin-bottom: 2px; }

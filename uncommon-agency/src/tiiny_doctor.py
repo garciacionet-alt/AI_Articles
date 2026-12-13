@@ -233,8 +233,38 @@ def _print_target_table(mesh: "M.Mesh", local: list[dict]) -> None:
     # API serve - not a paraphrase that can drift away from them.
     print("      %s" % _state["description"])
     print("      right now: %s" % _state["effect"])
+    _kr = mesh.keep_resident_state()
     print("      targets with a keep_resident model: %s"
           % (", ".join(_state["targets"]) if _state["targets"] else "none"))
+    for _tid, _row in sorted((_kr.get("targets") or {}).items()):
+        _models = _row.get("models") or []
+        print("        %-12s %s" % (_tid, ", ".join(_models) or "(none)"))
+        # Every model named, with what the appliance actually says about
+        # it. A keep-resident list that cannot restore is a setting that
+        # only ever fails, and the doctor is where that has to be
+        # visible - not at 3am when the restore does not come back.
+        for _mid in _models:
+            _where, _why = "", ""
+            try:
+                _tg = mesh.by_id.get(_tid)
+                if _tg is not None and _mid in (_tg.unsupported_models or []):
+                    _why = "CANNOT RUN HERE (the appliance's OS does not support it)"
+                else:
+                    _rows = M.catalogue(_tg).get("models") or []
+                    _r = next((x for x in _rows if x.get("model_id") == _mid), None)
+                    if _r is None:
+                        _why = "NOT ON THE BOX (the restore would have to download it)"
+                    elif _r.get("runnable") is False:
+                        _why = "refused when last tried (the appliance said no)"
+                    elif _r.get("status") == "downloaded":
+                        _why = "on the box, not yet proven"
+                    elif _r.get("status") == "running":
+                        _why = "running now"
+                    else:
+                        _why = "status: %s" % _r.get("status")
+            except Exception as e:
+                _why = "could not be checked (%s)" % str(e)[:60]
+            print("          %-40s %s" % (_mid[:40], _why))
     print("      default is %s; change it in the panel under Routing policy,"
           % ("on" if _state["default"] else "off"))
     print("      or set \"auto_restore\" in the config file.")
@@ -295,6 +325,30 @@ def _print_capabilities(report: list[dict]) -> bool:
             broken.append(row)
             print(f"  {row['capability']:12s} -> {'-':12s} BROKEN: {row['problem']}")
     return not broken
+
+
+def _row_runnable(mesh, target, row):
+    """The catalogue's tri-state for a row, derived only if it is absent.
+
+    The catalogue publishes ``runnable`` on every row; the doctor prints
+    that answer rather than keeping a second opinion. The fallback is
+    for a catalogue that predates the field, and it uses the mesh's own
+    rule where one is available.
+    """
+    if "runnable" in row:
+        return row["runnable"]
+    rule = getattr(mesh, "_runnable", None)
+    if rule is not None:
+        try:
+            return rule(target, row)
+        except Exception:
+            pass
+    status = (row.get("status") or "").lower()
+    if status == "running":
+        return True
+    if row.get("model_id") in (getattr(target, "unsupported_models", None) or []):
+        return False
+    return None if status in ("downloaded", "pending", "loading", "available") else False
 
 
 def _runnable_report(mesh) -> list[dict]:
@@ -413,6 +467,15 @@ def _runnable_report(mesh) -> list[dict]:
             "proven": sorted(running),
             "unknown": sorted(downloaded),
             "declared_unsupported": sorted(declared),
+            # Every model, with the tri-state the catalogue published.
+            # The summary counts above are not a substitute: an operator
+            # deciding about one model needs that model's answer.
+            "models": [
+                {"model_id": row.get("model_id") or "",
+                 "status": (row.get("status") or "").lower(),
+                 "runnable": _row_runnable(mesh, target, row)}
+                for row in sorted(entries, key=lambda r: r.get("model_id") or "")
+            ],
             "keep_resident": sorted(keep),
             "weights_pct": round(weights_pct, 1),
             "free_pct": round(free_pct, 1),
@@ -518,6 +581,17 @@ def _print_runnable(rows: list[dict]) -> bool:
         if unsupported:
             print("    CANNOT RUN HERE (this appliance's OS does not support "
                   "it): %s" % ", ".join(unsupported))
+        for model in row.get("models") or []:
+            runnable = model.get("runnable")
+            if runnable is True:
+                state = "runnable: true"
+            elif runnable is False:
+                state = "runnable: false"
+            else:
+                # No tick for null: unknown is not a promise.
+                state = "runnable: null — unknown — never started"
+            print("      %s — %s (%s)" % (model.get("model_id"), state,
+                                          model.get("status") or "unknown"))
         print("    NPU: %s%% in weights, %s%% free (floor %s%%) - pairing: %s"
               % (row.get("weights_pct"), row.get("free_pct"),
                  row.get("headroom_pct"), row.get("pairing")))

@@ -18,6 +18,8 @@ JSON object per line, because a log that can be rewritten is not a log.
 This module is standard library only, like the rest of the mesh.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import secrets
@@ -155,7 +157,7 @@ def fingerprint(key: str) -> str:
 
 def issue(agent_id: str, owner: str = "",
           scopes=("route", "read"), model_preferences=None,
-          display_name: str = "") -> dict:
+          display_name: str = "", metadata: dict | None = None) -> dict:
     """Issue a key to an agent.
 
     The key is shown once and never stored in the clear: what is kept
@@ -189,12 +191,17 @@ def issue(agent_id: str, owner: str = "",
             "revoked_at": None,
             "scopes": list(scopes),
             "model_preferences": list(model_preferences) if model_preferences else [],
+            # What this agent IS, in the operator's terms: a cron job's id
+            # and name, so the ledger can name the job without guessing
+            # from a string.
+            "metadata": dict(metadata) if metadata else {},
             "usage": [],
         }
         data["agents"].append(row)
         save(data)
     return {"id": agent_id, "display_name": row["display_name"],
             "key": plain, "scopes": list(scopes),
+            "metadata": dict(row["metadata"]),
             "fingerprint": row["fingerprint"]}
 
 
@@ -210,8 +217,9 @@ def resolve_agent(presented_key: str = "", asserted_name: str = "") -> dict:
         who = verify(presented_key)
         if who["agent"]:
             return {"agent": who["agent"], "scopes": who["scopes"],
+                    "metadata": who.get("metadata") or {},
                     "registered": True}
-    return {"agent": "unattributed", "scopes": [],
+    return {"agent": "unattributed", "scopes": [], "metadata": {},
             "registered": False}
 
 
@@ -233,8 +241,44 @@ def verify(key: str) -> dict:
             row["last_seen"] = time.time()
             save(data)
             return {"agent": row.get("id") or "?",
-                    "scopes": list(row.get("scopes") or [])}
+                    "scopes": list(row.get("scopes") or []),
+                    "metadata": dict(row.get("metadata") or {})}
     return {"agent": "", "scopes": []}
+
+
+def metadata_for(agent_id: str) -> dict:
+    """What an agent is, with the agent-id fallback.
+
+    The contract with the ledger: a scheduled job is identified by the
+    agent id ``cron:<job-id>`` and carries ``{kind: "cron", job_id,
+    job_name}`` in its metadata. The ledger lifts the job id and the job
+    name from the metadata; when there is no metadata - a row that
+    predates it - it falls back to parsing the agent id, so the job is
+    still named instead of coming out as "unattributed".
+
+    Returns ``{"kind", "job_id", "job_name"}`` with whatever could be
+    determined. Never raises: an unknown agent is an empty answer.
+    """
+    meta: dict = {}
+    try:
+        with _STORE_LOCK:
+            data = load()
+            for row in data.get("agents", []):
+                if row.get("id") == agent_id and not row.get("revoked"):
+                    meta = dict(row.get("metadata") or {})
+                    break
+    except Exception:
+        meta = {}
+    kind = str(meta.get("kind") or "")
+    job_id = str(meta.get("job_id") or "")
+    job_name = str(meta.get("job_name") or "")
+    if not job_id and agent_id.startswith("cron:"):
+        job_id = agent_id.split(":", 1)[1]
+        kind = kind or "cron"
+    if not kind and job_id:
+        kind = "cron"
+    return {"kind": kind, "job_id": job_id, "job_name": job_name,
+            "agent_id": agent_id}
 
 
 def revoke(agent_id: str) -> dict:
