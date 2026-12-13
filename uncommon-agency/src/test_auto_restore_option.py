@@ -225,3 +225,56 @@ def test_the_example_config_documents_it():
     comment = "\n".join(flat)
     assert "auto_restore" in comment
     assert "keep_resident" in comment, "the description must point at what it restores"
+
+
+# --- the two drifts Pax found on Dec 12 (15:08) ---------------------------
+
+def test_the_doctor_prints_the_description_and_not_a_second_wording():
+    """Pax's point: the doctor printed `effect`, which is a second, separately
+    worded string. So the description was one string for the API and the
+    panel, and a paraphrase for the doctor - and the doctor is where an
+    operator deciding about the switch actually reads it.
+
+    So the doctor has to print THE description. Not a second phrasing of it.
+    """
+    src = (Path(__file__).resolve().parent / "tiiny_doctor.py").read_text()
+    assert '"description"' in src, "the doctor never prints the description"
+    assert '_state["description"]' in src, "the doctor prints something else"
+    # and it must not be the only place the description lives: the mesh
+    # module is the single source.
+    mesh_src = (Path(__file__).resolve().parent / "mesh.py").read_text()
+    assert "AUTO_RESTORE_DESCRIPTION" in mesh_src
+
+
+def test_the_example_config_does_not_promise_more_than_the_product_keeps():
+    """Pax's second point: the example config said the routes answer again
+    "after a power cut or a restart" and never mentioned that a box
+    rebooting while the gateway stays up is not covered. A reader of the
+    example config was getting a broader promise than the product keeps.
+    """
+    import json as _json
+    doc = _json.loads(
+        (Path(__file__).resolve().parent / "config.example.json").read_text())
+    flat = []
+
+    def _walk(node):
+        if isinstance(node, str):
+            flat.append(node)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                _walk(item)
+
+    _walk(doc.get("_comment") or [])
+    comment = "\n".join(flat)
+    assert "after a power cut" not in comment, "the example config overpromises"
+    assert "does NOT do yet" in comment, "the example config must state the limitation"
+    assert "keep_resident" in comment
+
+
+def test_the_limitation_is_in_the_description_itself():
+    """The one string the panel, the API and the doctor all serve has to
+    carry the limitation - because it is the one place a reader is
+    guaranteed to meet it."""
+    d = M.AUTO_RESTORE_DESCRIPTION.lower()
+    assert "does not yet restore" in d, M.AUTO_RESTORE_DESCRIPTION
+    assert "gateway stays up" in d, M.AUTO_RESTORE_DESCRIPTION

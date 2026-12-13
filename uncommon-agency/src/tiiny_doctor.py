@@ -227,7 +227,12 @@ def _print_target_table(mesh: "M.Mesh", local: list[dict]) -> None:
     # see it and read what it does without opening the config file.
     _state = mesh.auto_restore_state()
     print("  auto_restore: %s" % ("ON " if _state["enabled"] else "off"))
-    print("      %s" % _state["effect"])
+    # The DESCRIPTION, not a second wording of it. Pax's point (15:08):
+    # the doctor is where an operator deciding about this switch will
+    # actually read it, so it has to be the same string the panel and the
+    # API serve - not a paraphrase that can drift away from them.
+    print("      %s" % _state["description"])
+    print("      right now: %s" % _state["effect"])
     print("      targets with a keep_resident model: %s"
           % (", ".join(_state["targets"]) if _state["targets"] else "none"))
     print("      default is %s; change it in the panel under Routing policy,"
