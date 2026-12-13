@@ -2086,7 +2086,9 @@ class Mesh:
                             "error": ("%s does not fit on %s with the cache "
                                       "headroom: %s. Blocked by %s."
                                       % (model, target.id, plan.reason,
-                                         "; ".join("%s (%s)" % (b["model"], b["why"])
+                                         "; ".join("%s (%s)" % (b["model"],
+                                                               b.get("detail")
+                                                               or b.get("reason", ""))
                                                    for b in plan.blocked))),
                             "capacity": plan.as_dict(),
                             "blocked": list(plan.blocked),
@@ -2224,7 +2226,7 @@ class Mesh:
                 _TARGET_LOCKS[key] = lock
             return lock
 
-    def _active_models(self, target: Target) -> set[str]:
+    def _active_models(self, target: Target) -> set[str] | None:
         """The models with work in flight on the appliance.
 
         The appliance names its own occupants, and a model with an active
@@ -2232,14 +2234,20 @@ class Mesh:
         an appliance-internal task (a vault summary) is nobody's child
         and does not belong to us at all. Evicting one is how a box ends
         up serving somebody else's half-finished answer.
+
+        **None means the list could not be read**, which is NOT the same
+        as "nothing is running". An empty set is a fact; None is the
+        absence of one, and the plan has to fail closed on it — reading a
+        failed read as "no active work" is how a model with somebody's
+        answer half-finished gets evicted.
         """
         try:
             status, payload, _ = _request(
                 target.admin("/api/v1/npu/status"), target.key())
         except Exception:
-            return set()
+            return None
         if not (status and 200 <= status < 300 and isinstance(payload, dict)):
-            return set()
+            return None
         out: set[str] = set()
         for occ in payload.get("occupants") or []:
             if not isinstance(occ, dict):
@@ -2258,8 +2266,49 @@ class Mesh:
                     out.add(name)
         return out
 
-    def _reserved_models(self, target: Target) -> set[str]:
-        """The models on this appliance that another agent holds.
+    def _physical_free_pct(self, target: Target) -> float | None:
+        """The MEASURED free percent of the NPU pool, or None.
+
+        A different fact from the planner's arithmetic `free_pct`: this is
+        what the appliance says is free, and it includes the caches that
+        live outside the weights — which is the whole reason the floor
+        exists. It is a REPORTED number, not a decision input (the
+        decision is the weights plus the headroom), so a failure to read
+        it is not fatal.
+        """
+        try:
+            status, payload, _ = _request(
+                target.admin("/api/v1/npu/status"), target.key())
+        except Exception:
+            return None
+        if not (status and 200 <= status < 300 and isinstance(payload, dict)):
+            return None
+        npu = payload.get("npu")
+        if not isinstance(npu, dict):
+            npu = payload
+        for key in ("free_pct", "free_percent", "free"):
+            if npu.get(key) is not None:
+                try:
+                    return float(npu[key])
+                except (TypeError, ValueError):
+                    pass
+        used = npu.get("used_pct", npu.get("used", npu.get("used_percent")))
+        if used is not None:
+            try:
+                return 100.0 - float(used)
+            except (TypeError, ValueError):
+                return None
+        used_mb = npu.get("used_mb")
+        total_mb = npu.get("total_mb")
+        try:
+            if used_mb is not None and total_mb:
+                return 100.0 * (1.0 - float(used_mb) / float(total_mb))
+        except (TypeError, ValueError, ZeroDivisionError):
+            return None
+        return None
+
+    def _reserved_models(self, target: Target) -> set[str] | None:
+        """The models on this appliance that ANOTHER agent holds.
 
         A reservation protects a **BOX**, not a model: it says "do not
         load here, I am using it". So when the box is held by somebody
@@ -2268,20 +2317,33 @@ class Mesh:
         model-level field that may not exist - would make the check a
         no-op, and a no-op check is worse than none because it looks like
         one.
+
+        **Our own reservation does not block us.** The hold names an
+        owner, and the owner is us — so the box is ours to use, and a
+        request that holds the box would otherwise refuse to evict its
+        own model.
+
+        **None means the reservation store could not be read**, which is
+        not the same as "nothing is reserved". Same rule as the occupant
+        list: a failed read fails the plan closed.
         """
         try:
             import reservations
-            holds = reservations.for_device(target.id) or []
+            hold = reservations.for_device(target.id)
         except Exception:
+            return None
+        if not hold:
             return set()
-        if not holds:
+        owner = str((hold or {}).get("owner") or "")
+        if owner and owner == str(self.agent or ""):
+            # Our own hold. The box is ours to use.
             return set()
         try:
             store = catalogue(target)
             return {r.get("model_id") for r in (store.get("models") or [])
                     if r.get("status") == "running"}
         except Exception:
-            return set()
+            return None
 
     def _capacity_facts(self, target: Target) -> dict:
         """The facts the planner needs, read at the moment of the decision.
@@ -2292,17 +2354,35 @@ class Mesh:
         reservation store (what another agent holds). **A plan made
         against a stale reading is a plan against the wrong pool**, and
         the pool is what the whole feature is about.
+
+        **A fact that could not be read is a REFUSAL, not an empty
+        room.** It used to return empty facts on failure, which reads as
+        "nothing is resident, nothing is active, nothing is reserved" —
+        the most permissive reading there is, and the one that lets a
+        plan through exactly when the mesh knows least. So a failed read
+        is recorded and the planner refuses.
         """
         rows: dict = {}
+        errors: list[str] = []
         try:
             store = catalogue(target)
             rows = {r.get("model_id"): r for r in (store.get("models") or [])}
-        except Exception:
-            rows = {}
+        except Exception as exc:
+            errors.append("the catalogue (%s)" % str(exc)[:60])
+        active = self._active_models(target)
+        if active is None:
+            errors.append("the occupant list")
+            active = set()
+        reserved = self._reserved_models(target)
+        if reserved is None:
+            errors.append("the reservation store")
+            reserved = set()
         return {
             "rows": rows,
-            "active": self._active_models(target),
-            "reserved": self._reserved_models(target),
+            "active": active,
+            "reserved": reserved,
+            "error": "; ".join(errors),
+            "physical_free_pct": self._physical_free_pct(target),
         }
 
     def capacity_plan(self, target: Target, wanted,
@@ -2320,7 +2400,9 @@ class Mesh:
             active=facts.get("active") or set(),
             reserved=facts.get("reserved") or set(),
             headroom_pct=float(getattr(target, "cache_headroom_pct",
-                                       capacity.DEFAULT_HEADROOM_PCT) or 0.0))
+                                       capacity.DEFAULT_HEADROOM_PCT) or 0.0),
+            facts_error=facts.get("error") or "",
+            physical_free_pct=facts.get("physical_free_pct"))
 
     def _acquire_lease(self, target, model, caller):
         """Check whether an active lease already exists for (target, model, caller).
@@ -2873,7 +2955,9 @@ class Mesh:
                                       "be stopped: %s"
                                       % (model, target_id,
                                          ", ".join(b["model"] for b in _plan.blocked),
-                                         "; ".join("%s (%s)" % (b["model"], b["why"])
+                                         "; ".join("%s (%s)" % (b["model"],
+                                                               b.get("detail")
+                                                               or b.get("reason", ""))
                                                    for b in _plan.blocked))),
                             "capacity": _plan.as_dict(),
                             "blocked": list(_plan.blocked),

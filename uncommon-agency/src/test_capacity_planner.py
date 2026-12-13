@@ -81,7 +81,8 @@ def test_a_model_with_work_in_flight_is_never_evicted():
     assert p.can_proceed is False
     assert p.evict == []
     assert p.blocked and p.blocked[0]["model"] == Q4
-    assert "work in flight" in p.blocked[0]["why"]
+    assert p.blocked and p.blocked[0]["reason"] == "in_flight"
+    assert "work in flight" in p.blocked[0]["detail"]
 
 
 def test_a_model_another_agent_holds_is_never_evicted():
@@ -89,7 +90,8 @@ def test_a_model_another_agent_holds_is_never_evicted():
                       reserved={Q4}, headroom_pct=20)
     assert p.can_proceed is False
     assert p.evict == []
-    assert p.blocked and "another agent" in p.blocked[0]["why"]
+    assert p.blocked and p.blocked[0]["reason"] == "held_by_another_agent"
+    assert "another agent" in p.blocked[0]["detail"]
 
 
 def test_a_non_keep_model_is_evicted_before_a_keep_resident_one():
@@ -245,7 +247,8 @@ def test_a_direct_start_refuses_a_violation_by_default(tmp_path, monkeypatch):
     # 48 + 47 + 20 = 115
     assert out["capacity"]["needed_before_pct"] == 115
     assert out["capacity"]["weights_before_pct"] == 95
-    assert calls == [], "nothing was started"
+    assert not [c for c in calls if "/api/v1/models/" in str(c)], \
+        "nothing was started"
 
 
 def test_the_evict_path_is_explicit(tmp_path, monkeypatch):
@@ -258,15 +261,16 @@ def test_the_evict_path_is_explicit(tmp_path, monkeypatch):
         calls.append(a[0]) or (200, {"ok": True}, {})))
     out = m.lifecycle("tiiny-a", Q36, "start", evict=True)
     assert out["ok"] is True
-    assert calls, "the start went to the appliance"
+    # the model calls, not the reads the planner does to size the plan
+    model_calls = [c for c in calls if "/api/v1/models/" in str(c)]
+    assert model_calls, "the start went to the appliance"
     # and the model that had to make way ACTUALLY STOPPED. A flag that
     # only lifts the guard would let the co-load happen silently - the
     # exact thing the guard exists to prevent.
-    assert len(calls) >= 2, "the eviction has to happen, not just be permitted"
-    assert any(str(c).endswith("/stop") for c in calls), calls
-    assert calls[0].endswith("/stop"), \
+    assert len(model_calls) >= 2, "the eviction has to happen, not just be permitted"
+    assert model_calls[0].endswith("/stop"), \
         "the model that had to make way stops BEFORE the new one starts"
-    assert calls[-1].endswith("/start")
+    assert model_calls[-1].endswith("/start")
 
 
 # --- one planner, everywhere -----------------------------------------------
