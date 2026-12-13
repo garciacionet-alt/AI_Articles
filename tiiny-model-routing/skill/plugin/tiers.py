@@ -342,3 +342,79 @@ def pick_special_model(description: str, kind: str = "image") -> tuple[str, str]
     if default is None:
         raise KeyError(f"no default special model for kind {kind!r}")
     return default, "default — nothing more specific matched"
+
+
+#: VISION, in three use cases - and the third is a different KIND of model
+#: from the first two.
+#:
+#: From the author, 2026-12-12: "The router needs to understand three use cases
+#: for Vision. First is vision integrated with chat - where a user may drop
+#: a screenshot or a PDF into a chat. In that case, good enough is good
+#: enough. Second are specialty use cases, like OCR or Object
+#: identification. Third is language support. The second and third use
+#: cases are best served by discrete models that get loaded for that
+#: purpose. Vision integrated into Qwen 4 is mostly used for context in a
+#: chat."
+#:
+#: So the router has to tell these apart, because the ANSWER is different:
+#:
+#:   case 1  vision_context    the chat model. No load, no swap - the chat
+#:                             model is resident anyway, so its vision is
+#:                             free. "Good enough is good enough."
+#:   case 2  vision_specialty  a discrete image-to-text model, loaded for
+#:                             the job and released afterwards.
+#:   case 3  vision_language   a discrete model chosen for its language,
+#:                             loaded for the job and released afterwards.
+#:
+#: The specialists below are the discrete models. They are NOT resident by
+#: default: a specialist that sits in the pool holding memory it is not
+#: using is the contention the residency rule is about. Load it for the
+#: job, let it go when the job is done.
+#:
+#: NPU shares are the device's own numbers, read from
+#: `GET /api/v1/models/online_models` on tiiny-a, 2026-12-12.
+VISION_SPECIALISTS: dict[str, tuple[int, str, str, str]] = {
+    # --- case 2: specialty use cases ---
+    "PP-OCRv6-Small": (
+        0, "ocr", "the cheap one - reading text out of an image",
+        "Text extraction from a scan, a screenshot or a photo. It reports "
+        "0% of the NPU, so it can sit alongside the chat model without "
+        "contending for the pool at all - the easy case 2.",
+    ),
+    "PP-OCRv6-Medium": (
+        1, "ocr", "the accurate one - reading text out of an image",
+        "Same job as the small model, better on hard pages: dense tables, "
+        "small type, unusual layouts. 1% of the NPU.",
+    ),
+    "MiniCPM-OCR-1.0": (
+        4, "ocr", "a strong general OCR model",
+        "For pages the PP models struggle with - handwriting, mixed scripts, "
+        "photographed documents.",
+    ),
+    "GLM-OCR": (
+        4, "ocr", "document understanding, not just text",
+        "Reads the text AND the structure: tables, forms, key-value pairs.",
+    ),
+    "Unlimited-Ocr": (
+        7, "ocr", "many languages in one model",
+        "When the document's language is the hard part, not the text.",
+    ),
+    "Pp-Doc-Layout": (
+        20, "ocr", "where the blocks are - layout analysis",
+        "Tables, columns, figures, reading order. The companion to the OCR "
+        "models, not a replacement: OCR gives you the words, this gives you "
+        "the page.",
+    ),
+}
+
+#: Case 3 - language support - is DECLARED, not guessed. The appliance's
+#: catalogue says what a model IS, not what language it is good at, so the
+#: mapping from a language to its model lives in the mesh config, under
+#: "vision_language_models". The table here is the guidance for whoever
+#: fills that in.
+VISION_LANGUAGE_NOTE = (
+    "Case 3 is declared in the mesh config, not inferred: the catalogue "
+    "says what a model IS, not what language it is good at. Put the "
+    "language and its model in \"vision_language_models\" and the router "
+    "will load that model when a job asks for that language."
+)

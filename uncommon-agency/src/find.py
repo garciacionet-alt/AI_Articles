@@ -73,6 +73,33 @@ PHRASES: dict[str, tuple[str, ...]] = {
     "cut out": ("image_gen",),
     "turnaround": ("image_gen",),
     "character sheet": ("image_gen",),
+    # --- vision, in three use cases (the author, 2026-12-12) ---
+    #
+    # Case 1 - an image dropped into a chat. The CHAT model answers:
+    # "good enough is good enough", and it costs nothing because the chat
+    # model is resident anyway. These phrases are the case-1 intent.
+    "in this image": ("vision_context",),
+    "in this screenshot": ("vision_context",),
+    "in this picture": ("vision_context",),
+    "in this photo": ("vision_context",),
+    "in this pdf": ("vision_context",),
+    "in the image": ("vision_context",),
+    "in the screenshot": ("vision_context",),
+    "what is in this": ("vision_context",),
+    "what is in the": ("vision_context",),
+    "look at this": ("vision_context",),
+    "describe this image": ("vision_context",),
+    "describe this screenshot": ("vision_context",),
+    "summarize this image": ("vision_context",),
+    # Case 2 - the specialty work. A DISCRETE image-to-text model, loaded
+    # for the job. These phrases are the case-2 intent.
+    "read the text": ("vision_specialty",),
+    "extract the text": ("vision_specialty",),
+    "text off this": ("vision_specialty",),
+    "text from this": ("vision_specialty",),
+    "what does this say": ("vision_specialty",),
+    "identify the objects": ("vision_specialty",),
+    "object identification": ("vision_specialty",),
 }
 
 #: Single words that name a job, mapped onto the mesh's own capability
@@ -114,14 +141,24 @@ LEXICON: dict[str, tuple[str, ...]] = {
     "icon": ("image_gen",),
 
     # --- OCR / document reading ---
-    "ocr": ("ocr",),
-    "scan": ("ocr",),
-    "scanned": ("ocr",),
-    "screenshot": ("ocr",),
-    "receipt": ("ocr",),
-    "invoice": ("ocr",),
-    "form": ("ocr",),
-    "handwriting": ("ocr",),
+    "ocr": ("ocr", "vision_specialty"),
+    "scan": ("ocr", "vision_specialty"),
+    "scanned": ("ocr", "vision_specialty"),
+    # A screenshot is what a user DROPS INTO A CHAT - that is vision use
+    # case 1, and it is answered by the chat model that is resident
+    # already. It used to map to `ocr`, which sent every screenshot in a
+    # conversation to a specialist that has to be loaded first. The words
+    # that mean "read the text off it" are case 2 and say so.
+    "screenshot": ("vision_context",),
+    "screenshots": ("vision_context",),
+    "pdf": ("vision_context",),
+    "receipt": ("ocr", "vision_specialty"),
+    "invoice": ("ocr", "vision_specialty"),
+    "form": ("ocr", "vision_specialty"),
+    "handwriting": ("ocr", "vision_specialty"),
+    "identify": ("vision_specialty",),
+    "identification": ("vision_specialty",),
+    "objects": ("vision_specialty",),
     "transcribe": ("asr",),
     "transcription": ("asr",),
 
@@ -201,6 +238,11 @@ TYPE_FOR_CAP: dict[str, tuple[str, ...]] = {
     "embedding": ("text embedding",),
     "rerank": ("text reranking",),
     "classification": ("text classification",),
+    # Vision, in the three use cases. Cases 1 and 2 have a device type;
+    # case 3 does NOT - it is declared in the config, because the
+    # catalogue says what a model IS and not what language it is good at.
+    "vision_context": ("image-text-to-text",),
+    "vision_specialty": ("image-to-text",),
 }
 
 

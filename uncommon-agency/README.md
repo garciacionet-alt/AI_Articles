@@ -68,6 +68,30 @@ words that name the model, the box, and the box that can run it.
 
 Full story: [`docs/MODEL-RESIDENCY.md`](docs/MODEL-RESIDENCY.md).
 
+## Vision, in three use cases
+
+Vision is not one capability with one preferred model. It is three jobs,
+and the answer is different for each:
+
+| | the job | served by | loads a model? |
+|---|---|---|---|
+| **1** | a screenshot or a PDF dropped into a chat | the **chat model** — resident already | **no** |
+| **2** | OCR, object identification, document layout | a **discrete** image→text model | yes, for the job |
+| **3** | vision in a particular language or script | a **discrete** model chosen for that language | yes, for the job |
+
+Case 1 is not a separate model. It is the chat model doing what a chat
+model does, with an image attached — "good enough is good enough", at no
+cost, because the model is on the box already. Cases 2 and 3 are
+specialists: discrete models, loaded for the job and released afterwards,
+which is what the load-on-demand machinery is for.
+
+The appliance's own catalogue draws the line between cases 1 and 2 — a chat
+model that takes an image is one, a discrete image→text model is the other.
+Case 3 is declared, because the catalogue says what a model *is* and not
+what language it is good at.
+
+Full story: [`docs/VISION-USE-CASES.md`](docs/VISION-USE-CASES.md).
+
 ## Modules
 
 | Module | Does |

@@ -70,6 +70,25 @@
     "against 1024-dim vectors breaks silently if the route shifts to a",
     "384-dim model. Every embedding response carries its dimension.",
     "",
+    "",
+    "vision_language_models - the DECLARED language specialists (vision",
+    "use case 3).",
+    "",
+    "  Vision has three use cases and they are not the same job:",
+    "",
+    "    1. a screenshot or a PDF dropped into a chat - the chat model",
+    "       answers. Good enough is good enough, and it costs nothing",
+    "       because the chat model is resident anyway.",
+    "    2. specialty work - OCR, object identification, document layout.",
+    "       A discrete image-to-text model, loaded for the job.",
+    "    3. language support - vision in a particular language or script.",
+    "       A discrete model chosen for that language, loaded for the job.",
+    "",
+    "  Cases 1 and 2 come from the appliance's own catalogue. Case 3 cannot:",
+    "  the catalogue says what a model IS, not what language it is good at,",
+    "  so it is declared here. Name the language and the model that serves",
+    "  it, and the router will load that model when a job asks for it.",
+    "",
     "auto_restore - re-load the models each appliance should keep resident.",
     "",
     "  A Tiiny unloads everything on reboot. With this on, the gateway",
@@ -309,5 +328,9 @@
       }
     },
     "timeout": 300
+  },
+  "vision_language_models": {
+    "arabic": "trohrbaugh/Qwen3.8-27B-heretic-ara-Turbo",
+    "italian": "google/gemma-4-26B-A4B-it"
   }
 }

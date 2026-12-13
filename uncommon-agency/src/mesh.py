@@ -588,6 +588,51 @@ def _placement_rank(placement: dict) -> tuple:
 # from the device, and OGAD's own `kind` values. Keeping a copy here
 # means the mesh never publishes a model it cannot serve just because a
 # helper file is missing.
+#: The three VISION use cases, and the routing rule for each.
+#:
+#: From the author, 2026-12-12. This is the product's vision policy, and it
+#: supersedes any earlier idea of "vision" as one capability with one
+#: preferred model:
+#:
+#:   1. vision integrated with chat - a screenshot or a PDF dropped into a
+#:      chat. "Good enough is good enough." Served by the CHAT model, which
+#:      is resident anyway, so the cost is nothing and there is no swap.
+#:   2. specialty use cases - OCR, object identification, document layout.
+#:      Served by a DISCRETE image-to-text model, loaded for the job.
+#:   3. language support - vision in a particular language or script.
+#:      Served by a DISCRETE model chosen for that language, loaded for
+#:      the job.
+#:
+#: Cases 2 and 3 are "discrete models that get loaded for that purpose",
+#: which is what the load-on-demand and lease machinery exists for. Case 1
+#: rides along with the chat model, so it never contends for the pool.
+#:
+#: The names are the capabilities, so the router can be told which case a
+#: job is. See docs/VISION-USE-CASES.md.
+VISION_USE_CASES: dict[str, dict] = {
+    "vision_context": {
+        "number": 1,
+        "what": "an image dropped into a chat, for context",
+        "served_by": "the resident chat model",
+        "loads_a_model": False,
+        "requirement": "good enough is good enough",
+    },
+    "vision_specialty": {
+        "number": 2,
+        "what": "OCR, object identification, document layout",
+        "served_by": "a discrete image-to-text model",
+        "loads_a_model": True,
+        "requirement": "the right answer, not a good-enough one",
+    },
+    "vision_language": {
+        "number": 3,
+        "what": "vision in a particular language or script",
+        "served_by": "a discrete model chosen for that language",
+        "loads_a_model": True,
+        "requirement": "the language is the reason the model was chosen",
+    },
+}
+
 _FALLBACK_TIINY_TYPES = {
     "ASR": ["asr", "audio_understand"],
     "Image-Text-to-Text": ["chat", "vision"],
@@ -611,36 +656,68 @@ _FALLBACK_OGAD_KINDS = {
     "grounding_specialist": ["grounding"],
 }
 
+def _with_vision_use_case(caps: list[str], row: dict) -> list[str]:
+    """Tag a model with the vision use case it belongs to.
+
+    Cases 1 and 2 come from the device's own `type`, which already draws
+    the line the operator drew: a chat model that takes an image is case 1
+    (vision in a chat, where good enough is good enough), and a discrete
+    image-to-text model is case 2 (a specialist, loaded for the purpose).
+
+    Case 3 - language support - is NOT here. The catalogue says what a
+    model IS, not what language it is good at, and inferring that from a
+    model id is a guess. It is declared in the config instead.
+    """
+    if "vision" not in caps:
+        return caps
+    type_str = row.get("type") or ""
+    if type_str == "Image-Text-to-Text":
+        tag = "vision_context"
+    elif type_str == "Image-to-Text":
+        tag = "vision_specialty"
+    else:
+        return caps
+    if tag not in caps:
+        caps = list(caps) + [tag]
+    return caps
+
+
 def _classify(row: dict, target: "Target | None" = None) -> list[str]:
     """The capability list for one catalogue row.
 
     Prefers the device's own metadata. OGAD says what each model is in a
     `kind` field; a Tiiny says it in `type`. Only when the target says
     nothing does the id get a look, and only conservatively.
+
+    The three vision use cases are tagged HERE, because the device's own
+    `type` already draws the line between them: a chat model that takes an
+    image (`Image-Text-to-Text`) is case 1, and a discrete image-to-text
+    model (`Image-to-Text`) is case 2.
     """
     if CAP is not None:
         kind = row.get("kind") or ""
         if kind:
             caps = CAP.classify_ogad(kind, row.get("model_id", ""))
             if caps:
-                return caps
+                return _with_vision_use_case(caps, row)
         type_str = row.get("type") or ""
         if type_str:
             caps = CAP.classify_tiiny(type_str, row.get("capabilities") or [],
                                       row.get("model_id", ""))
             if caps:
-                return caps
+                return _with_vision_use_case(caps, row)
         # The target's declared capabilities describe the TARGET, not this
         # model - using them here would give every model on the target
         # the target's whole capability list. Classify the model instead.
-        return CAP.classify_generic(row.get("model_id", ""))
+        return _with_vision_use_case(
+            CAP.classify_generic(row.get("model_id", "")), row)
 
     kind = row.get("kind") or ""
     if kind in _FALLBACK_OGAD_KINDS:
-        return list(_FALLBACK_OGAD_KINDS[kind])
+        return _with_vision_use_case(list(_FALLBACK_OGAD_KINDS[kind]), row)
     type_str = row.get("type") or ""
     if type_str in _FALLBACK_TIINY_TYPES:
-        return list(_FALLBACK_TIINY_TYPES[type_str])
+        return _with_vision_use_case(list(_FALLBACK_TIINY_TYPES[type_str]), row)
     # a generic OpenAI target with no metadata: only guess from an id that
     # is unambiguous. Never guess chat from a name that says otherwise.
     mid = (row.get("model_id") or "").lower()
@@ -1108,6 +1185,40 @@ class Mesh:
         self._provider_cache[target_id] = (now, state)
         return state
 
+    def _capabilities_for(self, model: dict, target: Target) -> list[str]:
+        """A model's capabilities, plus the DECLARED vision language case.
+
+        Cases 1 and 2 of the vision policy come from the device's own
+        `type` and are added by `_classify`. Case 3 - language support -
+        cannot be: the catalogue says what a model IS, not what language it
+        is good at, and inferring that from a model id is a guess.
+
+        So it is declared, in the config:
+
+            "vision_language_models": {
+              "arabic":  "Qwen/Qwen3.8-27B-heretic-ara-Turbo",
+              "italian": "gemma/gemma-4-26B-A4B-it"
+            }
+
+        A declared language model is a model that was chosen for its
+        language, which is exactly the case-3 job: a specialist, loaded for
+        the purpose, not a resident chat model.
+        """
+        caps = _classify(model, target)
+        declared = self.raw.get("vision_language_models") or {}
+        if not declared:
+            return caps
+        mid = model.get("model_id") or ""
+        for language, chosen in declared.items():
+            if not chosen:
+                continue
+            if mid == chosen or mid.endswith("/" + chosen) or mid == str(chosen):
+                if "vision" in caps and "vision_language" not in caps:
+                    caps = list(caps) + ["vision_language"]
+                    caps.append("vision_language:" + str(language))
+                break
+        return caps
+
     def catalogue(self, full: bool = False, ttl: float = 20.0) -> list[dict]:
         """Every model every target can serve, one row each, target tagged.
 
@@ -1140,7 +1251,7 @@ class Mesh:
                 row["target_kind"] = t.kind
                 row["target_model_id"] = m["model_id"]
                 row["mesh_id"] = f"{t.id}/{m['model_id']}"
-                row["capabilities"] = _classify(m, t)
+                row["capabilities"] = self._capabilities_for(m, t)
                 row["routable"] = self._routable(t, row)
                 rows.append(row)
         self._catalogue_cache = (now, list(rows))
@@ -1203,6 +1314,18 @@ class Mesh:
 
         qterms = FIND.terms(query)
         hints = FIND.hints_for(query)
+        # Vision use case 3: a declared language implies the language
+        # specialist. The language NAMES come from the config, not from a
+        # hardcoded list - which languages the estate covers is a decision,
+        # not a constant, and it is the same declaration that tags the
+        # models.
+        for language in (self.raw.get("vision_language_models") or {}):
+            name = str(language or "").strip()
+            if name and name.lower() in (query or "").lower():
+                caps = list(hints.get(name) or [])
+                if "vision_language" not in caps:
+                    caps.append("vision_language")
+                hints[name] = caps
 
         rows = self.catalogue(full=True)
         storage = self.storage()
