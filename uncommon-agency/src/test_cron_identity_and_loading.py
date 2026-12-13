@@ -45,7 +45,6 @@ def _mesh(tmp_path, targets=None):
     m.defaults = {}
     m.disabled_targets = set()
     m.agent = ""
-    m.failed_starts = {}
     m._leases = {}
     m._default_lease = 300
     m._catalogue_cache = None

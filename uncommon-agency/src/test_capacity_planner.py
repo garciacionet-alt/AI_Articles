@@ -26,6 +26,7 @@ the restore, and in the doctor, and neither load path read it.
 """
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -146,7 +147,6 @@ def _mesh(tmp_path, rows, active=None, reserved=None):
     m.defaults = {}
     m.disabled_targets = set()
     m.agent = ""
-    m.failed_starts = {}
     m._leases = {}
     m._default_lease = 300
     m._catalogue_cache = None
@@ -362,7 +362,7 @@ def test_a_healthy_npu_is_not_refused(tmp_path, monkeypatch):
 
 
 def test_two_requests_cannot_share_one_boxes_session_cache(tmp_path, monkeypatch):
-    """ONE request per (box, model) for a big model.
+    """ONE request per box for a big model.
 
     The NPU holds the weights, the prompt cache and a KV session cache
     per request in flight. The 20% headroom is sized for ONE session's
@@ -376,15 +376,16 @@ def test_two_requests_cannot_share_one_boxes_session_cache(tmp_path, monkeypatch
     m, t, _cat = _mesh(tmp_path, _rows(resident=[Q4]))
     monkeypatch.setattr(M, "catalogue", lambda target: _cat(target))
     monkeypatch.setattr(M.Mesh, "_model_footprint", lambda self, target, model: 48.0)
+    claims = tmp_path / "claims"
+    monkeypatch.setattr(M, "_claims_dir", lambda: claims)
 
     held = []
     out = m.call_with_borrow(t, Q4, lambda: held.append("first") or "ok")
     assert out[0] == "ok"
 
     # the second request on the same box, while the first is in flight
-    M._INFLIGHT.clear()
     got = m._inflight_acquire(t, Q4)
-    assert got[0] is True
+    assert got[0] is True, "the first request gave its slot back"
     second = m.call_with_borrow(t, Q4, lambda: "should not run")
     assert second[0] is None, "the second request did not go out"
     refusal = second[1]
@@ -392,7 +393,60 @@ def test_two_requests_cannot_share_one_boxes_session_cache(tmp_path, monkeypatch
     assert refusal["retryable"] is True
     assert refusal["limit"] == 1
     assert "KV cache" in refusal["detail"] or "session" in refusal["detail"]
-    M._INFLIGHT.clear()
+
+
+def test_a_claim_is_a_file_so_two_PROCESSES_cannot_both_hold_the_box(tmp_path, monkeypatch):
+    """The loopback gateway and the LAN gateway are separate processes.
+
+    A counter in memory only ever knew about its own process, so each
+    gateway could admit the same constrained resource on its own. **The
+    claim is a file created with O_EXCL**, which is atomic across
+    processes.
+    """
+    m, t, _cat = _mesh(tmp_path, _rows(resident=[Q4]))
+    monkeypatch.setattr(M, "catalogue", lambda target: _cat(target))
+    monkeypatch.setattr(M.Mesh, "_model_footprint", lambda self, target, model: 48.0)
+    claims = tmp_path / "claims"
+    monkeypatch.setattr(M, "_claims_dir", lambda: claims)
+
+    ok, _count = m._inflight_acquire(t, Q4)
+    assert ok is True
+    key, _limit = m._inflight_slot(t, Q4)
+    name = "%s.0.claim" % M._safe_slot(key)
+
+    # a SEPARATE PROCESS tries to claim the same box
+    script = (
+        "import sys, os\n"
+        "d = sys.argv[1]\n"
+        "n = sys.argv[2]\n"
+        "try:\n"
+        "    fd = os.open(os.path.join(d, n), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)\n"
+        "    os.close(fd)\n"
+        "    print('ACQUIRED')\n"
+        "except FileExistsError:\n"
+        "    print('REFUSED')\n"
+    )
+    out = subprocess.run([sys.executable, "-c", script, str(claims), name],
+                         capture_output=True, text=True, timeout=60)
+    assert "REFUSED" in out.stdout, \
+        "another process was refused the claim: %r %r" % (out.stdout, out.stderr)
+
+
+def test_a_claim_left_by_a_dead_process_is_reclaimed(tmp_path, monkeypatch):
+    """A crash must not block a box for ever."""
+    m, t, _cat = _mesh(tmp_path, _rows(resident=[Q4]))
+    monkeypatch.setattr(M, "catalogue", lambda target: _cat(target))
+    monkeypatch.setattr(M.Mesh, "_model_footprint", lambda self, target, model: 48.0)
+    claims = tmp_path / "claims"
+    monkeypatch.setattr(M, "_claims_dir", lambda: claims)
+    claims.mkdir(parents=True, exist_ok=True)
+    stale = claims / "tiiny-a__large_.0.claim"
+    stale.write_text("1 0")
+    import os as _os
+    old = _os.utime(stale, (0, 0))     # a long-dead claim
+    assert M._claim_is_stale(stale)
+    ok, _count = m._inflight_acquire(t, Q4)
+    assert ok is True, "the stale claim was reclaimed"
 
 
 def test_the_claim_is_released_when_the_call_finishes(tmp_path, monkeypatch):
@@ -401,7 +455,8 @@ def test_the_claim_is_released_when_the_call_finishes(tmp_path, monkeypatch):
     m, t, _cat = _mesh(tmp_path, _rows(resident=[Q4]))
     monkeypatch.setattr(M, "catalogue", lambda target: _cat(target))
     monkeypatch.setattr(M.Mesh, "_model_footprint", lambda self, target, model: 48.0)
-    M._INFLIGHT.clear()
+    claims = tmp_path / "claims"
+    monkeypatch.setattr(M, "_claims_dir", lambda: claims)
 
     def _boom():
         raise RuntimeError("the call failed")
@@ -410,7 +465,8 @@ def test_the_claim_is_released_when_the_call_finishes(tmp_path, monkeypatch):
     except RuntimeError:
         pass
     key, _limit = m._inflight_slot(t, Q4)
-    assert key not in M._INFLIGHT, "the slot came back"
+    left = list(claims.glob("%s.*.claim" % M._safe_slot(key)))
+    assert not left, "the claim file came back: %s" % left
 
 
 # --- Pax's three eviction defects -----------------------------------------

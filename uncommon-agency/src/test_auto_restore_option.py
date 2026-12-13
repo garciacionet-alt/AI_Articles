@@ -76,7 +76,6 @@ def _mesh(tmp_path, auto_restore=None, keep_resident=None):
     m.policy = {}
     m.disabled_targets = set()
     m.agent = ""
-    m.failed_starts = {}
     m._leases = {}
     m._default_lease = 300
     return m, p

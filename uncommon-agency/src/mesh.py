@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -64,6 +65,122 @@ _FAILED_STARTS_GUARD = threading.Lock()
 # closes that.
 _INFLIGHT: dict = {}
 _INFLIGHT_GUARD = threading.Lock()
+
+# **The claim file this PROCESS took, per slot.** The file is the
+# authority across processes; this map says which file is OURS, so a
+# release never removes another process's claim.
+_MY_CLAIMS: dict = {}
+
+#: A claim older than this belongs to a process that died. The request
+#: timeout is 300s, so a claim that is still here after ten minutes is
+#: not a live request.
+_CLAIM_STALE_S = 600.0
+
+#: How often a held claim is touched. Well inside the stale window, so
+#: a live request never loses its claim.
+_HEARTBEAT_S = 60.0
+
+
+def _claims_dir() -> Path:
+    """Where the claim files live.
+
+    **Beside the mesh's own config**, so every gateway process that
+    reads that config shares them - the loopback gateway and the LAN
+    gateway are separate processes, and a claim only means anything if
+    both of them look at the same place.
+    """
+    try:
+        import config_paths
+        cfg = Path(config_paths.env(
+            "TIINY_MESH_CONFIG", str(config_paths.config_file())))
+    except Exception:
+        cfg = Path.home() / ".hermes" / "mesh" / "config.json"
+    return cfg.parent / "claims"
+
+
+def _safe_slot(key: str) -> str:
+    """A slot key as a filename."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", str(key))
+
+
+
+#: The heartbeat threads, by slot. A claim's mtime is its pulse, and a
+#: claim whose pulse has stopped belongs to a request that is over.
+_HEARTBEATS: dict = {}
+_HEARTBEAT_GUARD = threading.Lock()
+
+
+def _start_heartbeat(key: str, path: Path) -> None:
+    """Keep a claim's mtime fresh while the request is in flight.
+
+    **A claim that leaks must not block a box for ever.** The file's
+    mtime is the pulse: a daemon thread touches it while the request
+    runs, and a claim whose pulse has gone quiet for longer than the
+    stale window belongs to a process that died.
+
+    This is the same shape as the scheduler's lease-with-heartbeat, at a
+    smaller scale: a file, a pulse, and a TTL.
+    """
+    def _beat():
+        while True:
+            with _HEARTBEAT_GUARD:
+                if _HEARTBEATS.get(key) is not _beat:
+                    return          # released, or replaced
+            try:
+                # **Only touch a claim that is still there.** A touch
+                # after the release unlinked the file would RECREATE
+                # it, and a resurrected claim would block the box until
+                # the stale window expired.
+                if path.exists():
+                    path.touch()
+            except OSError:
+                return
+            time.sleep(_HEARTBEAT_S)
+    with _HEARTBEAT_GUARD:
+        _HEARTBEATS[key] = _beat
+    thread = threading.Thread(target=_beat, daemon=True)
+    thread.start()
+
+
+def _stop_heartbeat(key: str) -> None:
+    """Let the heartbeat thread notice it is done."""
+    with _HEARTBEAT_GUARD:
+        _HEARTBEATS.pop(key, None)
+
+
+def _claim_is_stale(path: Path) -> bool:
+    """Is this claim left over from a process that died?
+
+    **Two signals, and either is enough.** The file's age catches a
+    claim from a process that crashed long ago; the pid inside it
+    catches one from a process that died a moment ago, which is the
+    common case - a gateway restarted mid-request leaves its claim
+    behind, and the box would be blocked until the age window expired.
+
+    **A live process's claim is never reclaimed.** The age alone is not
+    enough: a long request can legitimately hold a claim for minutes.
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    if (time.time() - stat.st_mtime) > _CLAIM_STALE_S:
+        return True
+    try:
+        pid = int(path.read_text(errors="replace").split()[0])
+    except (OSError, ValueError, IndexError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)          # signal 0 asks "is it alive?"
+    except ProcessLookupError:
+        return True              # the process is gone
+    except PermissionError:
+        return False             # alive, just not ours to signal
+    except OSError:
+        return False
+    return False
 
 # How much of the NPU a model weighs, by (appliance, model). A model's
 # footprint does not change, so this is cached for an hour rather than
@@ -880,7 +997,6 @@ class Mesh:
         #   "timestamp": <time.time() when the failure was recorded>,
         # }}. This is in-process only; it survives as long as the gateway
         # is up, which is the same window as the catalogue cache.
-        self.failed_starts: dict[tuple, dict] = {}
         # The targets the config lists but has switched off. Kept so the
         # panel and the doctor can say "you have Ollama configured but it
         # is off" rather than making the user remember what they wrote.
@@ -2849,24 +2965,90 @@ class Mesh:
         return ("%s|%s" % (target.id, model), 2)
 
     def _inflight_acquire(self, target: Target, model: str) -> tuple[bool, int]:
-        """Claim the right to serve one request for this model here."""
+        """Claim the right to serve one request for this model here.
+
+        **The claim is a FILE created with O_EXCL**, so it is atomic
+        across processes: the loopback gateway and the LAN gateway are
+        separate processes, and each one must not admit the same
+        constrained resource on its own. A counter in memory could
+        never do that - it only ever knew about its own process.
+
+        The claim files live beside the mesh's own config, so every
+        gateway process that reads that config shares them.
+
+        **A claim file older than the stale window belongs to a process
+        that died**, and it is reclaimed rather than blocking the box
+        for ever.
+        """
         key, limit = self._inflight_slot(target, model)
+        directory = _claims_dir()
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        for index in range(limit):
+            path = directory / ("%s.%d.claim" % (_safe_slot(key), index))
+            try:
+                fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                try:
+                    os.write(fd, ("%d %f" % (os.getpid(), time.time())).encode())
+                finally:
+                    os.close(fd)
+            except FileExistsError:
+                # Taken. Is it a claim from a process that died?
+                if _claim_is_stale(path):
+                    try:
+                        path.unlink()
+                        continue
+                    except OSError:
+                        continue
+                continue
+            except OSError:
+                break
+            else:
+                with _INFLIGHT_GUARD:
+                    _MY_CLAIMS[key] = path
+                _start_heartbeat(key, path)
+                return True, index + 1
+        # Every slot is taken - by us or by another process.
         with _INFLIGHT_GUARD:
-            count = _INFLIGHT.get(key, 0)
-            if count >= limit:
-                return False, count
-            _INFLIGHT[key] = count + 1
-            return True, count + 1
+            count = sum(1 for _ in directory.glob("%s.*.claim" % _safe_slot(key)))
+        return False, count
 
     def _inflight_release(self, target: Target, model: str) -> None:
-        """Give the right back."""
+        """Give the right back.
+
+        **Only the claim this process took is released.** Another
+        process's claim file is not ours to remove.
+        """
         key, _limit = self._inflight_slot(target, model)
         with _INFLIGHT_GUARD:
-            count = _INFLIGHT.get(key, 0) - 1
-            if count <= 0:
-                _INFLIGHT.pop(key, None)
-            else:
-                _INFLIGHT[key] = count
+            path = _MY_CLAIMS.pop(key, None)
+        # **Every claim of OURS on this slot goes, not just the one the
+        # map remembered.** The map is keyed by slot, so a process that
+        # held two claims on one slot would only remember the second -
+        # and the first would stay on disk, blocking the box until the
+        # stale window expired. The file carries the pid, so "mine" is
+        # answerable from the file itself.
+        mine = []
+        try:
+            for candidate in _claims_dir().glob("%s.*.claim" % _safe_slot(key)):
+                try:
+                    pid = int(candidate.read_text(errors="replace").split()[0])
+                except (OSError, ValueError, IndexError):
+                    continue
+                if pid == os.getpid():
+                    mine.append(candidate)
+        except OSError:
+            pass
+        if path is not None and path not in mine:
+            mine.append(path)
+        for candidate in mine:
+            try:
+                candidate.unlink()
+            except OSError:
+                pass
+        _stop_heartbeat(key)
 
     def _inflight_limit(self, target: Target, model: str) -> int:
         """How many requests this box may serve at once for this model."""
@@ -3195,23 +3377,25 @@ class Mesh:
                     if attempt == 0:
                         time.sleep(1.5)
             finally:
-                # Only unborrow when we actually borrowed and did not
-                # create a lease. A lease means the caller will return
-                # and we should keep the model resident.
-                if borrowed and not used_lease:
-                    restored = self.unborrow(target, upstream,
-                                         borrowed.get("was_resident", []),
-                                         borrowed.get("evicted", []))
-                    borrow_info = dict(borrow_info)
-                    borrow_info["restored"] = restored
-                if claimed:
-                    # **The slot comes back, whatever happened.** The
-                    # request is over - served, refused, or failed - and
-                    # the box's session cache is free again. A slot that
-                    # is never given back is a box that serves one
-                    # request for the rest of the day.
-                    self._inflight_release(target, upstream)
-                    claimed = False
+                # The slot comes back whatever happened - served,
+                # refused, failed, or an exception in the unborrow. A
+                # slot that is never given back is a box that serves one
+                # request for the rest of the day, so the release is
+                # NESTED inside the unborrow rather than beside it.
+                try:
+                    # Only unborrow when we actually borrowed and did not
+                    # create a lease. A lease means the caller will
+                    # return and we should keep the model resident.
+                    if borrowed and not used_lease:
+                        restored = self.unborrow(target, upstream,
+                                             borrowed.get("was_resident", []),
+                                             borrowed.get("evicted", []))
+                        borrow_info = dict(borrow_info)
+                        borrow_info["restored"] = restored
+                finally:
+                    if claimed:
+                        self._inflight_release(target, upstream)
+                        claimed = False
 
         return last
 
@@ -3388,13 +3572,21 @@ class Mesh:
                 # else loaded alongside it).
                 if model in plan.evict:
                     r = self.lifecycle(t.id, model, "start")
-                    results.append({
-                        "target": t.id,
-                        "model": model,
-                        "action": "start",
-                        "ok": r.get("ok"),
-                        "http": r.get("status"),
-                    })
+                    row = {"target": t.id, "model": model, "action": "start",
+                           "ok": r.get("ok"), "http": r.get("status")}
+                    # **And the start is VERIFIED.** A start is a request
+                    # too: it can be refused, or still be loading when
+                    # the box is read back. The restore's `wait_s`
+                    # parameter existed and was never used, so the
+                    # restore reported a model as started without
+                    # knowing whether it came up.
+                    if r.get("ok"):
+                        row["resident"] = self.wait_resident(t.id, model, wait_s=wait_s)
+                        row["ok"] = row["resident"] == "running"
+                        if not row["ok"]:
+                            row["reason"] = ("the start was accepted but %s is %s "
+                                             "after %ss" % (model, row["resident"], wait_s))
+                    results.append(row)
                     continue
 
                 # If the plan says this cannot proceed (blocked or
@@ -3414,13 +3606,20 @@ class Mesh:
 
                 # The plan says it can proceed; load it.
                 r = self.lifecycle(t.id, model, "start")
-                results.append({
-                    "target": t.id,
-                    "model": model,
-                    "action": "start",
-                    "ok": r.get("ok"),
-                    "http": r.get("status"),
-                })
+                row = {"target": t.id, "model": model, "action": "start",
+                       "ok": r.get("ok"), "http": r.get("status")}
+                # **And the start is VERIFIED.** A start is a request
+                # too: it can be refused, or still be loading when the
+                # box is read back. The restore's `wait_s` parameter
+                # existed and was never used, so the restore reported a
+                # model as started without knowing whether it came up.
+                if r.get("ok"):
+                    row["resident"] = self.wait_resident(t.id, model, wait_s=wait_s)
+                    row["ok"] = row["resident"] == "running"
+                    if not row["ok"]:
+                        row["reason"] = ("the start was accepted but %s is %s "
+                                         "after %ss" % (model, row["resident"], wait_s))
+                results.append(row)
 
         return results
 
@@ -3445,11 +3644,16 @@ class Mesh:
                   evict: bool = False) -> dict:
         """download | start | stop on a Tiiny, over the device's own HTTP API.
 
-        Records permanent failures in `self.failed_starts`: when a start
-        receives an HTTP refusal (400/403/404) from the appliance the
-        failure is recorded as permanent (the box will not run this model)
-        rather than transient (timeout, 503, dropped connection). This
-        prevents re-downloading 48 GB to learn the same thing twice.
+        Records a failed start in the SHARED ledger (`_FAILED_STARTS`),
+        which is module-level because the gateway builds a fresh Mesh
+        for every request - a counter on the instance would count
+        nothing, which is how a refusal was forgotten the instant it was
+        recorded. When a start receives an HTTP refusal (400/403/404)
+        from the appliance the failure is recorded as permanent (the box
+        will not run this model) rather than transient (timeout, 503,
+        dropped connection). This prevents re-downloading 48 GB to learn
+        the same thing twice, and the entry EXPIRES after an hour: a
+        refusal is one attempt, not a verdict.
 
         The shape of a failed start entry is:
             {
