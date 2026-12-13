@@ -53,7 +53,7 @@ def _rows(resident=(), weights=None):
 def test_a_model_that_fits_is_loaded_with_no_eviction():
     """47% of weights + 20% of headroom = 67%. Room for the caches."""
     p = capacity.plan("tiiny-a", [Q36], _rows(), headroom_pct=20)
-    assert p.fits is True
+    assert p.can_proceed is True
     assert p.evict == []
     assert p.weights_pct == 47
     assert p.needed_pct == 67
@@ -64,8 +64,12 @@ def test_two_35b_models_do_not_fit():
     that latched a PCIe transfer timeout on Ant."""
     p = capacity.plan("tiiny-a", [Q36], _rows(resident=[Q4]), headroom_pct=20)
     # It fits ONLY once Qwen4 steps aside - so the plan says so, and says
-    # what has to stop. `fits` is False only when nothing left can move.
-    assert p.fits is True
+    # what has to stop. `can_proceed` is the operational answer (it can go
+    # ahead once Qwen4 stops); `fits_without_eviction` is the arithmetic
+    # fact (it does NOT fit as it stands). Two names, because `fits` read
+    # as "fits as-is" in exactly the case where something has to stop.
+    assert p.can_proceed is True
+    assert p.fits_without_eviction is False
     assert p.evict == [Q4]
     assert p.weights_pct == 47
     assert p.needed_pct == 67
@@ -74,7 +78,7 @@ def test_two_35b_models_do_not_fit():
 def test_a_model_with_work_in_flight_is_never_evicted():
     p = capacity.plan("tiiny-a", [Q36], _rows(resident=[Q4]),
                       active={Q4}, headroom_pct=20)
-    assert p.fits is False
+    assert p.can_proceed is False
     assert p.evict == []
     assert p.blocked and p.blocked[0]["model"] == Q4
     assert "work in flight" in p.blocked[0]["why"]
@@ -83,7 +87,7 @@ def test_a_model_with_work_in_flight_is_never_evicted():
 def test_a_model_another_agent_holds_is_never_evicted():
     p = capacity.plan("tiiny-a", [Q36], _rows(resident=[Q4]),
                       reserved={Q4}, headroom_pct=20)
-    assert p.fits is False
+    assert p.can_proceed is False
     assert p.evict == []
     assert p.blocked and "another agent" in p.blocked[0]["why"]
 
@@ -95,7 +99,7 @@ def test_a_non_keep_model_is_evicted_before_a_keep_resident_one():
             "PLAIN": {"model_id": "PLAIN", "status": "running", "npu_usage": 30},
             "WANT": {"model_id": "WANT", "status": "downloaded", "npu_usage": 47}}
     p = capacity.plan("tiiny-a", ["WANT"], rows, keep=["KEEP"], headroom_pct=20)
-    assert p.fits is True
+    assert p.can_proceed is True
     assert p.evict == ["PLAIN", "KEEP"], "the non-keep model goes first"
 
 
@@ -105,7 +109,7 @@ def test_only_enough_models_are_evicted():
             "B": {"model_id": "B", "status": "running", "npu_usage": 10},
             "WANT": {"model_id": "WANT", "status": "downloaded", "npu_usage": 40}}
     p = capacity.plan("tiiny-a", ["WANT"], rows, headroom_pct=20)
-    assert p.fits is True
+    assert p.can_proceed is True
     assert p.evict == ["A"], "the small model was not disturbed as well"
 
 
@@ -122,7 +126,7 @@ def test_the_plan_carries_the_math():
 
 def test_a_model_that_is_already_resident_costs_nothing():
     p = capacity.plan("tiiny-a", [Q4], _rows(resident=[Q4]), headroom_pct=20)
-    assert p.fits is True
+    assert p.can_proceed is True
     assert p.evict == []
 
 
@@ -286,3 +290,87 @@ def test_the_planner_is_pure():
     src = inspect.getsource(capacity.plan)
     for banned in ("urllib", "requests", "http", "socket"):
         assert banned not in src, "the planner does I/O: %s" % banned
+
+# --- the refusal has to survive the trip to the caller --------------------
+
+def test_a_refusal_is_not_the_same_as_nothing_needed(tmp_path, monkeypatch):
+    """`needed: False` used to mean "nothing to do". It now also means
+    "refused", and a caller that gates on `needed` alone drops the
+    refusal and calls the appliance anyway - which answers with its own
+    generic 404. The mesh knew why; the caller was told something else."""
+    m, t2, _cat = _mesh(tmp_path, _rows(resident=[Q4]), active={Q4})
+    monkeypatch.setattr(M, "catalogue", lambda target: _cat(target))
+    m.lifecycle = lambda tid, model, action, evict=False: {"ok": True}
+    calls = []
+    out, info = m.call_with_borrow(t2, Q36, lambda: calls.append("called"))
+    assert calls == [], "the call went out despite the refusal"
+    assert out is None
+    assert info["status"] == 409
+    assert info["retryable"] is True
+
+
+def test_the_lock_is_shared_across_mesh_instances(tmp_path):
+    """The gateway builds a fresh Mesh per request, so a lock on the
+    instance is a new lock every time and serialises NOTHING. Two
+    requests each plan against the same free pool, and both decide they
+    fit."""
+    a, _, _ = _mesh(tmp_path, _rows())
+    b, _, _ = _mesh(tmp_path, _rows())
+    assert a._target_lock("tiiny-a") is b._target_lock("tiiny-a"), \
+        "two Mesh objects in one process must share the lock"
+
+
+def test_a_different_config_gets_a_different_lock(tmp_path):
+    a, _, _ = _mesh(tmp_path, _rows())
+    b, _, _ = _mesh(tmp_path, _rows())
+    b.config_path = str(tmp_path / "other.json")
+    assert a._target_lock("tiiny-a") is not b._target_lock("tiiny-a")
+
+# --- the restore is VERIFIED, not assumed ----------------------------------
+
+def test_the_restore_is_verified_and_reported(tmp_path, monkeypatch):
+    """A stop that races a model still loading does not take effect, and
+    the appliance ends up holding BOTH the borrowed model and the evicted
+    one - 95% of the pool with nowhere to put the caches. That is not
+    theoretical: it is what happened on 2026-12-13 when a client hung up
+    mid-request. So the restore is read back from the appliance and a
+    step that did not take is REPORTED."""
+    m, t2, _cat = _mesh(tmp_path, _rows(resident=[Q4]))
+    calls = []
+    resident = {"Qwen/Qwen3.6-35B-A3B"}   # the stop does not take
+
+    def fake_cat(target):
+        return {"models": [{"model_id": mid, "status": "running", "npu_usage": 47}
+                           for mid in resident] +
+                [{"model_id": Q4, "status": "downloaded", "npu_usage": 48}]}
+    monkeypatch.setattr(M, "catalogue", lambda target: fake_cat(target))
+    m.lifecycle = lambda tid, model, action, evict=False: (
+        calls.append((model, action)) or {"ok": True, "status": 200})
+    out = m.unborrow(t2, Q36, [], ["Qwen/Qwen4-35B-A3B"])
+    stops = [o for o in out if o["action"] == "stop"]
+    assert len(stops) >= 2, "the stop is retried once"
+    assert stops[-1].get("verified") is False, \
+        "a stop that did not take is reported, not assumed"
+    assert any(o.get("error") for o in stops), "and it says what happened"
+
+
+def test_the_evicted_baseline_is_put_back(tmp_path, monkeypatch):
+    m, t2, _cat = _mesh(tmp_path, _rows(resident=[Q4]))
+    resident = set()
+    def fake_cat(target):
+        return {"models": [{"model_id": mid, "status": "running", "npu_usage": 47}
+                           for mid in resident] +
+                [{"model_id": mid, "status": "downloaded", "npu_usage": 48}
+                 for mid in ("Qwen/Qwen4-35B-A3B",) if mid not in resident]}
+    monkeypatch.setattr(M, "catalogue", lambda target: fake_cat(target))
+    def fake_lifecycle(tid, model, action, evict=False):
+        if action == "start":
+            resident.add(model)
+        else:
+            resident.discard(model)
+        return {"ok": True, "status": 200}
+    m.lifecycle = fake_lifecycle
+    out = m.unborrow(t2, Q36, [], ["Qwen/Qwen4-35B-A3B"])
+    assert "Qwen/Qwen4-35B-A3B" in resident, "the baseline came back"
+    restore = [o for o in out if o["action"] == "restore"]
+    assert restore and restore[0].get("verified") is True

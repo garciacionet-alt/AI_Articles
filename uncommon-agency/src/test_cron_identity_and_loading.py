@@ -239,6 +239,35 @@ def test_a_legacy_cron_row_names_the_job_without_inventing_a_name(tmp_path, monk
     assert "job_name" not in row
 
 
+# --- the loading status is MAPPED, not cast -------------------------------
+
+def test_a_loading_borrow_answers_503_and_not_a_value_error():
+    """A borrow that is still loading carries the STRING status
+    ``"loading"``. ``int("loading")`` raises ValueError, and a handler
+    that raises while answering a refusal answers with a stack trace
+    instead of the refusal. Pax found this in the uncommitted change,
+    before it shipped; the TTS, ASR and image handlers all cast it.
+    """
+    try:
+        from . import gateway
+    except ImportError:
+        import gateway
+    assert gateway._borrow_status({"status": "loading", "loading": True}) == 503
+    assert gateway._borrow_status({"status": 409}) == 409
+    assert gateway._borrow_status({"status": 409, "loading": False}) == 409
+    assert gateway._borrow_status({}) == 502
+    assert gateway._borrow_status(None) == 502
+    # and it never raises on anything a borrow can carry
+    for status in ("loading", 409, 503, None, "refused"):
+        assert isinstance(gateway._borrow_status({"status": status}), int)
+
+
+def test_the_gateway_does_not_cast_the_borrow_status():
+    """The cast is the bug. The helper is the fix."""
+    src = (Path(__file__).resolve().parent / "gateway.py").read_text()
+    assert "int((borrow or {}).get(\"status\")" not in src
+
+
 def test_a_non_cron_row_gets_no_job_fields(tmp_path, monkeypatch):
     row = _recorded_row(tmp_path, monkeypatch, "friendly")
     assert "job_id" not in row

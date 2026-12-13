@@ -487,6 +487,27 @@ def _version() -> str:
 def _load_mesh():
     return M.Mesh.load(CONFIG)
 
+def _borrow_status(borrow: dict | None) -> int:
+    """The HTTP status for a borrow that did not produce a call.
+
+    A refusal is **409** and a model that is still loading is **503**.
+    Both are retryable, and neither is 502 — 502 says "the gateway is
+    broken", and nobody retries that.
+
+    The borrow's own status can be the STRING ``"loading"``, so it is
+    MAPPED and not cast: ``int("loading")`` raises ValueError, and a
+    handler that raises while answering a refusal answers with a
+    stack trace instead of the refusal. Pax found this in the
+    uncommitted change, before it shipped.
+    """
+    borrow = borrow or {}
+    status = borrow.get("status")
+    if isinstance(status, int):
+        return status
+    if borrow.get("loading") or status == "loading":
+        return 503
+    return 502
+
 # The monitor needs _load_mesh, so it is built here rather than at the
 # top of the file.
 ACTIVITY = activity.ActivityMonitor(_load_mesh)
@@ -2640,7 +2661,8 @@ class Handler(BaseHTTPRequestHandler):
                     target.base_url.rstrip("/") + "/audio/speech",
                     target.key(), method="POST", body=b, timeout=180))
             if result is None:
-                self._send(502, borrow or {"error": "could not load the model"})
+                self._send(_borrow_status(borrow),
+                           borrow or {"error": "could not load the model"})
                 return
             st, payload, headers = result
             if isinstance(payload, (bytes, bytearray)):
@@ -2669,7 +2691,8 @@ class Handler(BaseHTTPRequestHandler):
                     target.base_url.rstrip("/") + "/audio/transcriptions",
                     target.key(), body, ctype, timeout=180))
             if result is None:
-                self._send(502, borrow or {"error": "could not load the model"})
+                self._send(_borrow_status(borrow),
+                           borrow or {"error": "could not load the model"})
                 return
             st, payload, _ = result
             if isinstance(payload, dict):
@@ -2693,7 +2716,8 @@ class Handler(BaseHTTPRequestHandler):
                     target.base_url.rstrip("/") + "/images/generations",
                     target.key(), method="POST", body=b, timeout=300))
             if result is None:
-                self._send(502, borrow or {"error": "could not load the model"})
+                self._send(_borrow_status(borrow),
+                           borrow or {"error": "could not load the model"})
                 return
             st, payload, _ = result
             if isinstance(payload, dict):

@@ -32,6 +32,12 @@ from typing import Any, Iterable
 # bare name. Put this file's own directory on the path so the import
 # works no matter where the interpreter was started from.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+#: One lock per (config, appliance), shared by every Mesh in this process.
+#: It lives at module level because the gateway builds a fresh Mesh per
+#: request, and a lock on the instance would be a new lock every time.
+_TARGET_LOCKS: dict = {}
+_LOCK_REGISTRY_GUARD = threading.Lock()
+
 import capacity  # noqa: E402
 import config_paths  # noqa: E402
 
@@ -2068,7 +2074,7 @@ class Mesh:
             facts = self._capacity_facts(target)
             plan = self.capacity_plan(target, [model], facts=facts)
             evicted: list[str] = []
-            if not plan.fits:
+            if not plan.can_proceed:
                 if plan.blocked:
                     # Something has work in flight, or another agent holds
                     # it. Refuse with the arithmetic and the blocker named:
@@ -2121,45 +2127,102 @@ class Mesh:
                 "status": r.get("status"), "model": model, "target": target.id,
                 "evicted": evicted, "capacity": plan.as_dict()}
 
-    def unborrow(self, target: Target, model: str, was_resident: list[str]) -> list[dict]:
+    def unborrow(self, target: Target, model: str, was_resident: list[str],
+                 evicted: list[str] | None = None) -> list[dict]:
         """Put the device back the way the borrow found it.
 
         Unloads the borrowed model, then re-loads anything that was
-        resident before and did not survive the borrow.
+        resident before and did not survive the borrow - **including the
+        models the borrow itself evicted to make room**.
+
+        **Every step is verified, not assumed.** A stop that races a
+        model which is still loading does not take effect, and a start
+        that races the same load does not either - so the appliance ends
+        up holding BOTH the model that was borrowed and the model that
+        was evicted. That is 95% of the pool with nowhere to put the
+        caches, and it is not a theoretical state: it is what the mesh
+        produced on 2026-12-13 when a client hung up mid-request and
+        the restore silently did not happen. So each step is read back
+        from the appliance, a step that did not take is retried once, and
+        a step that still did not take is REPORTED rather than assumed.
         """
         if target.kind != "tiiny":
             return []
         out = []
+
+        def running_now() -> set:
+            try:
+                state = catalogue(target)
+                return {x["model_id"] for x in state["models"]
+                        if x.get("status") == "running"}
+            except Exception:
+                return set()
+
         r = self.lifecycle(target.id, model, "stop")
         out.append({"target": target.id, "model": model, "action": "stop",
                     "ok": r.get("ok"), "http": r.get("status")})
-        state = catalogue(target)
-        running = {x["model_id"] for x in state["models"] if x.get("status") == "running"}
-        for lost in was_resident:
+        running = running_now()
+        if model in running:
+            # The stop raced a load. Try once more, then SAY so.
+            r = self.lifecycle(target.id, model, "stop")
+            running = running_now()
+            out.append({"target": target.id, "model": model, "action": "stop",
+                        "ok": r.get("ok"), "http": r.get("status"),
+                        "retry": True, "verified": model not in running})
+            if model in running:
+                out.append({"target": target.id, "model": model,
+                            "action": "stop", "ok": False, "verified": False,
+                            "error": "the model is still resident after two "
+                                     "stops - it is probably still loading"})
+        else:
+            out[-1]["verified"] = True
+
+        # The baseline: what was resident before, plus what the borrow
+        # evicted to make room.
+        for lost in list(was_resident or []) + list(evicted or []):
             if lost in running or lost == model:
                 continue
             r2 = self.lifecycle(target.id, lost, "start")
+            running = running_now()
+            took = lost in running
             out.append({"target": target.id, "model": lost, "action": "restore",
-                        "ok": r2.get("ok"), "http": r2.get("status")})
+                        "ok": r2.get("ok"), "http": r2.get("status"),
+                        "verified": took,
+                        **({} if took else
+                           {"error": "the restore did not take - the model is "
+                                     "not resident, and the pool is not what "
+                                     "the borrow found"})})
         return out
 
     def _target_lock(self, target_id: str):
-        """One lock per appliance.
+        """One lock per appliance, SHARED across Mesh instances.
 
         Two simultaneous borrows must not each plan against the same
         free pool, so plan -> evict -> start -> serve has to be one
-        critical section per target. The lock is created on demand and
-        never removed: there are two appliances and the map is small.
+        critical section per target.
+
+        **The lock cannot live on the instance.** The gateway builds a
+        fresh `Mesh` per request (`Mesh.load` reads the config and
+        constructs a new object), so a per-instance dict is a new dict
+        every request and the lock serialises NOTHING - two requests each
+        plan against the same free pool and both decide they fit. The
+        registry is therefore module-level, keyed by the config path and
+        the target, so every Mesh in this process shares it.
+
+        **This is still process-local.** The loopback and LAN gateways are
+        two processes, so a request through one and a request through the
+        other do not serialise against each other. Closing that needs a
+        lock that lives in the filesystem - or in the scheduler's shared
+        store - which is the next step, and it belongs with the admission
+        work rather than here.
         """
-        locks = getattr(self, "_target_locks", None)
-        if locks is None:
-            locks = {}
-            self._target_locks = locks
-        lock = locks.get(target_id)
-        if lock is None:
-            lock = threading.RLock()
-            locks[target_id] = lock
-        return lock
+        key = (str(self.config_path), target_id)
+        with _LOCK_REGISTRY_GUARD:
+            lock = _TARGET_LOCKS.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                _TARGET_LOCKS[key] = lock
+            return lock
 
     def _active_models(self, target: Target) -> set[str]:
         """The models with work in flight on the appliance.
@@ -2316,18 +2379,27 @@ class Mesh:
         borrowed = None
         if target.kind == "tiiny" and model:
             b = self.borrow(target, model)
+            # A REFUSAL is not "nothing needed". `borrow` refuses by
+            # returning `needed: False` AND `ok: False`, so gating on
+            # `needed` alone drops the refusal on the floor and the call
+            # goes to the appliance anyway - which answers with its own
+            # generic 404 ("... is not loaded"). The mesh knew why; the
+            # caller was told something else.
+            if not b.get("ok", True):
+                return None, {"error": f"could not load {model} on {target.id}",
+                              "detail": b.get("error"), "target": target.id,
+                              "status": b.get("status"),
+                              "retryable": bool(b.get("retryable"))}
             if b.get("needed"):
                 borrowed = b
-                if not b.get("ok"):
-                    return None, {"error": f"could not load {model} on {target.id}",
-                                  "detail": b.get("error")}
         try:
             return fn(), ({"target": target.id, "model": model,
                            "was_resident": borrowed.get("was_resident", [])}
                           if borrowed else None)
         finally:
             if borrowed:
-                self.unborrow(target, model, borrowed.get("was_resident", []))
+                self.unborrow(target, model, borrowed.get("was_resident", []),
+                              borrowed.get("evicted", []))
 
     def chat(self, model: str, body: dict, timeout: int = 300,
              auto_load: bool = True, caller: str = "") -> dict:
@@ -2421,9 +2493,17 @@ class Mesh:
                     # 404 ("... is not loaded"). The mesh knew why. The
                     # caller was told something else.
                     if not b.get("ok", True):
+                        # The refusal's STATUS and its retryability travel
+                        # with it. A refusal that arrives as a bare 502
+                        # tells the caller "the gateway is broken" when the
+                        # truth is "the world says no, ask again" - and a
+                        # 502 is not retryable, so the caller gives up on
+                        # work that would have succeeded in a minute.
                         last = {"ok": False,
                                 "error": f"could not load {upstream} on {target.id}",
-                                "detail": b.get("error"), "target": target.id}
+                                "detail": b.get("error"), "target": target.id,
+                                "status": b.get("status"),
+                                "retryable": bool(b.get("retryable"))}
                         if b.get("loading"):
                             # Keep the distinction all the way out. A model
                             # that is loading is a model that will be there
@@ -2443,6 +2523,7 @@ class Mesh:
                         # Start a lease for multi-turn reuse.
                         if caller:
                             self._leases[(target.id, upstream, caller)] = {
+                "evicted": list(b.get("evicted", [])),
                                 "borrowed": True,
                                 "was_resident": b.get("was_resident", []),
                                 "expiry": time.time() + self._default_lease,
@@ -2518,7 +2599,9 @@ class Mesh:
                 # create a lease. A lease means the caller will return
                 # and we should keep the model resident.
                 if borrowed and not used_lease:
-                    restored = self.unborrow(target, upstream, borrowed.get("was_resident", []))
+                    restored = self.unborrow(target, upstream,
+                                         borrowed.get("was_resident", []),
+                                         borrowed.get("evicted", []))
                     borrow_info = dict(borrow_info)
                     borrow_info["restored"] = restored
 
@@ -2781,8 +2864,8 @@ class Mesh:
                 _plan = self.capacity_plan(t, [model])
             except Exception:
                 _plan = None
-            if _plan is not None and (_plan.evict or not _plan.fits):
-                if not _plan.fits and _plan.blocked:
+            if _plan is not None and (_plan.evict or not _plan.can_proceed):
+                if not _plan.can_proceed and _plan.blocked:
                     # Something has work in flight, or another agent holds
                     # it. Even an operator's consent does not reach that.
                     return {"ok": False, "status": 409,

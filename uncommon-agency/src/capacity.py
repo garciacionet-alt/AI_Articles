@@ -80,9 +80,18 @@ class CapacityPlan:
 
     #: Whether the operation can go ahead **after the planned evictions**.
     #: A plan that needs one model to stop is a plan that can go ahead -
-    #: ``evict`` says what has to give way first. ``fits`` is False only
-    #: when nothing left can be released, which is a REFUSAL.
-    fits: bool = True
+    #: ``evict`` says what has to give way first. ``can_proceed`` is False
+    #: only when nothing left can be released, which is a REFUSAL.
+    #:
+    #: The name is not ``fits``, because ``fits`` reads as "it fits as it
+    #: stands" in exactly the case where something has to stop. Pax
+    #: reviewed this field and asked for the operational answer and the
+    #: arithmetic fact to be two names.
+    can_proceed: bool = True
+    #: Whether it fits with **no eviction at all** - the arithmetic as it
+    #: stands NOW. This is the "fits as-is" fact, and it is the one that
+    #: says "something has to stop".
+    fits_without_eviction: bool = True
     #: The models that must stop, in the order they should stop.
     evict: list[str] = field(default_factory=list)
     #: The models that CANNOT stop, and why. A non-empty list with
@@ -101,7 +110,8 @@ class CapacityPlan:
             "headroom_pct": round(self.headroom_pct, 1),
             "needed_pct": round(self.needed_pct, 1),
             "free_pct": round(self.free_pct, 1),
-            "fits": self.fits,
+            "can_proceed": self.can_proceed,
+            "fits_without_eviction": self.fits_without_eviction,
             "evict": list(self.evict),
             "blocked": list(self.blocked),
             "reason": self.reason,
@@ -165,10 +175,16 @@ def plan(target: str,
 
     result = CapacityPlan(target=target, wanted=wanted, resident=resident,
                           weights_pct=weights, headroom_pct=float(headroom_pct or 0.0),
-                          needed_pct=needed, free_pct=100.0 - needed, fits=True,
+                          needed_pct=needed, free_pct=100.0 - needed,
+                          can_proceed=True, fits_without_eviction=True,
                           weights_before_pct=weights, needed_before_pct=needed)
 
-    if needed <= 100.0:
+    # The arithmetic as it stands NOW: does it fit with nothing stopping?
+    # This is the fact that says "something has to stop", and it is kept
+    # apart from `can_proceed`, which is the operational answer.
+    result.fits_without_eviction = needed <= 100.0
+
+    if result.fits_without_eviction:
         result.reason = ("the weights are %.0f%% of the NPU and the caches need "
                          "%.0f%% more, so it fits" % (weights, headroom_pct))
         return result
@@ -211,9 +227,9 @@ def plan(target: str,
     result.weights_pct = weights
     result.needed_pct = needed
     result.free_pct = 100.0 - needed
-    result.fits = needed <= 100.0
+    result.can_proceed = needed <= 100.0
 
-    if result.fits:
+    if result.can_proceed:
         result.reason = (
             "the weights are %.0f%% of the NPU and the caches need %.0f%% "
             "more, so it fits once %s stops"
