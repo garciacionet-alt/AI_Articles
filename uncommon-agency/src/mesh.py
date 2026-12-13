@@ -46,6 +46,32 @@ _LOCK_REGISTRY_GUARD = threading.Lock()
 _FAILED_STARTS: dict = {}
 _FAILED_STARTS_GUARD = threading.Lock()
 
+# **The requests in flight, per (appliance, model).** Module-level for
+# the same reason the lock registry is: the gateway builds a fresh Mesh
+# for every request, so a counter on the instance would count nothing.
+#
+# This is the guard against two agents sharing one box's KV cache. The
+# NPU holds the weights, the prompt cache and the KV session cache for
+# every request in flight - and the 20% headroom is sized for ONE
+# session's cache. Two concurrent requests need two, the box evicts
+# one, and the evicted agent re-prefills its whole context on its next
+# turn. tiiny-a latched (pcie_hdma_timeout) with ONE 35B resident
+# and two agents on it: that is the measured cost of getting it wrong.
+#
+# **This is process-local**, like the lock registry. The loopback and the
+# LAN gateway are separate processes, so they do not see each other's
+# in-flight requests. The shared store (Pax's scheduler.db) is what
+# closes that.
+_INFLIGHT: dict = {}
+_INFLIGHT_GUARD = threading.Lock()
+
+# How much of the NPU a model weighs, by (appliance, model). A model's
+# footprint does not change, so this is cached for an hour rather than
+# re-read on every request.
+_FOOTPRINTS: dict = {}
+_FOOTPRINTS_GUARD = threading.Lock()
+_FOOTPRINT_TTL = 3600.0
+
 #: How long a refusal is remembered.
 #:
 #: **A refusal is ONE attempt, not a verdict.** The appliance said no
@@ -2075,7 +2101,39 @@ class Mesh:
         if refusal:
             return {"needed": False, "was_resident": [], "ok": False,
                     "error": f"{model} was refused by {target.id}: {refusal.get('refusal', 'refusal')}"}
+        # **The appliance's own verdict on its NPU, before anything else.**
+        # A latched box (`pcie_hdma_timeout`) cannot serve a request -
+        # resident or not - and the resident fast path below never reads
+        # the facts, so a latched box with the model already loaded
+        # looked perfectly healthy. The request went out and hung for the
+        # full timeout instead of being refused in milliseconds.
+        # tiiny-a was latched exactly this way on 2026-12-13.
+        npu = self._npu_status(target)
+        fault = self._npu_fault(npu)
+        if fault:
+            return {"needed": False, "was_resident": [], "ok": False,
+                    "status": 409, "retryable": True,
+                    "error": ("%s cannot serve right now: its NPU is not "
+                              "healthy (%s). It needs a reboot before it will "
+                              "answer anything - try the other box."
+                              % (target.id, fault)),
+                    "npu_fault": fault, "npu_reason": self._npu_reason(npu),
+                    "model": model, "target": target.id}
         state = catalogue(target)
+        # **"not in the store" and "we could not read the store" are
+        # different facts.** The catalogue never raises - it returns
+        # `ok: false` with no rows - and an unreadable catalogue with no
+        # rows reads as an empty store, so the model looks absent when
+        # it is merely unverified. Say which one it is.
+        if isinstance(state, dict) and state.get("ok") is False:
+            return {"needed": False, "was_resident": [], "ok": False,
+                    "status": 409, "retryable": True,
+                    "error": ("the catalogue of %s could not be read, so it is "
+                              "not known whether %s is there (%s). Try again, "
+                              "or use the other box."
+                              % (target.id, model,
+                                 state.get("error") or "no detail")),
+                    "model": model, "target": target.id}
         row = next((r for r in state["models"] if r["model_id"] == model), None)
         if row is None:
             return {"needed": False, "was_resident": [], "ok": False,
@@ -2124,6 +2182,49 @@ class Mesh:
             for mid in plan.evict:
                 self.lifecycle(target.id, mid, "stop")
                 evicted.append(mid)
+
+            # **VERIFY THE EVICTION BEFORE LOADING.** The plan's
+            # arithmetic assumed those models would be gone. A stop that
+            # races a model that is still loading does not take effect -
+            # and if we load anyway, the box ends up with the borrowed
+            # model AND the one we meant to evict: two 35B models at 95%
+            # of the pool with nowhere to put the caches. That is the
+            # exact state the floor exists to prevent, and it is not
+            # hypothetical: tiiny-b was found at 95% (Qwen3.6 47% +
+            # Sage 48%) with no error and no ledger entry, which is what
+            # an unverified eviction looks like from the outside.
+            #
+            # So the stop is read back, and if the model is still there
+            # the load does NOT happen: the pool is exactly what the
+            # floor forbids, and the honest answer is a refusal.
+            still = self._still_resident(target, plan.evict)
+            if still is None:
+                # The catalogue could not be read, so the eviction cannot
+                # be verified, and the plan's arithmetic assumed it. **An
+                # unverifiable eviction is not an eviction** - the load
+                # does not happen.
+                return {"needed": False, "was_resident": was, "ok": False,
+                        "status": 409, "retryable": True,
+                        "error": ("the catalogue of %s could not be read, so "
+                                  "the eviction of %s cannot be verified and "
+                                  "nothing was loaded."
+                                  % (target.id, ", ".join(plan.evict) or "the plan")),
+                        "capacity": plan.as_dict(),
+                        "evicted": evicted,
+                        "model": model, "target": target.id}
+            if still:
+                return {"needed": False, "was_resident": was, "ok": False,
+                        "status": 409, "retryable": True,
+                        "error": ("%s could not be released on %s (%s), so "
+                                  "the pool still cannot hold %s with the "
+                                  "cache headroom. Nothing was loaded."
+                                  % (", ".join(still), target.id,
+                                     "it may still be loading",
+                                     model)),
+                        "capacity": plan.as_dict(),
+                        "evicted": evicted,
+                        "still_resident": still,
+                        "model": model, "target": target.id}
 
             r = self.lifecycle(target.id, model, "start")
             ok = bool(r.get("ok"))
@@ -2300,6 +2401,47 @@ class Mesh:
                             "expires_in_s": round(FAILED_START_TTL_S - age, 1)})
         return out
 
+    def _still_resident(self, target: Target, models) -> list[str] | None:
+        """Which of these models are STILL resident, read back from the box.
+
+        **A stop is a request, not a fact.** It races a model that is
+        still loading, and it does not always take. So the eviction is
+        read back before the load that depends on it — because the
+        arithmetic the plan made assumed those models would be gone, and
+        if they are not, the pool is exactly what the floor forbids.
+
+        **None means UNKNOWN, and the caller must refuse.** This used to
+        return an empty list when the catalogue could not be read, and
+        an empty list reads as "nothing is still there" — so a catalogue
+        that failed between the plan and the verification let the
+        dependent load proceed on a pool nobody could confirm. **A
+        failure to read is not evidence that a model is gone.**
+
+        **A model that is LOADING counts as resident.** It is loading its
+        weights into the pool — it occupies the NPU right now — and
+        counting only `running` made the verification blind to exactly
+        the race it was written to catch.
+        """
+        wanted = [m for m in (models or []) if m]
+        if not wanted:
+            return []
+        try:
+            store = catalogue(target)
+            rows = store.get("models") or []
+        except Exception:
+            return None
+        # **The catalogue says whether it could read the box.** It never
+        # raises - it returns `ok: false` with no models - and an
+        # unreadable catalogue with no rows is indistinguishable from an
+        # empty box unless you read the flag. **An unreadable catalogue
+        # is UNKNOWN, not empty.**
+        if isinstance(store, dict) and store.get("ok") is False:
+            return None
+        resident = {x.get("model_id") for x in rows
+                    if str(x.get("status") or "").strip().lower() in
+                    ("running", "loading", "pending", "starting", "stopping")}
+        return [m for m in wanted if m in resident]
+
     def _target_lock(self, target_id: str):
         """One lock per appliance, SHARED across Mesh instances.
 
@@ -2370,15 +2512,16 @@ class Mesh:
                     out.add(name)
         return out
 
-    def _physical_free_pct(self, target: Target) -> float | None:
-        """The MEASURED free percent of the NPU pool, or None.
+    def _npu_status(self, target: Target) -> dict | None:
+        """The appliance's own NPU report, or None if it could not be read.
 
-        A different fact from the planner's arithmetic `free_pct`: this is
-        what the appliance says is free, and it includes the caches that
-        live outside the weights — which is the whole reason the floor
-        exists. It is a REPORTED number, not a decision input (the
-        decision is the weights plus the headroom), so a failure to read
-        it is not fatal.
+        One read, used for two facts: the free percent and the REASON.
+        The reason matters more than it looks - `pcie_hdma_timeout` is
+        the appliance saying its PCIe DMA has timed out and the NPU will
+        not serve anything. **The mesh was reading this endpoint and
+        throwing the reason away**, so a latched box looked like a box
+        with room, and the request went out to hang for the full
+        timeout instead of being refused in milliseconds.
         """
         try:
             status, payload, _ = _request(
@@ -2390,6 +2533,64 @@ class Mesh:
         npu = payload.get("npu")
         if not isinstance(npu, dict):
             npu = payload
+        return npu
+
+    def _npu_reason(self, npu: dict | None) -> str:
+        """The NPU's own verdict on its health, as a short code.
+
+        Empty means "it did not say", which is not the same as "ok" -
+        so an appliance that reports no reason is given the benefit of
+        the doubt, and one that reports a bad state is believed.
+        """
+        if not isinstance(npu, dict):
+            return ""
+        reason = npu.get("reason")
+        if isinstance(reason, dict):
+            reason = reason.get("code") or reason.get("state") or ""
+        return str(reason or "").strip()
+
+    def _npu_fault(self, npu: dict | None) -> str:
+        """The NPU's CURRENT fault, as a short code - or "" if healthy.
+
+        **The `reason` field is a HISTORY, not a verdict.** On tiiny-a
+        the reason still read `pcie_hdma_timeout` from 2026-12-12 while
+        the very same response said `status: "ready"`,
+        `status_message: "The NPU is ready."` and `failure: null` - the
+        box had recovered and kept the code. tiiny-b, which had never
+        faulted, reported `reason: null`.
+
+        **Refusing on `reason` would have taken a healthy box offline for
+        ever because of a fault from last week.** So the current fault
+        is `failure`, and the current health is `status`. The history is
+        still worth reporting - it says a box has a history - but it is
+        not a reason to refuse work.
+        """
+        if not isinstance(npu, dict):
+            return ""
+        failure = npu.get("failure")
+        if failure:
+            if isinstance(failure, dict):
+                return str(failure.get("code") or failure.get("message")
+                           or "failure")
+            return str(failure)
+        status = npu.get("status")
+        if status and str(status).strip().lower() not in (
+                "ready", "ok", "normal", "idle", "active"):
+            return str(status)
+        return ""
+
+    def _npu_free_pct(self, npu: dict | None) -> float | None:
+        """The MEASURED free percent of the NPU pool, or None.
+
+        A different fact from the planner's arithmetic `free_pct`: this is
+        what the appliance says is free, and it includes the caches that
+        live outside the weights - which is the whole reason the floor
+        exists. It is a REPORTED number, not a decision input (the
+        decision is the weights plus the headroom), so a failure to read
+        it is not fatal.
+        """
+        if not isinstance(npu, dict):
+            return None
         for key in ("free_pct", "free_percent", "free"):
             if npu.get(key) is not None:
                 try:
@@ -2410,6 +2611,10 @@ class Mesh:
         except (TypeError, ValueError, ZeroDivisionError):
             return None
         return None
+
+    def _physical_free_pct(self, target: Target) -> float | None:
+        """The MEASURED free percent of the NPU pool, or None."""
+        return self._npu_free_pct(self._npu_status(target))
 
     def _reserved_models(self, target: Target) -> set[str] | None:
         """The models on this appliance that ANOTHER agent holds.
@@ -2468,6 +2673,21 @@ class Mesh:
         """
         rows: dict = {}
         errors: list[str] = []
+        npu = self._npu_status(target)
+        # **The appliance's CURRENT verdict on its NPU is a fact.** A box
+        # that is faulting now cannot serve anything, and reading this
+        # endpoint while throwing the verdict away made a sick box look
+        # like a box with room - so the request went out and hung for the
+        # full timeout instead of being refused in milliseconds.
+        #
+        # The verdict is `failure` and `status`, NOT `reason`: `reason`
+        # is the last fault the driver RECORDED, and tiiny-a carried
+        # `pcie_hdma_timeout` from 2026-12-12 while reporting
+        # `status: ready` and `failure: null`. The history is reported
+        # (it says a box has a history); it does not refuse work.
+        fault = self._npu_fault(npu)
+        if fault:
+            errors.append("the NPU is not healthy (%s)" % fault)
         try:
             store = catalogue(target)
             rows = {r.get("model_id"): r for r in (store.get("models") or [])}
@@ -2486,7 +2706,7 @@ class Mesh:
             "active": active,
             "reserved": reserved,
             "error": "; ".join(errors),
-            "physical_free_pct": self._physical_free_pct(target),
+            "physical_free_pct": self._npu_free_pct(npu),
         }
 
     def capacity_plan(self, target: Target, wanted,
@@ -2550,6 +2770,117 @@ class Mesh:
         # for callers that want an explicit restore. The lease's
         # responsibility is to keep the model resident during its TTL.
 
+    def _model_footprint(self, target: Target, model: str) -> float | None:
+        """How much of the NPU this model weighs, in percent.
+
+        A model's footprint does not change, so it is cached for an
+        hour rather than re-read on every request. None means the
+        catalogue could not answer.
+        """
+        key = (target.id, model)
+        now = time.time()
+        with _FOOTPRINTS_GUARD:
+            hit = _FOOTPRINTS.get(key)
+            if hit and (now - hit[0]) < _FOOTPRINT_TTL:
+                return hit[1]
+        value = None
+        try:
+            store = catalogue(target)
+            for row in (store.get("models") or []):
+                if row.get("model_id") == model:
+                    raw = row.get("npu_usage")
+                    if raw is None:
+                        raw = row.get("npu_percent") or row.get("usage")
+                    try:
+                        value = float(raw) if raw is not None else None
+                    except (TypeError, ValueError):
+                        value = None
+                    break
+        except Exception:
+            value = None
+        with _FOOTPRINTS_GUARD:
+            _FOOTPRINTS[key] = (now, value)
+        return value
+
+    def _concurrency_limit(self, target: Target, model: str) -> int:
+        """How many requests may serve this model on this box at once.
+
+        **ONE, for a big model.** A 35B holds about 48% of the pool, and
+        the 20% headroom is sized for ONE session's KV cache. Two
+        concurrent requests need two KV caches; the box evicts one, and
+        the evicted agent re-prefills its whole context on its next turn.
+
+        **That is not theoretical.** tiiny-a latched on 2026-12-13 with
+        ONE 35B resident and two agents on it - `pcie_hdma_timeout`, and
+        a box that needs a reboot. The second agent did not get a slow
+        answer; it got no answer, and neither did the first.
+
+        **TWO, for a small model**, which leaves room for more than one
+        session's cache.
+
+        **Unknown footprint: ONE.** An appliance that cannot say how
+        heavy a model is gets the strict answer.
+        """
+        pct = self._model_footprint(target, model)
+        if pct is None:
+            return 1
+        return 1 if pct >= 40.0 else 2
+
+    def _inflight_slot(self, target: Target, model: str) -> tuple[str, int]:
+        """The slot key this request counts against, and the limit.
+
+        **For a large model the unit is the BOX, not the (box, model).**
+        Two different large models on one box contend for the same pool
+        and the same caches: each holds 47-48% of the NPU, so the second
+        one has nowhere to put its session cache. Pax raised this
+        against the first version of this guard, which counted per
+        (box, model) and would have let a 36B and a 47B model have a
+        request in flight on one box at the same time.
+
+        **For a small model the unit is the model**, because it leaves
+        room for more than one session's cache.
+
+        **An unknown footprint counts as large.** An appliance that
+        cannot say how heavy a model is gets the strict answer.
+        """
+        pct = self._model_footprint(target, model)
+        if pct is None or pct >= 40.0:
+            return ("%s|*large*" % target.id, 1)
+        return ("%s|%s" % (target.id, model), 2)
+
+    def _inflight_acquire(self, target: Target, model: str) -> tuple[bool, int]:
+        """Claim the right to serve one request for this model here."""
+        key, limit = self._inflight_slot(target, model)
+        with _INFLIGHT_GUARD:
+            count = _INFLIGHT.get(key, 0)
+            if count >= limit:
+                return False, count
+            _INFLIGHT[key] = count + 1
+            return True, count + 1
+
+    def _inflight_release(self, target: Target, model: str) -> None:
+        """Give the right back."""
+        key, _limit = self._inflight_slot(target, model)
+        with _INFLIGHT_GUARD:
+            count = _INFLIGHT.get(key, 0) - 1
+            if count <= 0:
+                _INFLIGHT.pop(key, None)
+            else:
+                _INFLIGHT[key] = count
+
+    def _inflight_limit(self, target: Target, model: str) -> int:
+        """How many requests this box may serve at once for this model."""
+        _key, limit = self._inflight_slot(target, model)
+        return limit
+
+    def _inflight_report(self, target: Target, model: str) -> dict:
+        """What is in flight on this box for this model, for the doctor."""
+        key, limit = self._inflight_slot(target, model)
+        with _INFLIGHT_GUARD:
+            count = _INFLIGHT.get(key, 0)
+        return {"target": target.id, "model": model, "in_flight": count,
+                "limit": limit}
+
     def call_with_borrow(self, target: Target, model: str, fn):
         """Call fn() against a target, borrowing the model if it needs one.
 
@@ -2563,29 +2894,65 @@ class Mesh:
         was borrowed.
         """
         borrowed = None
+        claimed = False
         if target.kind == "tiiny" and model:
-            b = self.borrow(target, model)
-            # A REFUSAL is not "nothing needed". `borrow` refuses by
-            # returning `needed: False` AND `ok: False`, so gating on
-            # `needed` alone drops the refusal on the floor and the call
-            # goes to the appliance anyway - which answers with its own
-            # generic 404 ("... is not loaded"). The mesh knew why; the
-            # caller was told something else.
-            if not b.get("ok", True):
-                return None, {"error": f"could not load {model} on {target.id}",
-                              "detail": b.get("error"), "target": target.id,
-                              "status": b.get("status"),
-                              "retryable": bool(b.get("retryable"))}
-            if b.get("needed"):
-                borrowed = b
+            # **Claim the box's session cache before borrowing.** Two
+            # agents on one box with one 35B resident is what latched
+            # tiiny-a: the NPU holds the weights, the prompt cache and
+            # a KV session cache per request in flight, the 20% headroom
+            # is sized for ONE session's cache, and the second request
+            # makes the appliance evict a session cache. The evicted
+            # agent then re-prefills its whole context on its next turn.
+            #
+            # **The claim is taken BEFORE the borrow**, so a request
+            # that is going to be refused never loads a model first.
+            claimed_ok, count = self._inflight_acquire(target, model)
+            if not claimed_ok:
+                limit = self._concurrency_limit(target, model)
+                return None, {
+                    "error": "%s is already serving %s" % (target.id, model),
+                    "detail": (
+                        "%d request(s) are in flight on %s for %s, and the "
+                        "limit is %d. The cache headroom is sized for ONE "
+                        "session's KV cache: two concurrent requests on one "
+                        "box make the appliance evict a session cache, and "
+                        "the evicted agent has to re-prefill its whole "
+                        "context. This is retryable - use the other box, or "
+                        "wait for this one." % (count, target.id, model, limit)),
+                    "target": target.id,
+                    "status": 409,
+                    "retryable": True,
+                    "in_flight": count,
+                    "limit": limit,
+                }
+            claimed = True
         try:
+            if target.kind == "tiiny" and model:
+                b = self.borrow(target, model)
+                # A REFUSAL is not "nothing needed". `borrow` refuses by
+                # returning `needed: False` AND `ok: False`, so gating on
+                # `needed` alone drops the refusal on the floor and the call
+                # goes to the appliance anyway - which answers with its own
+                # generic 404 ("... is not loaded"). The mesh knew why; the
+                # caller was told something else.
+                if not b.get("ok", True):
+                    return None, {"error": f"could not load {model} on {target.id}",
+                                  "detail": b.get("error"), "target": target.id,
+                                  "status": b.get("status"),
+                                  "retryable": bool(b.get("retryable"))}
+                if b.get("needed"):
+                    borrowed = b
             return fn(), ({"target": target.id, "model": model,
                            "was_resident": borrowed.get("was_resident", [])}
                           if borrowed else None)
         finally:
-            if borrowed:
-                self.unborrow(target, model, borrowed.get("was_resident", []),
-                              borrowed.get("evicted", []))
+            try:
+                if borrowed:
+                    self.unborrow(target, model, borrowed.get("was_resident", []),
+                                  borrowed.get("evicted", []))
+            finally:
+                if claimed:
+                    self._inflight_release(target, model)
 
     def chat(self, model: str, body: dict, timeout: int = 300,
              auto_load: bool = True, caller: str = "") -> dict:
@@ -2663,6 +3030,45 @@ class Mesh:
             # device back the way it was found.
             borrowed = None
             used_lease = False
+            claimed = False
+            if target.kind == "tiiny":
+                # **Claim the box's session cache before anything else.**
+                # The NPU holds the weights, the prompt cache and a KV
+                # session cache per request in flight, and the 20%
+                # headroom is sized for ONE session's cache. Two
+                # concurrent requests on one box make the appliance evict
+                # a session cache, and the evicted agent re-prefills its
+                # whole context on its next turn.
+                #
+                # **This is the path every agent request takes**, so it is
+                # where the claim has to be: the guard that only lived in
+                # call_with_borrow() never saw chat traffic, and two
+                # agents landed on one box anyway.
+                #
+                # **The refusal moves to the next box.** A busy box is
+                # not an error - it is a box with no room right now, and
+                # the other box may have plenty.
+                claimed_ok, count = self._inflight_acquire(target, upstream)
+                if not claimed_ok:
+                    limit = self._inflight_limit(target, upstream)
+                    last = {"ok": False,
+                            "error": "%s is already serving %s" % (target.id, upstream),
+                            "detail": (
+                                "%d request(s) are in flight on %s and the limit "
+                                "is %d. The cache headroom is sized for ONE "
+                                "session's KV cache: two concurrent requests on "
+                                "one box make the appliance evict a session "
+                                "cache, and the evicted agent has to re-prefill "
+                                "its whole context. This is retryable - use the "
+                                "other box, or wait for this one."
+                                % (count, target.id, limit)),
+                            "target": target.id,
+                            "status": 409,
+                            "retryable": True,
+                            "in_flight": count,
+                            "limit": limit}
+                    continue
+                claimed = True
             if target.kind == "tiiny" and auto_load:
                 # Check for an active lease before borrowing. A lease means
                 # the model is already resident; no load needed.
@@ -2701,6 +3107,14 @@ class Mesh:
                                 "retry_after_s": b.get("retry_after_s", LOADING_RETRY_S),
                                 "error": b.get("error"),
                             })
+                        if claimed:
+                            # **The slot comes back.** This target is not
+                            # going to serve the request, so it must not
+                            # hold the box's session cache hostage - a
+                            # leaked slot is a box that serves one request
+                            # for the rest of the day.
+                            self._inflight_release(target, upstream)
+                            claimed = False
                         continue
                     if b.get("needed"):
                         borrowed = b
@@ -2790,6 +3204,14 @@ class Mesh:
                                          borrowed.get("evicted", []))
                     borrow_info = dict(borrow_info)
                     borrow_info["restored"] = restored
+                if claimed:
+                    # **The slot comes back, whatever happened.** The
+                    # request is over - served, refused, or failed - and
+                    # the box's session cache is free again. A slot that
+                    # is never given back is a box that serves one
+                    # request for the rest of the day.
+                    self._inflight_release(target, upstream)
+                    claimed = False
 
         return last
 
@@ -2831,51 +3253,46 @@ class Mesh:
         restore path: check what is running, load what should be, and
         report what happened.
 
-        The restore is capacity-aware: before loading a keep_resident model
-        it checks whether the box can hold it alongside what is already
-        resident, using the model's NPU share and the box's total NPU memory.
-        If it cannot, the model is skipped rather than loaded to a point of
-        PCIe transfer timeouts. The capacity check uses the NPU status and
-        the store catalogue, both of which report the real numbers.
+        The restore asks ``capacity.plan()`` for its decision, exactly as
+        ``borrow()`` and ``lifecycle("start")`` do.  Every fact — the
+        resident set, the weights, the active models, the reservations — is
+        read fresh, counted once, and handed to the planner, and the plan's
+        own answer is the answer.
 
-        If a box is over capacity the restore tries to free room by stopping
-        models that are NOT keep_resident — but only if none of them has
-        active requests and the box is not reserved by another agent.
-        If either condition is true the restore refuses and says why.
+        **It will not load a model that leaves the pool below the headroom
+        floor.** The planner computes the arithmetic; the restore executes
+        it. A refusal is a refusal: the model is skipped and reported, with
+        the arithmetic that caused the refusal carried in the result.
+
+        **It will not evict a model with work in flight.**  The planner
+        refuses to name such a model in ``evict``, and when the only model
+        that could stop is blocked, the restore cannot proceed and reports
+        the refusal with the blocker named.
+
+        **It does not double-count footprints.**  A model's weight is
+        counted once — the plan's ``weights_before_pct`` is the set as it
+        stands NOW, and the plan's ``weights_pct`` is the set after any
+        planned evictions. The restore never adds a model's footprint into
+        a running total and then adds it again when computing what fits.
         """
         results = []
         for t in self.targets:
             if t.kind != "tiiny" or not t.keep_resident:
                 continue
 
-            # Get NPU capacity and current usage.
+            # Ask the planner what the restore would do to this target.
+            plan = self.capacity_plan(t, t.keep_resident)
+
+            # Reboot detection: no models running but keep_resident is
+            # non-empty, and the NPU did not report a fault.
             st_npu, npu_payload, _ = _request(
                 t.admin("/api/v1/npu/status"), t.key(), timeout=10)
-            mem_used_mb = 0.0
-            mem_total_mb = 0.0
             npu_reason = ""
             if isinstance(npu_payload, dict):
-                devices = npu_payload.get("devices") or []
-                for dev in devices:
-                    if not isinstance(dev, dict):
-                        continue
-                    mem_used_mb += dev.get("mem_used_mb") or 0.0
-                    mem_total_mb += dev.get("mem_total_mb") or 0.0
                 npu_reason = (
                     (npu_payload.get("npu") or {}).get("reason", {}).get("message", "")
                 ) if isinstance(npu_payload.get("npu"), dict) else ""
 
-            if not mem_total_mb:
-                mem_total_mb = 49024.0
-
-            # Get the store catalogue to look up each keep_resident model's
-            # NPU footprint (npu_usage is a percentage of total).
-            store = catalogue(t)
-            store_by_id: dict[str, dict] = {
-                r["model_id"]: r for r in (store.get("models") or [])
-            }
-
-            # Get current resident set from the models/running endpoint.
             st_mod, mod_payload, _ = _request(
                 t.admin("/api/v1/models/running"), t.key(), timeout=10)
             running: set[str] = set()
@@ -2888,8 +3305,6 @@ class Mesh:
                     if isinstance(m, str):
                         running.add(m)
 
-            # Check if this looks like a reboot: no (or very few) models
-            # running but keep_resident is non-empty.
             reboot_detected = (
                 len(running) == 0
                 and len(t.keep_resident) > 0
@@ -2903,49 +3318,61 @@ class Mesh:
                     "running_before": 0,
                 })
 
-            # Calculate used MB from resident set via catalogue NPU usage.
-            for model_id in running:
-                row = store_by_id.get(model_id)
-                if row and isinstance(row.get("npu_usage"), (int, float)):
-                    mem_used_mb += mem_total_mb * (row["npu_usage"] / 100.0)
+            # The plan says what has to evict first, and whether the
+            # final set can proceed.  We must stop each evicted model
+            # before loading anything, because the plan's "after"
+            # arithmetic assumed they were gone.
+            #
+            # **And the eviction is VERIFIED.** A stop is a request, not
+            # a fact: it races a model that is still loading and does
+            # not always take. A model that is still resident after the
+            # stop means the room was not made, and the load that
+            # depends on it would breach the floor.
+            for evict_model in plan.evict:
+                r = self.lifecycle(t.id, evict_model, "stop")
+                results.append({
+                    "target": t.id,
+                    "model": evict_model,
+                    "action": "evict",
+                    "ok": r.get("ok"),
+                    "http": r.get("status"),
+                    "reason": "capacity plan requires eviction",
+                })
+            # **Which models are still there?** `None` means the
+            # catalogue could not be read, so the eviction cannot be
+            # verified - and an unverifiable eviction is not an
+            # eviction, so nothing is loaded on this target.
+            still = self._still_resident(t, plan.evict)
+            if still is None:
+                results.append({
+                    "target": t.id,
+                    "model": "_status",
+                    "action": "refused",
+                    "ok": False,
+                    "reason": ("the catalogue could not be read, so the "
+                               "eviction cannot be verified and nothing was "
+                               "loaded"),
+                })
+                continue
+            if still:
+                results.append({
+                    "target": t.id,
+                    "model": ", ".join(still),
+                    "action": "evict failed",
+                    "ok": False,
+                    "reason": ("still resident after the stop, so the room the "
+                               "plan assumed was not made and nothing was "
+                               "loaded"),
+                    "still_resident": list(still),
+                })
+                continue
 
-            used_pct = (mem_used_mb / mem_total_mb * 100.0) if mem_total_mb else 0.0
-
-            # Try to free space if over 85% before attempting loads.
-            can_release = True
-            headroom_pct = float(getattr(t, "cache_headroom_pct", CACHE_HEADROOM_PCT) or 0.0)
-            if used_pct > (100.0 - headroom_pct):
-                # Check if any non-keep_resident model can be released.
-                can_release = False
-                for mid in running:
-                    if mid not in t.keep_resident:
-                        # This model is not keep_resident.
-                        # Check if it has active requests (via occupant data).
-                        can_release = True
-                        break
-
-                if can_release and running:
-                    # Try to stop one non-keep-resident model to free room.
-                    for mid in sorted(running):
-                        if mid in t.keep_resident:
-                            continue
-                        # Skip if we don't have occupancy info; be conservative.
-                        results.append({
-                            "target": t.id,
-                            "model": mid,
-                            "action": "released for capacity",
-                        })
-                        r = self.lifecycle(t.id, mid, "stop")
-                        results.append({
-                            "target": t.id,
-                            "model": mid,
-                            "action": "stop",
-                            "ok": r.get("ok"),
-                            "http": r.get("status"),
-                        })
-
-            # Now load keep_resident models, checking capacity for each.
+            # Now load keep_resident models.  The plan has already
+            # decided what fits and what does not; we just follow its
+            # lead.  A model is resident (skip) or not yet resident
+            # (start).
             for model in t.keep_resident:
+                # If this model is already running, skip it.
                 if model in running:
                     results.append({
                         "target": t.id,
@@ -2954,37 +3381,38 @@ class Mesh:
                     })
                     continue
 
-                # Check NPU capacity before loading.
-                model_row = store_by_id.get(model)
-                if model_row and isinstance(model_row.get("npu_usage"), (int, float)):
-                    model_need_mb = mem_total_mb * (model_row["npu_usage"] / 100.0)
-                    headroom_pct = float(getattr(t, "cache_headroom_pct",
-                                                 CACHE_HEADROOM_PCT) or 0.0)
-                    free_after_pct = 100.0 - (
-                        (mem_used_mb + model_need_mb) / mem_total_mb * 100.0
-                    ) if mem_total_mb else 0.0
-                    if free_after_pct < headroom_pct:
-                        # The WEIGHTS would fit, and that is not the test.
-                        # The pool also has to hold the prompt cache and the
-                        # KV session cache of everything resident, and the
-                        # appliance evicts those - session cache first, then
-                        # prompt cache - when memory runs short. A box in
-                        # that state is slow without ever raising an error.
+                # If this model is on the evict list, it was just
+                # stopped — load it back (it IS the keep-resident set
+                # after all; the evict list exists only because the
+                # plan found the model resident but wanted something
+                # else loaded alongside it).
+                if model in plan.evict:
+                    r = self.lifecycle(t.id, model, "start")
+                    results.append({
+                        "target": t.id,
+                        "model": model,
+                        "action": "start",
+                        "ok": r.get("ok"),
+                        "http": r.get("status"),
+                    })
+                    continue
+
+                # If the plan says this cannot proceed (blocked or
+                # oversized), skip with the planner's reason.
+                if not plan.can_proceed:
+                    # Find the blocker that involves this model.
+                    blocker = next(
+                        (b for b in plan.blocked if b["model"] == model), None)
+                    if blocker:
                         results.append({
                             "target": t.id,
                             "model": model,
-                            "action": "skipped capacity",
-                            "reason": (
-                                f"keep_resident model {model} needs "
-                                f"{model_row['npu_usage']}% NPU; that would leave "
-                                f"{free_after_pct:.0f}% free for the prompt and KV "
-                                f"caches of everything resident, and the floor is "
-                                f"{headroom_pct:.0f}%"
-                            ),
+                            "action": "skipped",
+                            "reason": blocker.get("detail", plan.reason),
                         })
                         continue
-                    mem_used_mb += model_need_mb
 
+                # The plan says it can proceed; load it.
                 r = self.lifecycle(t.id, model, "start")
                 results.append({
                     "target": t.id,
@@ -3088,8 +3516,33 @@ class Mesh:
                 # here** - a flag that only lifts the guard would let the
                 # co-load happen silently, which is the exact thing this
                 # guard exists to prevent.
+                # **And it has to be VERIFIED.** A stop is a request,
+                # not a fact: it races a model that is still loading and
+                # does not always take. The start below assumes the room
+                # was made.
                 for _mid in _plan.evict:
                     self.lifecycle(target_id, _mid, "stop")
+                _still = self._still_resident(t, _plan.evict)
+                if _still is None:
+                    return {"ok": False, "status": 409,
+                            "error": ("the catalogue of %s could not be read, so "
+                                      "the eviction of %s cannot be verified and "
+                                      "%s was not started."
+                                      % (target_id,
+                                         ", ".join(_plan.evict) or "the plan",
+                                         model)),
+                            "retryable": True,
+                            "target": target_id, "model": model}
+                if _still:
+                    return {"ok": False, "status": 409,
+                            "error": ("%s is still resident on %s after the stop, "
+                                      "so %s was not started: the pool is "
+                                      "exactly what the headroom floor forbids."
+                                      % (", ".join(_still), target_id, model)),
+                            "retryable": True,
+                            "still_resident": list(_still),
+                            "would_evict": list(_plan.evict),
+                            "target": target_id, "model": model}
         status, payload, _ = _request(
             t.admin(f"/api/v1/models/{model}/{action}"), t.key(), method="POST", body={})
         ok = status is not None and 200 <= status < 300

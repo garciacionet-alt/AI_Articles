@@ -520,6 +520,60 @@ def _openai_error(message: str, detail: str | None = None,
         "detail": detail or "",
     }
 
+def _inference_error(self, payload, status: int = 500,
+                     borrow: dict | None = None) -> dict:
+    """An error body for an OpenAI-compatible inference route.
+
+    **Every `/v1/*` route answers errors in ONE shape**, because the
+    shape is what the client reads: `{"error": {"message", "type",
+    "code", "detail"}}`. A flat `{"error": "..."}` is invisible to a
+    client that reads `error.message`, and the only conclusion it
+    can reach is "malformed" - which is how a capacity refusal
+    reached an agent as a complaint about the request.
+
+    The borrow's structured fields ride along (`capacity`,
+    `blocked`, `retryable`, `evicted`) because they are the REASON,
+    not decoration: a refusal that says only "no" is a wall, and a
+    refusal that says "95% of the NPU, and this model has work in
+    flight" is an answer.
+    """
+    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+        body = dict(payload)
+    elif isinstance(payload, dict) and payload.get("error"):
+        body = _openai_error(payload.get("error"),
+                             payload.get("detail"), status)
+        for key, value in payload.items():
+            if key not in ("error", "detail"):
+                body.setdefault(key, value)
+    elif isinstance(payload, dict) and payload.get("message"):
+        body = _openai_error(payload.get("message"),
+                             payload.get("detail"), status)
+    else:
+        body = _openai_error(str(payload or "request failed"),
+                             None, status)
+    if borrow:
+        if borrow.get("retryable"):
+            body["retryable"] = True
+            body["error"]["retryable"] = True
+        for key in ("capacity", "blocked", "evicted", "still_resident",
+                    "loading", "model", "target", "retry_after_s",
+                    "was_resident"):
+            if key in borrow and key not in body:
+                body[key] = borrow[key]
+    return body
+
+def _send_inf(self, st, payload, borrow: dict | None = None) -> None:
+    """Send an inference response, normalising any error body.
+
+    One helper for every `/v1/*` route, so no route can drift into
+    the flat shape on its own.
+    """
+    code = st or 502
+    if code >= 400:
+        self._send(code, self._inference_error(payload, code, borrow))
+        return
+    self._send(code, payload)
+
 def _borrow_status(borrow: dict | None) -> int:
     """The HTTP status for a borrow that did not produce a call.
 
@@ -2653,8 +2707,8 @@ class Handler(BaseHTTPRequestHandler):
             want = b.get("model") or ""
             target, upstream, how = m.resolve_capability("embedding", want)
             if target is None:
-                self._send(404, {"error": "no target serves embeddings",
-                                 "hint": "GET /mesh/catalogue lists every model"})
+                _send_inf(self, 404, {"error": "no target serves embeddings",
+                                     "hint": "GET /mesh/catalogue lists every model"})
                 return
             b["model"] = upstream
             st, payload, _ = M._request(
@@ -2673,7 +2727,7 @@ class Handler(BaseHTTPRequestHandler):
                     dim = M.embed_dimension(upstream) if hasattr(M, "embed_dimension") else None
                 if dim:
                     payload["mesh_route"]["dimension"] = dim
-            self._send(st or 502, payload)
+            _send_inf(self, st, payload)
             return
 
         if path in ("/v1/audio/speech", "/audio/speech"):
@@ -2681,7 +2735,7 @@ class Handler(BaseHTTPRequestHandler):
             want = b.get("model") or ""
             target, upstream, how = m.resolve_capability("tts", want)
             if target is None:
-                self._send(404, {"error": "no target serves text-to-speech"})
+                _send_inf(self, 404, {"error": "no target serves text-to-speech"})
                 return
             b["model"] = upstream
             # A Tiiny TTS model does not accept an OpenAI-style voice name.
@@ -2694,8 +2748,9 @@ class Handler(BaseHTTPRequestHandler):
                     target.base_url.rstrip("/") + "/audio/speech",
                     target.key(), method="POST", body=b, timeout=180))
             if result is None:
-                self._send(_borrow_status(borrow),
-                           borrow or {"error": "could not load the model"})
+                _send_inf(self, _borrow_status(borrow),
+                               borrow or {"error": "could not load the model"},
+                               borrow)
                 return
             st, payload, headers = result
             if isinstance(payload, (bytes, bytearray)):
@@ -2706,7 +2761,7 @@ class Handler(BaseHTTPRequestHandler):
                 payload["mesh_route"] = {"target": target.id, "requested": want,
                                          "served": upstream, "how": how,
                                          "borrowed": bool(borrow)}
-            self._send(st or 502, payload)
+            _send_inf(self, st, payload)
             return
 
         if path in ("/v1/audio/transcriptions", "/audio/transcriptions"):
@@ -2714,7 +2769,7 @@ class Handler(BaseHTTPRequestHandler):
             want = fields.get("model") or ""
             target, upstream, how = m.resolve_capability("asr", want)
             if target is None:
-                self._send(404, {"error": "no target serves transcription"})
+                _send_inf(self, 404, {"error": "no target serves transcription"})
                 return
             fields["model"] = upstream
             body, ctype = _multipart_rebuild(fields)
@@ -2724,15 +2779,16 @@ class Handler(BaseHTTPRequestHandler):
                     target.base_url.rstrip("/") + "/audio/transcriptions",
                     target.key(), body, ctype, timeout=180))
             if result is None:
-                self._send(_borrow_status(borrow),
-                           borrow or {"error": "could not load the model"})
+                _send_inf(self, _borrow_status(borrow),
+                               borrow or {"error": "could not load the model"},
+                               borrow)
                 return
             st, payload, _ = result
             if isinstance(payload, dict):
                 payload.setdefault("mesh_target", target.id)
                 payload["mesh_route"] = {"target": target.id, "requested": want,
                                          "served": upstream, "how": how}
-            self._send(st or 502, payload)
+            _send_inf(self, st, payload)
             return
 
         if path in ("/v1/images/generations", "/images/generations"):
@@ -2740,7 +2796,7 @@ class Handler(BaseHTTPRequestHandler):
             want = b.get("model") or ""
             target, upstream, how = m.resolve_capability("image_gen", want)
             if target is None:
-                self._send(404, {"error": "no target serves image generation"})
+                _send_inf(self, 404, {"error": "no target serves image generation"})
                 return
             b["model"] = upstream
             result, borrow = m.call_with_borrow(
@@ -2749,15 +2805,16 @@ class Handler(BaseHTTPRequestHandler):
                     target.base_url.rstrip("/") + "/images/generations",
                     target.key(), method="POST", body=b, timeout=300))
             if result is None:
-                self._send(_borrow_status(borrow),
-                           borrow or {"error": "could not load the model"})
+                _send_inf(self, _borrow_status(borrow),
+                               borrow or {"error": "could not load the model"},
+                               borrow)
                 return
             st, payload, _ = result
             if isinstance(payload, dict):
                 payload.setdefault("mesh_target", target.id)
                 payload["mesh_route"] = {"target": target.id, "requested": want,
                                          "served": upstream, "how": how}
-            self._send(st or 502, payload)
+            _send_inf(self, st, payload)
             return
 
         if path == "/mesh/policy":
@@ -2858,7 +2915,7 @@ class Handler(BaseHTTPRequestHandler):
                 # the caller off to look for a fault that is not there.
                 # Name the model, name the box, say when to come back.
                 _retry = int(result.get("retry_after_s") or 20)
-                self._send(503, {
+                _send_inf(self, 503, {
                     "error": result.get("error") or "the model is still loading",
                     "loading": True,
                     "model": result.get("model"),

@@ -121,8 +121,16 @@ TIER_CHOICES: dict[str, tuple[tuple[str, int, int], ...]] = {
         ("openai/gpt-oss-20b", 27, 131072),
     ),
     "code": (
-        ("Qwen/Qwen4-35B-A3B", 48, 262144),
+        # **The resident model comes first.** Qwen3.6-35B-A3B is the
+        # generalist the estate keeps resident on every Tiiny, so asking
+        # for it first means the work runs on the model that is already
+        # loaded - no eviction dance, no NPU thrash, and no second model
+        # competing for the pool.
+        #
+        # Qwen4 is the same class of model and stays as the fallback for
+        # the box that cannot serve the resident one.
         ("Qwen/Qwen3.6-35B-A3B", 47, 262144),
+        ("Qwen/Qwen4-35B-A3B", 48, 262144),
         ("deepreinforce-ai/Ornith-1.0-35B", 50, 131072),
         ("Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo", 55, 65536),
         ("Qwen/Qwen3-Coder-Next", 94, 131072),
