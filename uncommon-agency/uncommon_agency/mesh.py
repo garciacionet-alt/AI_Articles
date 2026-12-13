@@ -3348,9 +3348,34 @@ class Mesh:
                                     "target": target.id, "attempts": attempt + 1,
                                     "borrowed": borrow_info,
                                     "error": f"target {target.id} returned HTTP 429 rate limit"}
-                            # Check for configured cloud fallback
+                            # **An exact pin may NOT fail over to a cloud
+                            # model.**
+                            #
+                            # A capability or default request may still use
+                            # the configured secondary - that is policy the
+                            # operator chose, and it is a different model
+                            # doing different work, which the caller can
+                            # see in the route.
+                            #
+                            # A pin is the caller naming a box AND a model.
+                            # Failing that over to `openrouter/...` would
+                            # answer the request with a different model on
+                            # a different machine, and the caller would
+                            # never know: the pin would be a suggestion.
+                            # **A pin that cannot be served is refused with
+                            # the upstream's own 429, so the caller can
+                            # retry or choose something else.**
+                            # **A request is target-qualified only when
+                            # it names a target AND something after it.**
+                            # A bare model id is not qualified even when
+                            # it happens to spell a target's name - the
+                            # mesh's own test target is called
+                            # "mock-primary" and a bare "mock-primary" is
+                            # a model request, not a pin.
+                            head, sep, _rest = want.partition("/")
+                            pinned = bool(sep) and head in self.by_id
                             sec_entry = (self.policy.get("chat") or {}).get("secondary")
-                            if sec_entry:
+                            if sec_entry and not pinned:
                                 sec_target, sec_upstream = self._resolve_entry(sec_entry, "chat")
                                 if sec_target and sec_target.id not in tried:
                                     sys.stderr.write(

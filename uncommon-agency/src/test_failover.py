@@ -60,6 +60,15 @@ def test_429_failover():
 
             # Monkeypatch _request
             def mock_request(url, bearer="", method="GET", body=None, timeout=30):
+                # **The catalogue answers normally.** An unqualified
+                # model has to be resolvable before anything can be
+                # tried, so a mock that 429s the catalogue would make
+                # the unqualified path unresolvable - and the test
+                # would be about the mock rather than the failover.
+                if "192.0.2.1" in url and "/models" in url:
+                    return 200, {"data": [{"id": "model-a"}]}, {}
+                if "192.0.2.2" in url and "/models" in url:
+                    return 200, {"data": [{"id": "model-b"}]}, {}
                 if "192.0.2.1" in url:
                     return 429, {"error": {"message": "Rate limit exceeded"}}, {}
                 if "192.0.2.2" in url:
@@ -69,13 +78,28 @@ def test_429_failover():
             old_req = M._request
             M._request = mock_request
             try:
-                res = m.chat("mock-primary/model-a", {"messages": [{"role": "user", "content": "hi"}]})
+                # **An UNQUALIFIED request may still fail over to the
+                # configured secondary.** That is policy the operator
+                # chose: a different model, doing different work, and
+                # the route says so.
+                res = m.chat("model-a", {"messages": [{"role": "user", "content": "hi"}]})
                 assert res.get("ok") is True, f"Expected ok=True, got {res}"
                 assert res["payload"]["choices"][0]["message"]["content"] == "Success from secondary"
                 route = res["payload"]["mesh_route"]
                 assert route["failover_from"] == "mock-primary", route
                 assert route["failover_reason"] == "429 rate limit", route
                 print("  ok    429 failover to secondary")
+
+                # **And a TARGET-QUALIFIED request may not.** A pin is
+                # the caller naming a box AND a model; failing that over
+                # to the cloud would answer a pinned request with a
+                # different model on a different machine, and the caller
+                # would never know. A pin that cannot be served is
+                # refused with the upstream's own 429.
+                res = m.chat("mock-primary/model-a", {"messages": [{"role": "user", "content": "hi"}]})
+                assert res.get("ok") is not True, f"a pinned request must not fail over: {res}"
+                assert res.get("status") == 429, res
+                print("  ok    429 on a pinned request is NOT failed over")
             finally:
                 M._request = old_req
         finally:
