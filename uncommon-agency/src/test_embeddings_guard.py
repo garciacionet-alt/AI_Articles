@@ -118,6 +118,21 @@ def test_the_embeddings_route_works_and_leaves_no_claim_behind():
 
     # **the claim came back** - the request is over, so the box's session
     # cache is free again.
+    #
+    # **This asks about THIS request's claim, not about every claim on
+    # the machine.** Another agent's request in flight is not this
+    # test's business, and a test that fails because somebody else is
+    # working is a test that will be deleted.
     claims = Path.home() / ".hermes" / "mesh" / "claims"
-    left = sorted(p.name for p in claims.glob("*.claim")) if claims.exists() else []
-    assert not left, "a claim was left behind: %s" % left
+    mine = []
+    if claims.exists():
+        for path in claims.glob("*.claim"):
+            try:
+                content = path.read_text(errors="replace").split()
+            except OSError:
+                continue
+            # the file names the pid, the box and the model
+            if len(content) > 3 and content[2] == route.get("target") \
+                    and content[3] == route.get("served"):
+                mine.append(path.name)
+    assert not mine, "this request's claim was left behind: %s" % mine
