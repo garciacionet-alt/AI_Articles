@@ -268,6 +268,39 @@ def test_the_gateway_does_not_cast_the_borrow_status():
     assert "int((borrow or {}).get(\"status\")" not in src
 
 
+# --- the error body is in the shape an OpenAI client reads ----------------
+
+def test_an_error_body_is_an_object_not_a_string():
+    """`{"error": "..."}` hides the reason from every OpenAI client.
+
+    A client reads `error.message`. When "error" is a string, it finds
+    nothing and concludes the response was malformed - which is exactly
+    what a delegated agent was told when the mesh refused it because the
+    appliance was busy. The information was there; the shape hid it.
+    """
+    try:
+        from . import gateway
+    except ImportError:
+        import gateway
+    body = gateway._openai_error("could not load Qwen on tiiny-oct",
+                                 "the weights are 95% and the caches need 20%",
+                                 409)
+    assert isinstance(body["error"], dict)
+    assert body["error"]["message"].startswith("could not load")
+    assert body["error"]["detail"].startswith("the weights")
+    assert body["error"]["type"] == "capacity_refusal"
+    assert body["error"]["code"] == "409"
+    # and the flat detail stays for the panel and the CLI
+    assert body["detail"].startswith("the weights")
+
+
+def test_the_chat_route_sends_the_openai_shape():
+    src = (Path(__file__).resolve().parent / "gateway.py").read_text()
+    assert "_openai_error(" in src
+    assert '{"error": result.get("error", "request failed"),' not in src, \
+        "the flat string shape is the bug"
+
+
 def test_a_non_cron_row_gets_no_job_fields(tmp_path, monkeypatch):
     row = _recorded_row(tmp_path, monkeypatch, "friendly")
     assert "job_id" not in row

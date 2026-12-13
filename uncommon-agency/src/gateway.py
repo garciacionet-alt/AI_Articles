@@ -487,6 +487,39 @@ def _version() -> str:
 def _load_mesh():
     return M.Mesh.load(CONFIG)
 
+def _openai_error(message: str, detail: str | None = None,
+                   status: int = 500) -> dict:
+    """An error body in the shape an OpenAI client expects.
+
+    **The wire format is `{"error": {"message": ..., "type": ...}}` -
+    an OBJECT under "error", not a string.** A client that reads
+    `error.message` finds nothing when "error" is a string, and the
+    sensible conclusion is that the response was malformed.
+
+    **That is exactly what happened.** A delegated agent asked for a
+    model the appliance was too busy to serve; the mesh answered 409
+    with a refusal that said WHY in plain English - the weights, the
+    headroom, the model that had work in flight - and the agent was
+    told the request was malformed. The information was there and
+    the shape hid it.
+
+    The message stays in `error.message`, the reason in
+    `error.detail`, and the flat `detail` remains beside it for the
+    panel and the CLI.
+    """
+    return {
+        "error": {
+            "message": str(message or "request failed"),
+            "type": ("capacity_refusal" if status == 409 else
+                     "server_error" if status >= 500 else
+                     "invalid_request_error"),
+            "code": str(status),
+            "param": None,
+            "detail": detail or "",
+        },
+        "detail": detail or "",
+    }
+
 def _borrow_status(borrow: dict | None) -> int:
     """The HTTP status for a borrow that did not produce a call.
 
@@ -2841,9 +2874,17 @@ class Handler(BaseHTTPRequestHandler):
                 status = result.get("status") or 502
                 payload = result.get("payload")
                 if payload is None:
-                    payload = {"error": result.get("error", "request failed"),
-                               "detail": result.get("detail")}
-                    status = 502 if status is None else status
+                    payload = _openai_error(
+                        result.get("error", "request failed"),
+                        result.get("detail"),
+                        status)
+                    if result.get("retryable"):
+                        # A refusal is retryable; a broken gateway is not.
+                        # The difference is worth carrying, because an
+                        # agent that is told "no, ask again" comes back
+                        # and one that is told "502" gives up.
+                        payload["retryable"] = True
+                        payload["error"]["retryable"] = True
                 self._send(status, payload)
                 return
             self._send(result["status"], result["payload"])
