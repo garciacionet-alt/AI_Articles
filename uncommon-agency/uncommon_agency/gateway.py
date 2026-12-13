@@ -966,6 +966,20 @@ def _availability(m) -> dict:
     except Exception:
         occupancy = {}
 
+    # **The live claims.** A claim is the mesh's own admission truth -
+    # a file, shared by every gateway process - while the occupancy
+    # sampler below is a proxy of what the appliance is running. A
+    # client that cannot see the claim will pick a box that is already
+    # serving a request, so the claim is reported as busy.
+    claims_by_device = {}
+    try:
+        for claim in (M.claims_state() if hasattr(M, "claims_state") else []):
+            device = claim.get("target") or ""
+            if device:
+                claims_by_device.setdefault(device, []).append(claim)
+    except Exception:
+        claims_by_device = {}
+
     out = []
     for target in m.targets:
         if target.kind != "tiiny":
@@ -983,6 +997,8 @@ def _availability(m) -> dict:
             "held_models": list((hold or {}).get("models") or []),
             "busy": False,
             "active_requests": 0,
+            "claimed": False,
+            "claimed_models": [],
         }
         if reservation:
             row["state"] = "reserved"
@@ -997,6 +1013,16 @@ def _availability(m) -> dict:
         row["util_percent"] = util
         row["active_requests"] = requests
         if live.get("busy") or requests:
+            row["busy"] = True
+            if row["state"] == "free":
+                row["state"] = "busy"
+        # **A live claim makes the box busy too.** The claim is taken
+        # before the work starts, so it is the earlier of the two
+        # signals - and it is the one the mesh itself acts on.
+        claims = claims_by_device.get(device) or []
+        if claims:
+            row["claimed"] = True
+            row["claimed_models"] = [c.get("model") for c in claims if c.get("model")]
             row["busy"] = True
             if row["state"] == "free":
                 row["state"] = "busy"
@@ -2709,24 +2735,89 @@ class Handler(BaseHTTPRequestHandler):
                 _send_inf(self, 404, {"error": "no target serves embeddings",
                                      "hint": "GET /mesh/catalogue lists every model"})
                 return
-            b["model"] = upstream
-            st, payload, _ = M._request(
-                target.base_url.rstrip("/") + "/embeddings",
-                target.key(), method="POST", body=b, timeout=120)
-            if isinstance(payload, dict):
-                payload.setdefault("mesh_target", target.id)
-                payload["mesh_route"] = {"target": target.id, "requested": want,
-                                         "served": upstream, "how": how}
-                # the dimension is part of the contract: a RAG index breaks
-                # if the route shifts underneath it
-                dim = None
+            # **The candidates are the boxes that serve the SAME
+            # embedding model.**
+            #
+            # The dimension is part of the contract: a RAG index breaks if
+            # the route shifts underneath it. So moving to another box is
+            # fine, because the other box serves the same model - and
+            # substituting a DIFFERENT embedding model is not fine at all,
+            # whatever it costs.
+            cands = m.candidates_for(upstream) or [(target, upstream)]
+            last = None
+            response = None
+            for cand_target, cand_model in cands:
+                # **The same guard as chat**: claim the box's session
+                # cache, and borrow the model so it is loaded if it is
+                # not resident. Without the claim, concurrent embedding
+                # requests are not counted at all.
+                claimed = False
+                borrowed = None
                 try:
-                    dim = len(payload["data"][0]["embedding"])
-                except Exception:
-                    dim = M.embed_dimension(upstream) if hasattr(M, "embed_dimension") else None
-                if dim:
-                    payload["mesh_route"]["dimension"] = dim
-            _send_inf(self, st, payload)
+                    ok, _count = m._inflight_acquire(cand_target, cand_model)
+                    if not ok:
+                        last = {"error": "%s is already serving %s"
+                                % (cand_target.id, cand_model),
+                                "status": 409, "retryable": True,
+                                "detail": "1 request(s) are in flight on %s and "
+                                          "the limit is 1. The cache headroom "
+                                          "is there for one at a time." % cand_target.id}
+                        continue
+                    claimed = True
+                    if cand_target.kind == "tiiny":
+                        borrow = m.borrow(cand_target, cand_model)
+                        if not borrow.get("ok", True):
+                            # **A model that cannot be loaded refuses
+                            # readably** - it does not 404 from the
+                            # appliance, and it does not fall back to a
+                            # different model.
+                            last = {"error": borrow.get("error") or
+                                    "could not load %s on %s" % (cand_model, cand_target.id),
+                                    "status": borrow.get("status") or 409,
+                                    "detail": borrow.get("detail") or ""}
+                            continue
+                        borrowed = borrow
+                    b["model"] = cand_model
+                    st, payload, _ = M._request(
+                        cand_target.base_url.rstrip("/") + "/embeddings",
+                        cand_target.key(), method="POST", body=b, timeout=120)
+                    if isinstance(payload, dict):
+                        payload.setdefault("mesh_target", cand_target.id)
+                        payload["mesh_route"] = {"target": cand_target.id,
+                                                 "requested": want,
+                                                 "served": cand_model, "how": how}
+                        # the dimension is part of the contract: a RAG index breaks
+                        # if the route shifts underneath it
+                        dim = None
+                        try:
+                            dim = len(payload["data"][0]["embedding"])
+                        except Exception:
+                            dim = M.embed_dimension(cand_model) if hasattr(M, "embed_dimension") else None
+                        if dim:
+                            payload["mesh_route"]["dimension"] = dim
+                    response = (st, payload)
+                    break
+                finally:
+                    # **The claim comes back BEFORE the answer goes out.**
+                    # A caller that finishes one request and starts the
+                    # next must not be refused because the server has not
+                    # got round to its cleanup yet.
+                    if borrowed and borrowed.get("needed"):
+                        try:
+                            m.unborrow(cand_target, cand_model,
+                                       borrowed.get("was_resident", []),
+                                       borrowed.get("evicted", []))
+                        except Exception:
+                            pass
+                    if claimed:
+                        m._inflight_release(cand_target, cand_model)
+            if response is not None:
+                _send_inf(self, response[0], response[1])
+                return
+            _send_inf(self, (last or {}).get("status") or 502,
+                      {"error": (last or {}).get("error") or
+                       "no target serves embeddings",
+                       "detail": (last or {}).get("detail") or ""})
             return
 
         if path in ("/v1/audio/speech", "/audio/speech"):

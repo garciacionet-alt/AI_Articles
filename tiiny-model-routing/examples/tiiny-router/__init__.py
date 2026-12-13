@@ -270,6 +270,13 @@ def _pick_box(tier: str) -> str:
          doing real work, so residency is the only thing left to prefer.
       4. busy but not reserved, nothing resident - last resort among
          unreserved boxes.
+
+    **A box with a live CLAIM is busy.** The claim is the mesh's own
+    admission truth - a file, shared by every gateway process, taken
+    the moment a request is admitted - while the appliance's occupant
+    list is a proxy of what is running right now. The mesh reports both
+    on /mesh/availability, and `busy` covers the claim, so a client
+    that cannot see the claim will not pick that box.
       5. the default box, if every box is reserved by somebody else - the
          mesh will refuse with who holds it and for how long, which is an
          actionable answer instead of a silent hang.

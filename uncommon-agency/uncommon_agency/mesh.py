@@ -147,6 +147,51 @@ def _stop_heartbeat(key: str) -> None:
         _HEARTBEATS.pop(key, None)
 
 
+
+def claims_state() -> list:
+    """The live claims, read from the claim files.
+
+    **The claim is the mesh's admission truth.** It is a file beside the
+    mesh's config, so every gateway process shares it, and it is
+    created with O_EXCL, so it is atomic across processes.
+
+    The availability route uses this so a client can see which box has
+    a request in flight BEFORE it picks one - the appliance's occupant
+    list is a proxy, because a claim is taken a moment before the work
+    starts.
+
+    A claim whose pulse has stopped belongs to a process that died, so
+    it is not reported: it will be reclaimed by the next acquirer.
+    """
+    out = []
+    try:
+        paths = sorted(_claims_dir().glob("*.claim"))
+    except OSError:
+        return out
+    for path in paths:
+        try:
+            parts = path.read_text(errors="replace").split()
+            stat = path.stat()
+        except OSError:
+            continue
+        if not parts:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        if _claim_is_stale(path):
+            continue
+        out.append({
+            "pid": pid,
+            "target": parts[2] if len(parts) > 2 else "",
+            "model": parts[3] if len(parts) > 3 else "",
+            "file": path.name,
+            "age_s": round(time.time() - stat.st_mtime, 1),
+        })
+    return out
+
+
 def _claim_is_stale(path: Path) -> bool:
     """Is this claim left over from a process that died?
 
@@ -2990,7 +3035,13 @@ class Mesh:
             try:
                 fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 try:
-                    os.write(fd, ("%d %f" % (os.getpid(), time.time())).encode())
+                    # **The file names the box and the model**, so a
+                    # reader can report the claim without guessing from
+                    # a sanitised file name. The pid stays first: the
+                    # stale check reads it from the first field, so a
+                    # claim written by an older build still works.
+                    os.write(fd, ("%d %f %s %s" % (
+                        os.getpid(), time.time(), target.id, model)).encode())
                 finally:
                     os.close(fd)
             except FileExistsError:

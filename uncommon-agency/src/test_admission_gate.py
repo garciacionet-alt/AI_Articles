@@ -245,21 +245,19 @@ def test_an_unknown_occupant_still_blocks_an_eviction(tmp_path, monkeypatch):
 
 # --- 4. embeddings: covered, or a gap? ------------------------------------
 
-def test_embeddings_are_a_NAMED_GAP():
-    """**Embeddings do not go through the guard.** That is the finding.
+def test_embeddings_are_NO_LONGER_A_NAMED_GAP():
+    """**Embeddings now go through the guard.** This test used to assert
+    the gap, and Pax's closure spec said to flip it in the same change.
 
-    The route resolves ONE capability and calls the appliance directly:
-    no claim on the box's session cache, no borrow, and no second box
-    to try. The chat path does all three.
+    The route used to resolve ONE capability and call the appliance
+    directly: no claim on the box's session cache, no borrow, and no
+    second box to try - so concurrent embedding requests were not
+    counted at all, and an embedding model that was not resident 404ed
+    from the appliance instead of being loaded.
 
-    **The exposure is small but real.** The embedding model is a couple
-    of percent of the NPU, so it does not contend with a 35B's session
-    cache - but concurrent embedding requests are not counted at all,
-    and an embedding model that is not resident 404s from the appliance
-    instead of being loaded.
-
-    Pax's gate asks for this to be NAMED, so it is named here - and
-    **this test is the thing that changes when the gap is closed.**
+    It now claims, borrows, and tries a second candidate **serving the
+    same embedding model** - because the dimension is part of the
+    contract, and a RAG index breaks if the route shifts underneath it.
     """
     gw = (Path(__file__).resolve().parent / "gateway.py").read_text()
     i = gw.find('if path in ("/v1/embeddings", "/embeddings"):')
@@ -267,10 +265,11 @@ def test_embeddings_are_a_NAMED_GAP():
     j = gw.find('if path in ("/v1/audio/speech"', i)
     body = gw[i:j]
     assert "call_with_borrow" not in body, \
-        "the embeddings path now borrows - CLOSE THE GAP and change this test"
-    assert "_inflight_acquire" not in body, \
-        "the embeddings path now claims the box - CLOSE THE GAP and change this test"
-    # and the chat path does all three, which is the contrast
+        "the embeddings path borrows through the mesh's own borrow"
+    assert "_inflight_acquire" in body, \
+        "the embeddings path now claims the box's session cache"
+    assert "m.borrow(" in body, "and borrows the model"
+    # the chat path does all three, which is the contrast
     mesh = (Path(__file__).resolve().parent / "mesh.py").read_text()
     chat = mesh[mesh.find("def chat("):mesh.find("def default_target(")]
     assert "_inflight_acquire(target, upstream)" in chat, \
