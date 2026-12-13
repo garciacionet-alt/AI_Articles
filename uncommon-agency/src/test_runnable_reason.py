@@ -102,8 +102,7 @@ def test_declared_unsupported_is_false_and_says_unsupported_os(tmp_path):
 def test_a_refused_start_is_false_and_says_refused_start(tmp_path):
     m = _mesh(tmp_path)
     t = _target()
-    m.failed_starts[(t.id, "Qwen/Qwen4-35B-A3B")] = {
-        "refusal": "the appliance said no", "timestamp": 1797150000.0}
+    m._record_failed_start(t.id, "Qwen/Qwen4-35B-A3B", "the appliance said no")
     assert m._runnable_reason(t, _row()) == "refused_start"
     assert m._runnable(t, _row()) is False
 
@@ -160,8 +159,7 @@ def test_a_downloaded_model_is_confirmed(tmp_path, monkeypatch):
 
 def test_a_refused_start_is_reported_as_not_proven_not_as_refused(tmp_path, monkeypatch):
     m, t = _with_store(tmp_path, monkeypatch, [_row("downloaded")])
-    m.failed_starts[(t.id, "Qwen/Qwen4-35B-A3B")] = {
-        "refusal": "no", "timestamp": 1797150000.0}
+    m._record_failed_start(t.id, "Qwen/Qwen4-35B-A3B", "no")
     check = m._keep_resident_check(t, ["Qwen/Qwen4-35B-A3B"])
     assert check["not_runnable"] == ["Qwen/Qwen4-35B-A3B"]
 

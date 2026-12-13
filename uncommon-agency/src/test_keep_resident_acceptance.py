@@ -178,8 +178,7 @@ def test_a_model_the_box_refused_before_is_warned_about(tmp_path, monkeypatch):
     m, p, t = _with_file(tmp_path)
     monkeypatch.setattr(M, "catalogue",
                         lambda target: {"models": _rows(runnable=False)})
-    m.failed_starts[("tiiny-a", "Qwen/Qwen3.6-35B-A3B")] = {
-        "refusal": "no", "timestamp": 1797150000.0}
+    m._record_failed_start("tiiny-a", "Qwen/Qwen3.6-35B-A3B", "no")
     result = m.set_keep_resident("tiiny-a", ["Qwen/Qwen3.6-35B-A3B"])
     assert result["ok"] is True
     assert result["not_runnable"] == ["Qwen/Qwen3.6-35B-A3B"]

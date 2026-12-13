@@ -38,6 +38,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 _TARGET_LOCKS: dict = {}
 _LOCK_REGISTRY_GUARD = threading.Lock()
 
+#: The refusal ledger, keyed by (config, appliance, model), and shared by
+#: every Mesh in this process for the same reason the lock is: the gateway
+#: builds a fresh Mesh per request, so a ledger on the instance is a new
+#: ledger every time — and the refusal would be forgotten the instant it
+#: was recorded, which is the opposite of what a refusal is for.
+_FAILED_STARTS: dict = {}
+_FAILED_STARTS_GUARD = threading.Lock()
+
+#: How long a refusal is remembered.
+#:
+#: **A refusal is ONE attempt, not a verdict.** The appliance said no
+#: once; an hour later the answer may be different — a transient that
+#: looked permanent, an OS that was upgraded, a model that was swapped.
+#: The old behaviour was "permanent", which is a verdict that never
+#: expires, and a model that failed once was un-loadable for the life of
+#: the process.
+FAILED_START_TTL_S = 3600.0
+
 import capacity  # noqa: E402
 import config_paths  # noqa: E402
 
@@ -1096,7 +1114,7 @@ class Mesh:
                     # count it as present and do not guess.
                     not_runnable.append(mid)
                     continue
-                if (target.id, mid) in self.failed_starts:
+                if self._failed_start(target.id, mid):
                     not_runnable.append(mid)
                     continue
                 try:
@@ -1790,7 +1808,7 @@ class Mesh:
             return "running"
         if target.unsupported_models and row.get("model_id") in target.unsupported_models:
             return "unsupported_os"
-        if (target.id, row.get("model_id", "")) in self.failed_starts:
+        if self._failed_start(target.id, row.get("model_id", "")):
             return "refused_start"
         if status in ("downloaded", "pending", "loading", "available"):
             return "never_started"
@@ -2050,10 +2068,11 @@ class Mesh:
         if target.unsupported_models and model in target.unsupported_models:
             return {"needed": False, "was_resident": [], "ok": False,
                     "error": f"{model} cannot run on {target.id}: the target's OS does not support it"}
-        # Check for a previously-observed permanent refusal. This prevents
-        # re-downloading 48 GB to learn the same thing twice.
-        if (target.id, model) in self.failed_starts:
-            refusal = self.failed_starts[(target.id, model)]
+        # Check for a previously-observed refusal. This prevents
+        # re-downloading 48 GB to learn the same thing twice - for an
+        # hour. A refusal is one attempt, not a verdict, so it expires.
+        refusal = self._failed_start(target.id, model)
+        if refusal:
             return {"needed": False, "was_resident": [], "ok": False,
                     "error": f"{model} was refused by {target.id}: {refusal.get('refusal', 'refusal')}"}
         state = catalogue(target)
@@ -2194,6 +2213,91 @@ class Mesh:
                            {"error": "the restore did not take - the model is "
                                      "not resident, and the pool is not what "
                                      "the borrow found"})})
+        return out
+
+    def _failed_start(self, target_id: str, model: str) -> dict | None:
+        """The recorded refusal for a model on an appliance, if it is
+        still remembered.
+
+        **The ledger is shared across Mesh instances**, because the
+        gateway builds a fresh Mesh per request: a ledger on the instance
+        is a new ledger every time, and the refusal is forgotten the
+        instant it is recorded.
+
+        **A refusal expires.** One attempt is not a verdict — the
+        appliance said no once, and an hour later the answer may be
+        different. An expired entry is dropped on read, so nothing has to
+        sweep it.
+        """
+        key = (str(getattr(self, "config_path", "") or ""), target_id, model)
+        with _FAILED_STARTS_GUARD:
+            entry = _FAILED_STARTS.get(key)
+            if not entry:
+                return None
+            try:
+                age = time.time() - float(entry.get("timestamp") or 0)
+            except (TypeError, ValueError):
+                age = 0.0
+            if age > FAILED_START_TTL_S:
+                _FAILED_STARTS.pop(key, None)
+                return None
+            return entry
+
+    def _record_failed_start(self, target_id: str, model: str, refusal: str) -> None:
+        """Remember that the appliance refused this model."""
+        key = (str(getattr(self, "config_path", "") or ""), target_id, model)
+        with _FAILED_STARTS_GUARD:
+            _FAILED_STARTS[key] = {"refusal": refusal, "timestamp": time.time()}
+
+    def clear_failed_start(self, target_id: str, model: str = "") -> list[str]:
+        """Forget a recorded refusal. The operator's way back.
+
+        The expiry handles the ordinary case — a refusal that was a
+        transient ages out on its own. This handles the case where the
+        operator KNOWS the answer changed: the appliance was upgraded, the
+        model was swapped, the OS was fixed.
+
+        :param target_id: the appliance, or "" for every appliance.
+        :param model: the model, or "" for every model on the appliance.
+        :returns: the keys that were cleared.
+        """
+        prefix = str(getattr(self, "config_path", "") or "")
+        cleared: list[str] = []
+        with _FAILED_STARTS_GUARD:
+            for key in list(_FAILED_STARTS.keys()):
+                if len(key) != 3:
+                    continue
+                cfg, tid, mid = key
+                if cfg != prefix:
+                    continue
+                if target_id and tid != target_id:
+                    continue
+                if model and mid != model:
+                    continue
+                _FAILED_STARTS.pop(key, None)
+                cleared.append("%s/%s" % (tid, mid))
+        return cleared
+
+    def failed_starts_view(self) -> list[dict]:
+        """The remembered refusals, for the doctor and the panel."""
+        prefix = str(getattr(self, "config_path", "") or "")
+        out: list[dict] = []
+        now = time.time()
+        with _FAILED_STARTS_GUARD:
+            for key, entry in list(_FAILED_STARTS.items()):
+                if len(key) != 3 or key[0] != prefix:
+                    continue
+                try:
+                    age = now - float(entry.get("timestamp") or 0)
+                except (TypeError, ValueError):
+                    age = 0.0
+                if age > FAILED_START_TTL_S:
+                    _FAILED_STARTS.pop(key, None)
+                    continue
+                out.append({"target": key[1], "model": key[2],
+                            "refusal": entry.get("refusal", ""),
+                            "seconds_ago": round(age, 1),
+                            "expires_in_s": round(FAILED_START_TTL_S - age, 1)})
         return out
 
     def _target_lock(self, target_id: str):
@@ -2998,10 +3102,7 @@ class Mesh:
                 reason = payload.get("error", {}).get("message", "") or str(payload.get("error") or payload.get("message", ""))
             if not reason:
                 reason = f"HTTP {status}"
-            self.failed_starts[(target_id, model)] = {
-                "refusal": reason,
-                "timestamp": time.time(),
-            }
+            self._record_failed_start(target_id, model, reason)
         return {"ok": ok, "status": status, "target": target_id, "model": model,
                 "action": action, "detail": payload if not isinstance(payload, dict) else payload}
 

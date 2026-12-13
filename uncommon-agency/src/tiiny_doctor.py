@@ -564,6 +564,31 @@ def _runnable_report(mesh) -> list[dict]:
     return rows
 
 
+def _print_refusals(mesh) -> None:
+    """Print the refusals the mesh is still remembering.
+
+    **A refusal is one attempt, not a verdict.** The appliance said no
+    once; it expires on its own, and the doctor says when. The operator
+    can forget one early with `--clear-refusal`.
+    """
+    try:
+        rows = mesh.failed_starts_view()
+    except Exception:
+        return
+    if not rows:
+        return
+    print()
+    print("REFUSALS STILL REMEMBERED")
+    print()
+    for row in rows:
+        print("  %s/%s" % (row.get("target"), row.get("model")))
+        print("      %s" % (row.get("refusal") or "")[:110])
+        print("      %s seconds ago; expires in %s seconds"
+              % (row.get("seconds_ago"), row.get("expires_in_s")))
+    print()
+    print("  Forget one with:  uncommon-agency doctor --clear-refusal TARGET/MODEL")
+
+
 def _print_runnable(rows: list[dict]) -> bool:
     """Print what each appliance can run, and what the config gets wrong."""
     if not rows:
@@ -627,6 +652,12 @@ def main(argv=None) -> int:
                         help="switch a configured target off")
     parser.add_argument("--write", action="store_true",
                         help="save the changes to the config file")
+    parser.add_argument("--clear-refusal", default=None, nargs="?", const="",
+                        help="forget a recorded refusal, as TARGET/MODEL "
+                             "(or TARGET, or no value at all for every one "
+                             "of them). A refusal is one attempt, not a "
+                             "verdict, and it expires on its own - this is "
+                             "for when you know the answer changed.")
     parser.add_argument("--json", action="store_true",
                         help="print the report as JSON")
     args = parser.parse_args(argv)
@@ -645,6 +676,27 @@ def main(argv=None) -> int:
     # Load without filtering, so the doctor can see the switched-off ones.
     mesh = M.Mesh.load(config_path)
     raw_targets = dict((mesh.raw.get("targets") or {}))
+
+    # The operator's way back from a recorded refusal. The expiry handles
+    # the ordinary case; this handles the case where the operator KNOWS
+    # the answer changed - the appliance was upgraded, the model was
+    # swapped, the OS was fixed.
+    if args.clear_refusal is not None:
+        spec = (args.clear_refusal or "").strip()
+        target_id = model = ""
+        if spec:
+            if "/" in spec:
+                target_id, model = spec.split("/", 1)
+            else:
+                target_id = spec
+        cleared = mesh.clear_failed_start(target_id.strip(), model.strip())
+        if cleared:
+            print(f"forgot {len(cleared)} refusal(s):")
+            for key in cleared:
+                print(f"  {key}")
+        else:
+            print("no matching refusal was remembered")
+        return 0
 
     local = _find_local_servers()
     changed = False
@@ -729,6 +781,7 @@ def main(argv=None) -> int:
             "local_servers": local,
             "capabilities": report,
             "runnable": runnable,
+            "refusals": mesh.failed_starts_view(),
         }, indent=2))
         return 0
 
@@ -740,6 +793,7 @@ def main(argv=None) -> int:
     _print_target_table(mesh, local)
     ok = _print_capabilities(report)
     runnable_ok = _print_runnable(runnable)
+    _print_refusals(mesh)
 
     print()
     if not ok:

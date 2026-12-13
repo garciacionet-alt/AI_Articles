@@ -51,7 +51,7 @@ def _mesh(monkeypatch):
                                     "models": [dict(r) for r in rows[target.id]],
                                     "source": "fake"})
     mesh = M.Mesh([box, cloud])
-    mesh.failed_starts[("box-a", "Org/Refused")] = {"refusal": "no", "timestamp": 0}
+    mesh._record_failed_start("box-a", "Org/Refused", "no")
     return mesh
 
 
