@@ -231,6 +231,43 @@ def test_the_panel_shows_the_switch_and_the_lists_together():
     assert "/mesh/config/keep_resident" in js
 
 
+def test_the_controls_are_in_the_tiiny_tab_not_the_routing_tab():
+    """Not every Uncommon Agency deployment has a Tiiny, so the controls
+    that only mean something with one belong in the Tiiny tab rather than
+    in the routing tab every deployment sees."""
+    html = (Path(__file__).resolve().parent / "ui" / "index.html").read_text()
+    routing = html.split('id="panel-routing"', 1)[1].split('id="panel-models"', 1)[0]
+    tiiny = html.split('id="panel-tiiny"', 1)[1].split('id="panel-week"', 1)[0]
+    for marker in ('id="ar-btn-on"', 'id="kr-list"', 'id="kr-desc"',
+                   'id="ar-desc-btn"', 'id="kr-desc-btn"'):
+        assert marker in tiiny, marker + " is not in the Tiiny tab"
+        assert marker not in routing, marker + " is still in the routing tab"
+
+
+def test_the_explanation_is_behind_a_button():
+    """The prose that describes a control is long and it comes from the
+    gateway, so it sits behind a description button instead of filling
+    the panel."""
+    html = (Path(__file__).resolve().parent / "ui" / "index.html").read_text()
+    assert 'id="ar-desc-btn"' in html
+    assert 'id="kr-desc-btn"' in html
+    js = (Path(__file__).resolve().parent / "ui" / "mesh-dashboard.js").read_text()
+    # The description comes from the state the gateway sent, not from a
+    # copy written into the panel.
+    assert 'helpEsc(st.description || "")' in js
+    assert 'openRestoreDescription' in js
+    assert 'openResidentDescription' in js
+
+
+def test_a_mesh_with_no_tiiny_is_told_so():
+    """A deployment with no Tiiny gets the controls taken away, not a
+    switch that cannot do anything."""
+    js = (Path(__file__).resolve().parent / "ui" / "mesh-dashboard.js").read_text()
+    assert "hasTiinyTarget" in js
+    assert "renderTiinyRouting" in js
+    assert 'id="tr-empty"' in (Path(__file__).resolve().parent / "ui" / "index.html").read_text()
+
+
 def test_the_doctor_names_the_models():
     src = (Path(__file__).resolve().parent / "tiiny_doctor.py").read_text()
     assert "keep_resident_state()" in src

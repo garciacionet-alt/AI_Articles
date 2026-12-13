@@ -2731,7 +2731,13 @@ class Handler(BaseHTTPRequestHandler):
             if action not in ("download", "start", "stop"):
                 self._send(400, {"error": f"unknown action {action}"})
                 return
-            self._send(200, m.lifecycle(target, model, action))
+            # A direct start is an OPERATOR action: there is no request
+            # afterwards to clean up after it, so it refuses a headroom
+            # violation and says what would have to stop. `evict: true`
+            # is the operator saying "yes, stop those".
+            result = m.lifecycle(target, model, action,
+                                 evict=bool(b.get("evict")))
+            self._send(200 if result.get("ok") else 409, result)
             return
 
         if path in ("/mesh/reservations", "/reservations"):

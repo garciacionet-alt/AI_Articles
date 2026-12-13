@@ -157,15 +157,34 @@ def test_a_model_not_on_the_box_is_warned_about_not_refused(tmp_path, monkeypatc
         == ["Qwen/Qwen3.6-35B-A3B"]
 
 
+def test_a_model_the_STORE_lists_but_this_box_does_not_is_a_download(
+        tmp_path, monkeypatch):
+    """THE BUG Pax found. The store catalogue is identical on every box,
+    so 'listed' is not 'here'. The row's own status is the evidence."""
+    m, p, t = _with_file(tmp_path)
+    monkeypatch.setattr(M, "catalogue",
+                        lambda target: {"models": _rows(status="not_downloaded")})
+    result = m.set_keep_resident("tiiny-a", ["Qwen/Qwen3.6-35B-A3B"])
+    assert result["ok"] is True
+    assert result["not_in_the_store"] == ["Qwen/Qwen3.6-35B-A3B"], \
+        "a model this box does not have was reported as confirmed"
+    assert result["confirmed"] == []
+    assert any("download" in w for w in result["warnings"])
+
+
 def test_a_model_the_box_refused_before_is_warned_about(tmp_path, monkeypatch):
-    """One attempt is not a verdict."""
+    """One attempt is not a verdict - and the warning says so, rather than
+    calling it a refusal the appliance never made."""
     m, p, t = _with_file(tmp_path)
     monkeypatch.setattr(M, "catalogue",
                         lambda target: {"models": _rows(runnable=False)})
+    m.failed_starts[("tiiny-a", "Qwen/Qwen3.6-35B-A3B")] = {
+        "refusal": "no", "timestamp": 1797150000.0}
     result = m.set_keep_resident("tiiny-a", ["Qwen/Qwen3.6-35B-A3B"])
     assert result["ok"] is True
     assert result["not_runnable"] == ["Qwen/Qwen3.6-35B-A3B"]
-    assert any("said no before" in w for w in result["warnings"])
+    assert any("not a verdict" in w for w in result["warnings"]), \
+        "the warning must not guess a refusal"
 
 
 def test_a_list_that_does_not_fit_is_said_so(tmp_path, monkeypatch):
@@ -274,9 +293,11 @@ def test_a_gateway_with_no_sibling_writes_only_its_own(tmp_path):
 
 def test_the_doctor_names_every_model_and_what_the_box_says():
     src = (Path(__file__).resolve().parent / "tiiny_doctor.py").read_text()
-    assert "NOT ON THE BOX" in src
+    assert "NOT ON THIS BOX" in src
     assert "CANNOT RUN HERE" in src
     assert "refused when last tried" in src
+    # and it names the REASON, rather than deciding for itself
+    assert "_runnable_reason" in src
 
 
 # --- the panel shows it ----------------------------------------------------

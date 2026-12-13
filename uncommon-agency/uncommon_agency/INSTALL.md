@@ -12,7 +12,8 @@ on the target machine.
 ## Requirements
 
 - Python 3.9 or newer
-- macOS or Linux
+- **macOS.** This is a macOS product today: the gateway, the panel, and the
+  launcher are built for a Mac, and other platforms are not supported yet.
 - At least one inference target on the same network - a local AI device
   (a Tiiny appliance, for example) with its API key in `TIINY_API_KEY`, or a
   cloud provider you reach over HTTPS
@@ -28,20 +29,6 @@ python3 -m venv ~/.venvs/uncommon-agency
 source ~/.venvs/uncommon-agency/bin/activate
 pip install uncommon_agency-0.5.0-py3-none-any.whl tiiny_mesh_router-2.2.0-py3-none-any.whl
 ```
-
-## Linux
-
-The same commands. On Debian or Ubuntu:
-
-```sh
-sudo apt install python3-venv
-python3 -m venv ~/.venvs/uncommon-agency
-source ~/.venvs/uncommon-agency/bin/activate
-pip install uncommon_agency-0.5.0-py3-none-any.whl tiiny_mesh_router-2.2.0-py3-none-any.whl
-```
-
-If your distribution ships an externally-managed Python, use a venv as
-above, or install with `pip install --user`.
 
 ## Configure the gateway
 
@@ -111,6 +98,23 @@ curl -s http://127.0.0.1:8767/v1/chat/completions \
 
 The control panel is at <http://127.0.0.1:8767/ui>.
 
+**One routing behaviour to know before you point an agent at this:** if a
+chat secondary is configured (`policy.chat.secondary`, readable at
+`GET /mesh/policy`), the gateway sends the prompt to that secondary when the
+primary target returns upstream HTTP `429` (rate limited). The secondary is
+reached on that condition and no other: a target that is down takes its
+request down with it, and `500`, `502` and `503` come back to the caller as
+errors.
+
+**If you want failover resilience and local-only privacy, point your
+secondary at a local model.** A cloud secondary is a cloud model: the prompt
+goes there when the primary is rate-limited, with no prompt-level consent
+step. A secondary on another appliance or a local server gives you the same
+resilience with the prompt staying on your own hardware. Set it with
+`POST /mesh/policy` (`{"capability": "chat", "secondary": "<mesh_id>"}`) or
+from the Routing tab of the panel. The shipped agent skill has agents check
+the policy before every chat request and refuse an unconsented secondary.
+
 ## Check the installation
 
 ```sh
@@ -162,7 +166,7 @@ only runs inside a Hermes agent.
 
 ## What is portable and what is not
 
-Portable, on macOS and Linux alike:
+Portable, and the same on every supported Mac:
 
 - The gateway, its control panel, and every model it serves.
 - The router's tier table and reasoning-mode control.

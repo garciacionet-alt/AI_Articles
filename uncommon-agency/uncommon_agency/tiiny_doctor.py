@@ -243,24 +243,34 @@ def _print_target_table(mesh: "M.Mesh", local: list[dict]) -> None:
         # only ever fails, and the doctor is where that has to be
         # visible - not at 3am when the restore does not come back.
         for _mid in _models:
-            _where, _why = "", ""
+            # The REASON, from the mesh's own vocabulary. The doctor is
+            # where an operator decides what to do about a keep-resident
+            # model, so "the appliance said no" and "this box does not
+            # have it" have to be told apart - they need different
+            # remedies, and one of them is a 48 GB download.
+            _why = ""
             try:
                 _tg = mesh.by_id.get(_tid)
-                if _tg is not None and _mid in (_tg.unsupported_models or []):
-                    _why = "CANNOT RUN HERE (the appliance's OS does not support it)"
+                if _tg is None:
+                    _why = "no such target"
                 else:
                     _rows = M.catalogue(_tg).get("models") or []
                     _r = next((x for x in _rows if x.get("model_id") == _mid), None)
                     if _r is None:
-                        _why = "NOT ON THE BOX (the restore would have to download it)"
-                    elif _r.get("runnable") is False:
-                        _why = "refused when last tried (the appliance said no)"
-                    elif _r.get("status") == "downloaded":
-                        _why = "on the box, not yet proven"
-                    elif _r.get("status") == "running":
-                        _why = "running now"
+                        _why = "not in the store's catalogue (a download)"
                     else:
-                        _why = "status: %s" % _r.get("status")
+                        _reason = mesh._runnable_reason(_tg, _r)
+                        _why = {
+                            "running": "running now",
+                            "never_started": "on the box, not yet proven",
+                            "not_downloaded": "NOT ON THIS BOX (the store lists it; "
+                                              "the restore would have to download it)",
+                            "unsupported_os": "CANNOT RUN HERE (the appliance's OS "
+                                              "does not support it)",
+                            "refused_start": "refused when last tried (one attempt, "
+                                             "not a verdict)",
+                            "unknown_status": "unknown status: %s" % _r.get("status"),
+                        }.get(_reason, _reason)
             except Exception as e:
                 _why = "could not be checked (%s)" % str(e)[:60]
             print("          %-40s %s" % (_mid[:40], _why))

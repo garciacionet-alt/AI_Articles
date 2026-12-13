@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -31,6 +32,7 @@ from typing import Any, Iterable
 # bare name. Put this file's own directory on the path so the import
 # works no matter where the interpreter was started from.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import capacity  # noqa: E402
 import config_paths  # noqa: E402
 
 DEFAULT_CONFIG = Path(config_paths.env(
@@ -1067,11 +1069,30 @@ class Mesh:
             for mid in checkable:
                 row = by_id.get(mid)
                 if row is None:
+                    # Not even in the STORE's catalogue. The restore would
+                    # have to fetch it whole.
                     not_in_store.append(mid)
                     continue
                 known = True
-                if row.get("runnable") is False:
+                # The catalogue lists every model the STORE carries, on
+                # every box. Being listed is not being here: the row's own
+                # status is the evidence of what THIS box holds. Treating
+                # "listed" as "on the box" is how a 48 GB download surprise
+                # gets called "confirmed".
+                status = (row.get("status") or "").lower()
+                if status == "not_downloaded":
+                    # The store carries it; this box does not.
+                    not_in_store.append(mid)
+                    continue
+                if status not in ("running", "downloaded", "pending",
+                                  "loading", "available"):
+                    # A status the mesh does not recognise. Say so; do not
+                    # count it as present and do not guess.
                     not_runnable.append(mid)
+                    continue
+                if (target.id, mid) in self.failed_starts:
+                    not_runnable.append(mid)
+                    continue
                 try:
                     weights += float(row.get("npu_usage") or 0)
                 except (TypeError, ValueError):
@@ -1187,12 +1208,15 @@ class Mesh:
         warnings: list[str] = []
         if check["not_in_the_store"]:
             warnings.append(
-                "not on the box yet: %s - the restore will have to download "
-                "it first" % (", ".join(check["not_in_the_store"])))
+                "not on %s yet: %s - the restore will have to download "
+                "it first" % (tid, ", ".join(check["not_in_the_store"])))
         if check["not_runnable"]:
+            # The REASON, not a guess. "Refused when last tried" and "the
+            # status was not one the mesh understands" are different
+            # facts, and only one of them is the appliance saying no.
             warnings.append(
-                "refused when last tried on %s: %s - it may work now, but "
-                "the appliance has said no before"
+                "not proven on %s: %s - one attempt is not a verdict, so "
+                "check the reason before treating it as refused"
                 % (tid, ", ".join(check["not_runnable"])))
         cap = check["capacity"]
         if cap["known"] and not cap["fits"]:
@@ -1563,6 +1587,7 @@ class Mesh:
                 row["capabilities"] = self._capabilities_for(m, t)
                 row["routable"] = self._routable(t, row)
                 row["runnable"] = self._runnable(t, row)
+                row["runnable_reason"] = self._runnable_reason(t, row)
                 rows.append(row)
         self._catalogue_cache = (now, list(rows))
         return rows
@@ -1728,27 +1753,68 @@ class Mesh:
             return row.get("status") in ("running", "downloaded")
         return row.get("status") == "available"
 
+    def _runnable_reason(self, target: "Target", row: dict) -> str:
+        """WHY this catalogue row is what it is.
+
+        ``runnable`` says whether a model can run here now. It cannot
+        say why not, and a tri-state alone invites the reader to guess -
+        which is how "the store lists it but this box does not have it"
+        gets reported as "the appliance refused it". The reason is the
+        FACT; the tri-state is the consequence, and the two are kept
+        together so they cannot drift.
+
+          * ``running``        - running here. Proven.
+          * ``never_started``  - on disk, never started here. A candidate,
+            not a capability. (The tri-state is ``None``.)
+          * ``not_downloaded`` - the store lists it; THIS box does not
+            have it. (The tri-state is ``False``.)
+          * ``unsupported_os`` - the appliance's operating system cannot
+            run it, whatever the store says. (The tri-state is
+            ``False``.)
+          * ``refused_start``  - a start was refused. ONE attempt, latched
+            for the life of the process, so it is an observation and not
+            a verdict - and the reason carries the timestamp so a reader
+            can see how old it is. (The tri-state is ``False``.)
+          * ``unknown_status`` - a status the mesh does not recognise.
+            (The tri-state is ``False``, because "I do not understand
+            this" is not "it works".)
+        """
+        status = (row.get("status") or "").lower()
+        if status == "running":
+            return "running"
+        if target.unsupported_models and row.get("model_id") in target.unsupported_models:
+            return "unsupported_os"
+        if (target.id, row.get("model_id", "")) in self.failed_starts:
+            return "refused_start"
+        if status in ("downloaded", "pending", "loading", "available"):
+            return "never_started"
+        if status == "not_downloaded":
+            return "not_downloaded"
+        return "unknown_status"
+
     def _runnable(self, target: "Target", row: dict) -> bool | None:
         """The runnable tri-state for one catalogue row.
 
         * ``True``  - running here. Proven.
-        * ``False`` - declared unsupported, refused by the appliance
-          before, or not on the box at all. It cannot run here now,
-          and the row says so rather than staying silent: silence
-          reads as "nobody said no", and the rows that used to be
+        * ``False`` - cannot run here now: unsupported, refused before, or
+          not on this box. It says so rather than staying silent:
+          silence reads as "nobody said no", and the rows that used to be
           silent were exactly the ones this field exists for.
-        * ``None``  - on disk, or listed by a non-appliance target, and
-          never proven here. Unknown - never started. A candidate,
-          not a capability.
+        * ``None``  - on disk and never proven here. Unknown - never
+          started. A candidate, not a capability.
+
+        **The reason is separate, and it is the part that carries the
+        meaning.** ``runnable_reason`` says WHY; this says what follows.
+        A row that is ``False`` because the model is not on this box and
+        a row that is ``False`` because the appliance refused it are
+        different facts with different remedies - one needs a download,
+        the other needs a decision - and a single boolean cannot say
+        which is which.
         """
-        status = (row.get("status") or "").lower()
-        if status == "running":
+        reason = self._runnable_reason(target, row)
+        if reason == "running":
             return True
-        if target.unsupported_models and row.get("model_id") in target.unsupported_models:
-            return False
-        if (target.id, row.get("model_id", "")) in self.failed_starts:
-            return False
-        if status in ("downloaded", "pending", "loading", "available"):
+        if reason == "never_started":
             return None
         return False
 
@@ -1772,6 +1838,7 @@ class Mesh:
             target = self.by_id.get(row.get("target", ""))
             if target is not None:
                 row["runnable"] = self._runnable(target, row)
+                row["runnable_reason"] = self._runnable_reason(target, row)
             rows.append(row)
         return rows
 
@@ -1995,8 +2062,44 @@ class Mesh:
                     "error": f"{model} is {row.get('status')}, not downloaded"}
 
         was = [r["model_id"] for r in state["models"] if r.get("status") == "running"]
-        r = self.lifecycle(target.id, model, "start")
-        ok = bool(r.get("ok"))
+        with self._target_lock(target.id):
+            # Re-read the facts INSIDE the lock. A plan made outside it is
+            # a plan against a pool another borrow may already have used.
+            facts = self._capacity_facts(target)
+            plan = self.capacity_plan(target, [model], facts=facts)
+            evicted: list[str] = []
+            if not plan.fits:
+                if plan.blocked:
+                    # Something has work in flight, or another agent holds
+                    # it. Refuse with the arithmetic and the blocker named:
+                    # a retryable refusal the caller can act on, not a
+                    # silent co-load that leaves the pool at 95% with
+                    # nowhere to put the caches.
+                    return {"needed": False, "was_resident": was, "ok": False,
+                            "status": 409, "retryable": True,
+                            "error": ("%s does not fit on %s with the cache "
+                                      "headroom: %s. Blocked by %s."
+                                      % (model, target.id, plan.reason,
+                                         "; ".join("%s (%s)" % (b["model"], b["why"])
+                                                   for b in plan.blocked))),
+                            "capacity": plan.as_dict(),
+                            "blocked": list(plan.blocked),
+                            "model": model, "target": target.id}
+                # Models take turns: stop what has to stop, load what was
+                # asked for, and put the baseline back afterwards. The
+                # unborrow restores it, because the evicted models were
+                # resident before and the restore is "everything that was
+                # resident and is not running now".
+            # Whatever the plan says has to stop, stops - whether or not
+            # the plan ends up fitting. A plan that needs one model to
+            # move is a plan that fits AFTER that model moves, so the
+            # eviction is not conditional on the refusal case.
+            for mid in plan.evict:
+                self.lifecycle(target.id, mid, "stop")
+                evicted.append(mid)
+
+            r = self.lifecycle(target.id, model, "start")
+            ok = bool(r.get("ok"))
         if ok:
             status = self.wait_resident(target.id, model, wait_s=180)
             ok = status == "running"
@@ -2012,9 +2115,11 @@ class Mesh:
                         "loading": True, "status": "loading",
                         "model": model, "target": target.id,
                         "retry_after_s": LOADING_RETRY_S,
+                        "evicted": evicted, "capacity": plan.as_dict(),
                         "error": f"{model} is still loading on {target.id}"}
         return {"needed": True, "was_resident": was, "ok": ok,
-                "status": r.get("status"), "model": model, "target": target.id}
+                "status": r.get("status"), "model": model, "target": target.id,
+                "evicted": evicted, "capacity": plan.as_dict()}
 
     def unborrow(self, target: Target, model: str, was_resident: list[str]) -> list[dict]:
         """Put the device back the way the borrow found it.
@@ -2037,6 +2142,122 @@ class Mesh:
             out.append({"target": target.id, "model": lost, "action": "restore",
                         "ok": r2.get("ok"), "http": r2.get("status")})
         return out
+
+    def _target_lock(self, target_id: str):
+        """One lock per appliance.
+
+        Two simultaneous borrows must not each plan against the same
+        free pool, so plan -> evict -> start -> serve has to be one
+        critical section per target. The lock is created on demand and
+        never removed: there are two appliances and the map is small.
+        """
+        locks = getattr(self, "_target_locks", None)
+        if locks is None:
+            locks = {}
+            self._target_locks = locks
+        lock = locks.get(target_id)
+        if lock is None:
+            lock = threading.RLock()
+            locks[target_id] = lock
+        return lock
+
+    def _active_models(self, target: Target) -> set[str]:
+        """The models with work in flight on the appliance.
+
+        The appliance names its own occupants, and a model with an active
+        task is **not evictable**: it is somebody's work in progress, and
+        an appliance-internal task (a vault summary) is nobody's child
+        and does not belong to us at all. Evicting one is how a box ends
+        up serving somebody else's half-finished answer.
+        """
+        try:
+            status, payload, _ = _request(
+                target.admin("/api/v1/npu/status"), target.key())
+        except Exception:
+            return set()
+        if not (status and 200 <= status < 300 and isinstance(payload, dict)):
+            return set()
+        out: set[str] = set()
+        for occ in payload.get("occupants") or []:
+            if not isinstance(occ, dict):
+                continue
+            for inst in occ.get("activate_model") or []:
+                if not isinstance(inst, dict):
+                    continue
+                name = str(inst.get("model_name") or "")
+                if not name:
+                    continue
+                try:
+                    count = int(inst.get("active_request_count") or 0)
+                except (TypeError, ValueError):
+                    count = 0
+                if count or inst.get("active_tasks"):
+                    out.add(name)
+        return out
+
+    def _reserved_models(self, target: Target) -> set[str]:
+        """The models on this appliance that another agent holds.
+
+        A reservation protects a **BOX**, not a model: it says "do not
+        load here, I am using it". So when the box is held by somebody
+        else, every model resident on it is theirs, and none of them may
+        be evicted. Reading it the other way round - trusting a
+        model-level field that may not exist - would make the check a
+        no-op, and a no-op check is worse than none because it looks like
+        one.
+        """
+        try:
+            import reservations
+            holds = reservations.for_device(target.id) or []
+        except Exception:
+            return set()
+        if not holds:
+            return set()
+        try:
+            store = catalogue(target)
+            return {r.get("model_id") for r in (store.get("models") or [])
+                    if r.get("status") == "running"}
+        except Exception:
+            return set()
+
+    def _capacity_facts(self, target: Target) -> dict:
+        """The facts the planner needs, read at the moment of the decision.
+
+        Three sources, and all three are read fresh: the appliance's
+        catalogue (what is resident, and what each model weighs), the
+        appliance's own occupant list (what has work in flight), and the
+        reservation store (what another agent holds). **A plan made
+        against a stale reading is a plan against the wrong pool**, and
+        the pool is what the whole feature is about.
+        """
+        rows: dict = {}
+        try:
+            store = catalogue(target)
+            rows = {r.get("model_id"): r for r in (store.get("models") or [])}
+        except Exception:
+            rows = {}
+        return {
+            "rows": rows,
+            "active": self._active_models(target),
+            "reserved": self._reserved_models(target),
+        }
+
+    def capacity_plan(self, target: Target, wanted,
+                      facts: dict | None = None) -> "capacity.CapacityPlan":
+        """What loading ``wanted`` would do to this appliance's resident set.
+
+        The one place the arithmetic happens. Every path that loads a
+        model asks it, so they cannot disagree - and the disagreement is
+        invisible until a box quietly times out.
+        """
+        facts = facts if facts is not None else self._capacity_facts(target)
+        return capacity.plan(
+            target.id, wanted, facts.get("rows") or {},
+            keep=getattr(target, "keep_resident", None) or [],
+            active=facts.get("active") or set(),
+            reserved=facts.get("reserved") or set(),
+            headroom_pct=float(getattr(target, "cache_headroom_pct",
+                                       capacity.DEFAULT_HEADROOM_PCT) or 0.0))
 
     def _acquire_lease(self, target, model, caller):
         """Check whether an active lease already exists for (target, model, caller).
@@ -2523,7 +2744,8 @@ class Mesh:
             time.sleep(4)
         return status
 
-    def lifecycle(self, target_id: str, model: str, action: str) -> dict:
+    def lifecycle(self, target_id: str, model: str, action: str,
+                  evict: bool = False) -> dict:
         """download | start | stop on a Tiiny, over the device's own HTTP API.
 
         Records permanent failures in `self.failed_starts`: when a start
@@ -2543,6 +2765,60 @@ class Mesh:
             return {"ok": False, "error": f"no target {target_id}"}
         if t.kind != "tiiny":
             return {"ok": False, "error": f"{target_id} is not an appliance; it has no model lifecycle"}
+        if action == "start":
+            # A DIRECT start is an operator action: there is no request
+            # afterwards to clean up after it, so it refuses a headroom
+            # violation and says what would have to stop. It does not
+            # quietly co-load a second 35B model beside the first, which
+            # is how the pool ends up at 95% with nowhere to put the
+            # caches - and how the box latches a PCIe transfer timeout
+            # while still reporting itself ready.
+            #
+            # The plan runs whether or not the operator has consented, so
+            # that `evict: true` can actually DO the stopping instead of
+            # merely lifting the guard.
+            try:
+                _plan = self.capacity_plan(t, [model])
+            except Exception:
+                _plan = None
+            if _plan is not None and (_plan.evict or not _plan.fits):
+                if not _plan.fits and _plan.blocked:
+                    # Something has work in flight, or another agent holds
+                    # it. Even an operator's consent does not reach that.
+                    return {"ok": False, "status": 409,
+                            "error": ("%s does not fit on %s and %s cannot "
+                                      "be stopped: %s"
+                                      % (model, target_id,
+                                         ", ".join(b["model"] for b in _plan.blocked),
+                                         "; ".join("%s (%s)" % (b["model"], b["why"])
+                                                   for b in _plan.blocked))),
+                            "capacity": _plan.as_dict(),
+                            "blocked": list(_plan.blocked),
+                            "hint": "try again once the appliance is free"}
+                if not evict:
+                    # The arithmetic as it is NOW - 48 + 47 + 20 = 115 -
+                    # because that is the sentence that refuses. The
+                    # after-picture (67%) says nothing about why anything
+                    # had to stop.
+                    return {"ok": False, "status": 409,
+                            "error": ("%s does not fit on %s with the cache "
+                                      "headroom: the weights are %.0f%% of the "
+                                      "NPU and the caches need %.0f%% more, so "
+                                      "it does not fit. It would need %s to stop."
+                                      % (model, target_id,
+                                         _plan.weights_before_pct,
+                                         _plan.headroom_pct,
+                                         ", ".join(_plan.evict) or "nothing")),
+                            "capacity": _plan.as_dict(),
+                            "would_evict": list(_plan.evict),
+                            "blocked": list(_plan.blocked),
+                            "hint": "retry with evict=true to stop those models first"}
+                # The operator said yes. **The stopping has to happen
+                # here** - a flag that only lifts the guard would let the
+                # co-load happen silently, which is the exact thing this
+                # guard exists to prevent.
+                for _mid in _plan.evict:
+                    self.lifecycle(target_id, _mid, "stop")
         status, payload, _ = _request(
             t.admin(f"/api/v1/models/{model}/{action}"), t.key(), method="POST", body={})
         ok = status is not None and 200 <= status < 300

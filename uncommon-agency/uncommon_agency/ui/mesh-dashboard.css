@@ -3485,9 +3485,10 @@ input.control[type="password"] {
 
 /* The keep-resident lists. One row per appliance: what it keeps, and what
    it could keep. */
-.kr-list { display: flex; flex-direction: column; gap: 10px; flex: 1 1 100%; }
+.kr-list { display: flex; flex-direction: column; gap: 10px; flex: 1 1 100%; min-width: 0; }
 .kr-box {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  min-width: 0;
   background: var(--tm-surface-2, #161b28);
   border: 1px solid var(--tm-border, #212a3c);
   border-radius: 6px; padding: 8px 12px;
@@ -3505,11 +3506,19 @@ input.control[type="password"] {
   color: var(--tm-muted, #98a3b8); font-size: 13px; line-height: 1;
 }
 .kr-chip button:hover { color: var(--tm-fg, #e9edf7); }
-.kr-add { display: inline-flex; align-items: center; gap: 6px; }
+.kr-add { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; flex: 1 1 220px; }
 .kr-add select {
   background: var(--tm-surface, #111623); color: var(--tm-fg, #e9edf7);
   border: 1px solid var(--tm-border, #212a3c); border-radius: 6px;
   padding: 4px 8px; font-size: var(--tm-step--2);
+  /* A model id is a long string, and a select sized by its longest
+     option takes that width with it: the row then runs past the right
+     edge of the panel on a narrow window, and the control the operator
+     needs is the one they cannot reach. So the select is capped and
+     allowed to shrink - the same rule the vault picker already uses. */
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 100%;
 }
 .kr-btn {
   background: var(--tm-accent, #38bdf8); color: #0b101b; border: none;
@@ -3537,3 +3546,31 @@ input.control[type="password"] {
 .kr-warn ul { margin: 4px 0 0; padding-left: 1.2rem; }
 .kr-warn li { margin: 2px 0; }
 .kr-warn .kr-warn-head { font-weight: 600; display: block; margin-bottom: 2px; }
+
+
+/* --------------------------------------------------- description buttons -- */
+
+/* A small button that opens the panel's own help dialog with the
+   gateway's description of the control beside it. Styled like the section
+   help button so the two read as the same kind of thing. */
+.desc-btn {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0 2px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--tm-border-strong, #333c52);
+  background: transparent;
+  color: var(--tm-muted, #98a3b8);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color .12s ease, border-color .12s ease, background .12s ease;
+}
+.desc-btn:hover { color: var(--tm-fg, #e9edf7); border-color: var(--tm-accent, #38bdf8); }
+.desc-btn:focus-visible { outline: 2px solid var(--tm-accent, #38bdf8); outline-offset: 2px; }

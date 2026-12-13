@@ -35,20 +35,16 @@ diversity of the Model Store becomes available to every batch.
 - You need an image and want the right image model rather than the default.
 
 Don't use for: a single-model deployment where every subtask is the same kind
-of work (set `delegation.model` and stop — but still `ensure` that model is
-resident first, because nothing else will), or non-Tiiny providers (the
+of work (set `delegation.model` and stop), or non-Tiiny providers (the
 mechanism is provider-agnostic, but the tier table is Tiiny-specific).
 
 **The lightweight path skips most of this skill.** When the batch needs one
-known model and no wave planning, the whole job is:
-
-```bash
-python3 scripts/tiiny_ctl.py ensure --model "Qwen/Qwen4-35B-A3B"
-```
-
-then delegate. `ensure` is idempotent and lock-aware, and it is what the
-scheduled scan jobs run as their first step. Steps 2-5 and 9 below are for the
-case where the models are not yet known, or the batch spans several.
+known model and no wave planning, the whole job is to delegate: the gateway
+loads a downloaded model when the request arrives, and puts the box back the
+way it found it. **Nothing has to be made resident first.** That was the old
+arrangement, and it is what this skill used to open with. Steps 2-5 and 9
+below are for the case where the models are not yet known, or the batch spans
+several.
 
 ## Prerequisites
 
@@ -164,23 +160,32 @@ process, not a broken config.
 
 ### The tiers
 
-| Tier | Model | NPU | Context | Reasoning | On the device? |
+| Tier | Model | NPU | Context | Reasoning | In the catalogue? |
 |---|---|---|---|---|---|
-| `research` | `InternScience/Sage-A1.5-Turbo` | 48% | 262144 | switch | downloaded |
-| `research` (alt) | `endless-frontier/BigBang-v1-Turbo` | 54% | 131072 | switch | downloaded |
-| `index` | `openai/gpt-oss-20b` | 27% | 131072 | **levels only** | **resident** |
-| `code` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **resident** |
-| `code` (alt) | `deepreinforce-ai/Ornith-1.0-35B` | 50% | 131072 | switch | downloaded |
-| `code` (alt) | `Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo` | 55% | 65536 | none | downloaded |
-| `code` (heavy) | `Qwen/Qwen3-Coder-Next` | 94% | 131072 | none | not downloaded |
-| `browser` | `Qwen/Qwen3.8-27B` | 52% | 262144 | switch | downloaded |
-| `draft` | `Qwen/Qwen3.5-9B` | 29% | 131072 | switch | downloaded |
-| `general` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **resident** |
+| `research` | `InternScience/Sage-A1.5-Turbo` | 48% | 262144 | switch | on disk |
+| `research` (alt) | `endless-frontier/BigBang-v1-Turbo` | 54% | 131072 | switch | on disk |
+| `index` | `openai/gpt-oss-20b` | 27% | 131072 | **levels only** | **running** |
+| `code` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **running** |
+| `code` (alt) | `deepreinforce-ai/Ornith-1.0-35B` | 50% | 131072 | switch | on disk |
+| `code` (alt) | `Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo` | 55% | 65536 | none | on disk |
+| `code` (heavy) | `Qwen/Qwen3-Coder-Next` | 94% | 131072 | none | absent |
+| `browser` | `Qwen/Qwen3.8-27B` | 52% | 262144 | switch | on disk |
+| `draft` | `Qwen/Qwen3.5-9B` | 29% | 131072 | switch | on disk |
+| `general` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **running** |
 
 The Reasoning column is a snapshot of what the device reported on 2026-11-09.
 **The device is the authority** — the router reads the capability at route
 time, so this table can go stale without breaking anything. See
 [Thinking mode](#thinking-mode).
+
+**The last column is the catalogue's tri-state, and it is read live, not
+from this table.** `runnable: true` means running and PROVEN — that is what
+"running" says. `null` means on disk and never started: a candidate, not a
+capability, and the gateway will load it for the request. `false` means
+unsupported, refused before, or not on the box at all, and **the router
+never picks a false row** — if every candidate is false, the route fails
+visibly rather than going somewhere else. "On disk" here means `null`, and
+"absent" means the model is not in the catalogue at all.
 
 ### The commands
 
@@ -707,29 +712,28 @@ Tiiny will trigger it. Read `policy` before a long run: an `image_gen` primary
 of `tiiny-b`, an `embedding` secondary of `tiiny-a/...`, or a `chat`
 secondary on the other box are each an eviction waiting for one request.
 
-- **`ensure` replaces it.** Before delegating, make the model resident:
+- **The gateway loads it; the plugin never does.** The router reads the
+  catalogue's runnable tri-state and picks a model the appliance has been
+  PROVEN to run. The request then goes through Uncommon Agency, whose
+  `borrow` loads a downloaded model for the request and restores the box
+  afterwards. **The plugin does not load a model and does not touch an
+  appliance** — `ENSURE_ON_ROUTE` is gone, and there is no environment
+  variable that brings it back. A model that is downloaded but not resident
+  is not a preparation step; it is an ordinary request the gateway serves.
+
+  `ensure` is still the OPERATOR's tool, for the case where you want a model
+  resident before the child runs — a child that will make many calls, and you
+  would rather not pay the load each time:
 
 ```bash
 python3 scripts/tiiny_ctl.py ensure --model "Qwen/Qwen4-35B-A3B"
 ```
 
-It is idempotent, it checks the cross-agent lock, it evicts explicitly when a
-model does not fit, and it exits non-zero when a model did not land. The two
-scan jobs run it before they dispatch a child — if `ensure` fails, they do not
-delegate, because a missing model means a 404 and a silent fallback to the
-paid provider.
-
-**The router calls `ensure` automatically.** When `ENSURE_ON_ROUTE` is `True`
-(the default), `route_task` calls `ctl.ensure_model(model, quiet=True)` after
-choosing the model and before returning the route. This makes the device ready
-for the child without an extra manual step. The call is idempotent — when the
-model is already running, it costs one HTTP round-trip. When it is not, the
-controller loads it and verifies the load before returning. Exceptions are
-silently caught so a load failure cannot break routing — the device returns 404
-and Hermes falls back to the paid provider as expected.
-
-To disable, set the environment variable ``TIINY_ENSURE_ON_ROUTE=false`` or
-edit ``ENSURE_ON_ROUTE`` in the plugin.
+  It is idempotent, it checks the cross-agent lock, it evicts explicitly when
+  a model does not fit, and it exits non-zero when a model did not land. The
+  two scan jobs run it before they dispatch a child — if `ensure` fails, they
+  do not delegate, because a missing model means a 404 and a silent fallback
+  to the paid provider.
 
 **The plugin is edited in the vault, never in place.** The canonical source is
 ``$VAULT_HOME/skills/tiiny-model-routing/plugin/``. Hermes does *not*
@@ -935,13 +939,15 @@ hand the human a script for it (see the pitfall below).
   asked for. The controller evicts explicitly, keeping the cheapest models
   that fit. Never let a bare `tiiny load` be the only thing that touches the
   device during a batch.
-- **A cold device bills you, and says nothing.** The appliance unloads on
-  reboot. There is no poller putting models back any more, so the *parent*
-  must run `ensure` before it delegates. Skip that and the child gets a 404
-  which Hermes classifies as terminal and answers from the paid provider.
-  Nothing on a timer unloads a model either — an eviction comes from another
-  load, which in practice means a mesh `policy` route pointing at the wrong
-  box. Read `policy` before a long run, not the clock.
+- **A cold device bills you — but only a DIRECT client sees that.** The
+  appliance unloads on reboot, and there is no poller putting models back.
+  Through the gateway that costs a load, not a bill: the request goes through
+  Uncommon Agency, which loads the downloaded model and serves the call. A
+  **direct** client — one pinned to `provider: custom:tiiny` — gets the 404
+  instead, which Hermes classifies as terminal and answers from the paid
+  provider. Nothing on a timer unloads a model either — an eviction comes
+  from another load, which in practice means a mesh `policy` route pointing at
+  the wrong box. Read `policy` before a long run, not the clock.
 
 - **A logged-out CLI session looks exactly like a cold device, and it is
   the more dangerous of the two.** `tiiny load` opens a device-admin session.
@@ -1122,16 +1128,17 @@ hand the human a script for it (see the pitfall below).
   failure. **Fail closed is the point:** a route that cannot serve must be
   legible, not quiet.
 
-- **A cron job pinned to a device provider bypasses the router's residency
-  check — and fails with a 404, daily.** The router can ensure a model is
-  resident before a child runs; a job that pins `provider: custom:tiiny`
-  does not go through the router at all, so it inherits none of that. When
-  the Ant evicts its model, such a job fails with
+- **A cron job pinned to a device provider bypasses the gateway — and fails
+  with a 404, daily.** A job that pins `provider: custom:tiiny` does not go
+  through Uncommon Agency at all, so it inherits none of the gateway's
+  loading, none of its reservations and none of its ledger. When the Ant
+  evicts its model, such a job fails with
   `HTTP 404: "Qwen/Qwen4-35B-A3B" is not loaded` — which reads like a
-  model-id typo and is actually a residency problem. Two fixes, in order of
-  preference: pin the job to the **subscription** provider instead of a box
-  (the parent judges; the heavy work delegates), or accept that the job's
-  provider must be warm at exactly the minute it fires.
+  model-id typo and is actually a residency problem. The fix is to pin the
+  job to the **gateway** provider (`custom:tiinymesh`), which loads the
+  model on the request and records the spend. See "A cron job pinned to a
+  device provider" further down for the incident that cost us the Daily job
+  digest, and for what a direct client cannot see.
 
 - **The plugin's `register()` must tolerate a context without
   `register_tool`.** The bundled-strategy registrar

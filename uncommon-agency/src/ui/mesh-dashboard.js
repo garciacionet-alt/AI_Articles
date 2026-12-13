@@ -2488,6 +2488,7 @@ var STORAGE = {};
 
   function renderAutoRestoreToggle(state) {
     if (!state) return;
+    arState = state;
     updateAutoRestoreButtons(!!state.enabled);
     var status = $("#ar-status");
     if (status) {
@@ -2495,14 +2496,16 @@ var STORAGE = {};
         ? ("On - " + (state.effect || "the gateway will re-load the keep_resident models"))
         : ("Off - " + (state.effect || "the gateway leaves the appliances alone at startup")));
     }
+    // The PROSE that explains the switch is behind the description
+    // button, not in the panel: it is long, and it is the gateway's own
+    // wording rather than a second copy written here. What stays in the
+    // open is the STATE - which is the part that changes.
     var desc = $("#ar-desc");
     if (desc) {
       var targets = state.targets && state.targets.length ? state.targets.join(", ") : "no target";
-      desc.innerHTML = "<strong>" + (state.enabled ? "On." : "Off.") + "</strong> " +
-        (state.description || "") +
-        " <em>Currently: " + (state.enabled ? "on" : "off") +
-        " (default: " + (state.default ? "on" : "off") + "). Targets with a keep_resident model: " +
-        targets + ".</em>";
+      setText(desc, "Currently " + (state.enabled ? "on" : "off") +
+        " (default: " + (state.default ? "on" : "off") +
+        "). Targets with a keep-resident model: " + targets + ".");
     }
     if (!arInitialized) {
       arInitialized = true;
@@ -2514,6 +2517,10 @@ var STORAGE = {};
   }
 
   var arInitialized = false;
+  // The last state the gateway reported, kept so the description button
+  // can open the gateway's OWN wording at the moment it is pressed,
+  // rather than a second copy of it written here that could drift.
+  var arState = null;
   function switchAutoRestore(enabled) {
     var status = $("#ar-status");
     if (status) setText(status, "Saving…");
@@ -2549,18 +2556,19 @@ var STORAGE = {};
     krState = state;
     var list = $("#kr-list");
     var desc = $("#kr-desc");
-    var empty = $("#kr-empty");
     if (!list) return;
     if (!state) {
       list.innerHTML = "";
       if (desc) setText(desc, "");
-      if (empty) empty.hidden = true;
       return;
     }
-    if (desc) setText(desc, (state.description || "") + " " + (state.effect || ""));
+    // The effect, not the prose: the effect is the live answer to "what
+    // happens to these models", and it is what says the switch is OFF and
+    // the lists would restore nothing. The explanation of the feature is
+    // behind the description button.
+    if (desc) setText(desc, state.effect || "");
     var targets = state.targets || {};
     var ids = Object.keys(targets);
-    if (empty) empty.hidden = ids.length > 0;
     var html = "";
     ids.forEach(function (tid) {
       var row = targets[tid] || {};
@@ -2674,6 +2682,81 @@ var STORAGE = {};
         var d = $("#kr-desc");
         if (d) setText(d, "Error: " + describeError(err));
       });
+  }
+
+
+
+  /* --------------------------------------------------- description buttons -- */
+
+  // The prose that explains a control is long, and the gateway is the
+  // only place that knows it. So it lives behind a button, and it is the
+  // GATEWAY's own wording - the same string the API serves and the
+  // doctor prints - rather than a second copy written here that could
+  // drift from what the gateway actually does.
+  //
+  // The button opens the panel's own help dialog, because that is the
+  // house's way of showing prose: a real modal, it takes the focus,
+  // Escape closes it, and the focus comes back to the button.
+  function openRestoreDescription(opener) {
+    var st = arState || {};
+    showHelpDialog("Restore on startup",
+      '<section class="help-sec"><h3>What it does</h3><p>' +
+        helpEsc(st.description || "") + "</p></section>" +
+      '<section class="help-sec"><h3>Right now</h3><ul>' +
+        "<li>Currently " + (st.enabled ? "on" : "off") +
+          " (default: " + (st.default ? "on" : "off") + ").</li>" +
+        "<li>Targets with a keep-resident model: " +
+          helpEsc((st.targets && st.targets.length) ? st.targets.join(", ") : "no target") + ".</li>" +
+        "<li>" + helpEsc(st.effect || "") + "</li>" +
+      "</ul></section>",
+      opener);
+  }
+
+  function openResidentDescription(opener) {
+    var st = krState || {};
+    var targets = st.targets || {};
+    var ids = Object.keys(targets);
+    var rows = "";
+    ids.forEach(function (tid) {
+      var models = (targets[tid] || {}).models || [];
+      rows += "<li>" + helpEsc(tid) + ": " +
+        helpEsc(models.length ? models.join(", ") : "nothing kept resident") + "</li>";
+    });
+    showHelpDialog("Keep resident",
+      '<section class="help-sec"><h3>What it does</h3><p>' +
+        helpEsc(st.description || "") + "</p></section>" +
+      '<section class="help-sec"><h3>Right now</h3><ul>' +
+        (rows || "<li>This mesh has no Tiiny appliance.</li>") +
+        "<li>" + helpEsc(st.effect || "") + "</li>" +
+      "</ul></section>",
+      opener);
+  }
+
+  function wireDescriptionButtons() {
+    var ar = $("#ar-desc-btn");
+    if (ar) ar.addEventListener("click", function () { openRestoreDescription(ar); });
+    var kr = $("#kr-desc-btn");
+    if (kr) kr.addEventListener("click", function () { openResidentDescription(kr); });
+  }
+
+  // The restore and the keep-resident lists are about APPLIANCES. A mesh
+  // with no Tiiny has nothing to keep resident and nothing to restore,
+  // so the controls are not offered at all: a switch that cannot do
+  // anything is a switch nobody can decide about.
+  function hasTiinyTarget(targets) {
+    return (targets || []).some(function (t) {
+      // The SAME test the gateway applies when it builds the
+      // keep-resident state, so the panel and the gateway agree about
+      // which targets can hold a resident model.
+      return t && t.kind === "tiiny";
+    });
+  }
+
+  function renderTiinyRouting(show) {
+    var controls = $("#tr-controls");
+    var empty = $("#tr-empty");
+    if (controls) controls.hidden = !show;
+    if (empty) empty.hidden = show;
   }
 
   /* ------------------------------------------------------------------ tabs -- */
@@ -3633,7 +3716,13 @@ var STORAGE = {};
     renderPolicy(policy, capabilities);
     renderFallbackToggle(data.cloud_fallback);
     renderAutoRestoreToggle(data && data.auto_restore);
-    loadKeepResident();
+    // These controls are about appliances, so a mesh with no Tiiny does
+    // not get them - and it does not pay for the read either, because
+    // that read asks every appliance for its catalogue on every poll.
+    // The gateway decides the same thing when it builds the state.
+    var hasTiiny = hasTiinyTarget(targets);
+    if (hasTiiny) loadKeepResident();
+    renderTiinyRouting(hasTiiny);
     renderTargets(targets, computeRoles(policy));
     renderAMC(data.amc);
     renderMiniMaxQuota(data.minimax_quota);
@@ -3765,6 +3854,22 @@ var STORAGE = {};
   // true - when the behaviour changes, change this too, or the help becomes
   // the most confident wrong thing on the page.
   var SECTION_HELP = {
+    "h-tiiny-routing": {
+      title: "Tiiny routing",
+      purpose: "Decide which models each Tiiny keeps resident, and what the gateway brings back when the estate comes back up. This section is about the appliances, so a mesh with no Tiiny at all has nothing here to set.",
+      how: "Two halves of one feature, read together. The switch says whether the gateway restores at startup; the lists under it say which models each appliance keeps. A list with the switch off restores nothing, so the state line under the list says which case you are in. The explanation of each half is behind its own button, and that explanation is the gateway's own wording rather than a copy written here.",
+      choices: [
+        "Turn Restore on startup on or off.",
+        "Add a model to an appliance's keep-resident list, chosen from the models that appliance actually offers.",
+        "Take a model off a list with the cross on its chip.",
+        "Leave a list empty, which means that appliance keeps nothing resident."
+      ],
+      impact: [
+        "A model kept resident holds that appliance's NPU memory for as long as it is loaded, so a long list is a standing claim on the pool.",
+        "The restore runs when the gateway starts. It does not yet restore a box that reboots while the gateway stays up.",
+        "Both settings are written to the estate config file, so they survive a restart of the gateway and of the appliance."
+      ]
+    },
     "h-vault-subjects": {
       title: "Subjects",
       purpose: "Name what each vault is for. The name is yours to choose - there is no list of known subjects and nothing is refused.",
@@ -4265,20 +4370,13 @@ var STORAGE = {};
 
   var helpOpener = null;
 
-  function openHelp(id, opener) {
-    var help = SECTION_HELP[id];
-    if (!help) return;
+  // Show a body in the panel's own help dialog. Every prose surface
+  // goes through here, so the modal, the focus and the focus-restore all
+  // behave the same way whatever opened it.
+  function showHelpDialog(title, bodyHtml, opener) {
     var dlg = ensureHelpDialog();
-    dlg.querySelector("#help-dialog-title").textContent = help.title;
-    dlg.querySelector(".help-body").innerHTML =
-      '<section class="help-sec"><h3>Purpose</h3><p>' + helpEsc(help.purpose) + "</p></section>" +
-      '<section class="help-sec"><h3>How it works</h3><p>' + helpEsc(help.how) + "</p></section>" +
-      '<section class="help-sec"><h3>Choices you can make</h3><ul>' +
-        help.choices.map(function (c) { return "<li>" + helpEsc(c) + "</li>"; }).join("") +
-      "</ul></section>" +
-      '<section class="help-sec"><h3>What your choices do</h3><ul>' +
-        help.impact.map(function (c) { return "<li>" + helpEsc(c) + "</li>"; }).join("") +
-      "</ul></section>";
+    dlg.querySelector("#help-dialog-title").textContent = title;
+    dlg.querySelector(".help-body").innerHTML = bodyHtml;
     helpOpener = opener || null;
     // showModal() throws if the dialog is already open. The content above has
     // already been swapped in, so just leave it up.
@@ -4291,6 +4389,21 @@ var STORAGE = {};
     }
     var close = dlg.querySelector(".help-close");
     if (close) close.focus();
+  }
+
+  function openHelp(id, opener) {
+    var help = SECTION_HELP[id];
+    if (!help) return;
+    showHelpDialog(help.title,
+      '<section class="help-sec"><h3>Purpose</h3><p>' + helpEsc(help.purpose) + "</p></section>" +
+      '<section class="help-sec"><h3>How it works</h3><p>' + helpEsc(help.how) + "</p></section>" +
+      '<section class="help-sec"><h3>Choices you can make</h3><ul>' +
+        help.choices.map(function (c) { return "<li>" + helpEsc(c) + "</li>"; }).join("") +
+      "</ul></section>" +
+      '<section class="help-sec"><h3>What your choices do</h3><ul>' +
+        help.impact.map(function (c) { return "<li>" + helpEsc(c) + "</li>"; }).join("") +
+      "</ul></section>",
+      opener);
   }
 
   // A button inside a hidden tab panel cannot take focus, so the opener is
@@ -5445,6 +5558,9 @@ var STORAGE = {};
     // The Appearance section is built here, so the help buttons go in
     // after it exists - otherwise it is the one section without one.
     injectHelpButtons();
+    // The two description buttons in the Tiiny tab are in the static
+    // markup, so they are wired once here.
+    wireDescriptionButtons();
 
     var retry = $("#retry");
     if (retry) {
