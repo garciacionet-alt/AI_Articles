@@ -98,7 +98,8 @@ def _read_pypi(version: str | None = None) -> dict | None:
 def check_for_updates(current: str | None = None) -> dict:
     """Check PyPI for a newer version.
 
-    Returns a dict with keys: current, latest, available, message.
+    Returns a dict with keys: current, latest, available, message,
+    release_notes (dict with url, verified, note).
     No telemetry beyond the PyPI HTTP request itself.
     """
     if current is None:
@@ -106,15 +107,92 @@ def check_for_updates(current: str | None = None) -> dict:
     payload = _read_pypi()
     if payload is None:
         return {"current": current, "latest": None, "available": False,
-                "message": "Could not reach PyPI to check for updates."}
+                "message": "Could not reach PyPI to check for updates.",
+                "release_notes": {"url": None, "verified": False,
+                                  "note": "Release notes unavailable while PyPI cannot be reached."}}
     info = payload.get("info", {})
     latest = info.get("version", "")
     available = _version_gt(latest, current)
+    notes = release_notes_for(latest, payload=payload) if latest else {
+        "url": None, "verified": False, "note": "No release version reported by PyPI."
+    }
     if not available:
         return {"current": current, "latest": latest, "available": False,
-                "message": f"Up to date — running {current} (latest {latest})."}
+                "message": f"Up to date — running {current} (latest {latest}).",
+                "release_notes": notes}
     return {"current": current, "latest": latest, "available": True,
-            "message": f"Upgrade available: {current} → {latest}"}
+            "message": f"Upgrade available: {current} → {latest}",
+            "release_notes": notes}
+
+
+def _url_contains_version(url: str, version: str) -> bool:
+    """Fetch a release-notes URL (text/markdown/html) and check if *version* is mentioned."""
+    if not url or not version:
+        return False
+    # Convert GitHub blob URL to raw when checking CHANGELOG.md so the heading is visible.
+    probe = url
+    if "github.com/" in probe and "/blob/" in probe:
+        probe = probe.replace("github.com/", "raw.githubusercontent.com/", 1).replace("/blob/", "/", 1)
+    try:
+        import urllib.request
+        with urllib.request.urlopen(probe, timeout=6) as resp:
+            text = resp.read(200_000).decode("utf-8", "replace")
+        return (f"## [{version}]" in text or f"## {version}" in text or
+                f"v{version}" in text or f"/tag/v{version}" in text or
+                f"Release {version}" in text)
+    except Exception:
+        return False
+
+
+def release_notes_for(version: str, payload: dict | None = None,
+                      fetch_fn=None) -> dict:
+    """Locate verified release notes for *version*, or say honestly none were found.
+
+    Per beta spec: link to the release notes / changelog for that version before
+    the user commits. If notes for that version cannot be found, say so rather
+    than linking somewhere generic and implying they are there.
+    """
+    ver = str(version or "").strip()
+    if not ver:
+        return {"url": None, "verified": False,
+                "note": "No target version specified for release notes."}
+    _fetch = fetch_fn or _url_contains_version
+    info = (payload or {}).get("info") or {}
+    project_urls = info.get("project_urls") or {}
+    candidates: list[str] = []
+    for key in ("Release Notes", "Changelog", "Change Log", "Changes"):
+        u = project_urls.get(key)
+        if isinstance(u, str) and u.strip().startswith(("http://", "https://")):
+            candidates.append(u.strip())
+    # Also check GitHub releases tag URL if Source/Repository/Homepage points to GitHub.
+    for key in ("Source", "Repository", "Homepage"):
+        u = project_urls.get(key) or info.get("home_page") or ""
+        if isinstance(u, str) and "github.com/" in u:
+            base = u.strip().rstrip("/")
+            if "/tree/" in base:
+                base = base.split("/tree/", 1)[0]
+            candidates.append(f"{base}/releases/tag/v{ver}")
+            candidates.append(f"{base}/blob/main/CHANGELOG.md")
+    seen: set[str] = set()
+    for url in candidates:
+        if url in seen:
+            continue
+        seen.add(url)
+        if _fetch(url, ver):
+            return {"url": url, "verified": True,
+                    "note": f"Release notes verified for {ver}."}
+    # Check local CHANGELOG.md in case the version matches the installed tree.
+    here = Path(__file__).resolve().parent
+    for local_cl in (here / "CHANGELOG.md", here.parent / "CHANGELOG.md"):
+        try:
+            text = local_cl.read_text(encoding="utf-8")
+            if f"## [{ver}]" in text or f"## {ver}" in text:
+                return {"url": None, "verified": False,
+                        "note": f"Notes for {ver} exist in local CHANGELOG.md, but no public release-notes URL was verified."}
+        except OSError:
+            pass
+    return {"url": None, "verified": False,
+            "note": f"No published release notes found for version {ver}."}
 
 
 def _version_gt(latest: str, current: str) -> bool:
@@ -203,14 +281,16 @@ def backup_metadata(backup_dir: Path | None = None) -> dict:
             "files_count": len(files)}
 
 
-def refuse_if_busy(reservations_fn=None, locks_fn=None) -> dict:
+def refuse_if_busy(reservations_fn=None, locks_fn=None,
+                   inflight_fn=None) -> dict:
     """Check if an upgrade can proceed. Refuses when busy.
 
-    *reservations_fn* and *locks_fn* are injected for testing.
+    *reservations_fn*, *locks_fn*, and *inflight_fn* are injected for testing.
     """
     active = []
     _reservations_fn = reservations_fn or _get_active
     _locks_fn = locks_fn or _get_controller_locks
+    _inflight_fn = inflight_fn or _get_inflight_requests
     for entry in _reservations_fn():
         for dev in entry.get("devices", [entry.get("device", "?")]):
             expires = float(entry.get("expires", 0))
@@ -220,11 +300,60 @@ def refuse_if_busy(reservations_fn=None, locks_fn=None) -> dict:
     for lock in _locks_fn():
         dev = lock.get("device", "unknown")
         active.append(f"controller lock: {lock.get('identity','?')} on {dev}")
+    for req in _inflight_fn():
+        if isinstance(req, dict):
+            key = req.get("slot") or req.get("target") or "unknown"
+            cnt = int(req.get("count") or 1)
+            active.append(f"in-flight request(s): {cnt} active on {key}")
+        elif req:
+            active.append(f"in-flight request: {req}")
     if active:
         return {"allowed": False, "active": active,
                 "refuse_msg": (f"Upgrade refused: {len(active)} item(s) active. "
                                "Retry when these clear. Do not cancel another agent's work.")}
     return {"allowed": True, "active": [], "refuse_msg": None}
+
+
+def _get_inflight_requests() -> list[dict]:
+    """Current in-flight inference requests recorded by mesh._INFLIGHT.
+
+    Checks both the flat-tree module (``sys.modules["mesh"]``) and the
+    installed package module (``uncommon_agency.mesh``) so an in-flight
+    request is never missed when ``upgrade.py`` lives inside the package
+    while ``gateway.py`` runs in the flat tree.
+    """
+    candidates = []
+    for mod_name in ("mesh", "uncommon_agency.mesh"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None and mod not in candidates:
+            candidates.append(mod)
+    if not candidates:
+        try:
+            from . import mesh as _mesh
+            candidates.append(_mesh)
+        except ImportError:
+            try:
+                import mesh as _mesh
+                candidates.append(_mesh)
+            except ImportError:
+                return []
+    out: list[dict] = []
+    seen_tables: set[int] = set()
+    for _mesh in candidates:
+        guard = getattr(_mesh, "_INFLIGHT_GUARD", None)
+        table = getattr(_mesh, "_INFLIGHT", None)
+        if table is None or id(table) in seen_tables:
+            continue
+        seen_tables.add(id(table))
+        if guard is not None:
+            with guard:
+                items = list(table.items())
+        else:
+            items = list(table.items())
+        for slot, count in items:
+            if int(count or 0) > 0:
+                out.append({"slot": str(slot), "count": int(count)})
+    return out
 
 
 def _get_active():
@@ -437,3 +566,252 @@ def gateway_restart_plan(target: str, current: str) -> dict:
                 "restart_labels": []}
     return {"mode": "unknown", "jobs": [], "package_dir": package_dir,
             "restart_labels": []}
+
+
+def _is_valid_version_token(ver: str) -> bool:
+    """Strict allow-list for a PyPI version string passed to pip/pipx."""
+    import re
+    return bool(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}(?:(?:a|b|rc|post|dev)[0-9]+)?", str(ver or "").strip()))
+
+
+def _is_zipapp_runtime() -> bool:
+    """True when running from a standalone .pyz archive."""
+    here = str(Path(__file__).resolve())
+    return ".pyz" in here
+
+
+def restart_instruction(plan: dict) -> str:
+    """Exact restart instruction matching the detected gateway runtime."""
+    mode = plan.get("mode") or "unknown"
+    jobs = plan.get("jobs") or []
+    labels = [j["label"] for j in jobs if j.get("label")]
+    if mode == "package" and plan.get("restart_labels"):
+        cmds = [f"launchctl kickstart -k gui/$(id -u)/{lbl}"
+                for lbl in plan["restart_labels"]]
+        return " && ".join(cmds)
+    if mode == "deployed":
+        if labels:
+            restarts = " && ".join(f"launchctl kickstart -k gui/$(id -u)/{lbl}" for lbl in labels)
+            return (f"Redeploy the updated package files into the gateway directory, "
+                    f"then restart: {restarts}")
+        return "Redeploy the updated package files into your gateway directory and restart the gateway service."
+    if _is_zipapp_runtime():
+        return "Replace ~/.local/bin/uncommon-agency with the new uncommon-agency.pyz and run: systemctl --user restart uncommon-agency.service"
+    return "Restart your Uncommon Agency gateway service so the new version is serving, then verify GET /mesh/health."
+
+
+def upgrade_status_snapshot(current: str | None = None,
+                            reservations_fn=None,
+                            locks_fn=None,
+                            inflight_fn=None) -> dict:
+    """Local-only upgrade status snapshot. Never contacts PyPI."""
+    cur = current or current_version()
+    method = detect_install_method()
+    plan = gateway_restart_plan(cur, cur)
+    busy = refuse_if_busy(reservations_fn=reservations_fn,
+                          locks_fn=locks_fn,
+                          inflight_fn=inflight_fn)
+    can_self_upgrade = (
+        plan.get("mode") == "package"
+        and method.get("method") in ("pipx", "venv")
+        and not _is_zipapp_runtime()
+    )
+    return {
+        "ok": True,
+        "current_version": cur,
+        "install_method": method.get("method", "unknown"),
+        "gateway_mode": plan.get("mode", "unknown"),
+        "can_self_upgrade": can_self_upgrade,
+        "busy": busy,
+        "restart_step": restart_instruction(plan),
+        "auto_upgrade": False,
+        "telemetry": False,
+    }
+
+
+def execute_panel_upgrade(target: str, *,
+                          current: str | None = None,
+                          reservations_fn=None,
+                          locks_fn=None,
+                          inflight_fn=None,
+                          backup_fn=None,
+                          method_fn=None,
+                          plan_fn=None,
+                          run_fn=None,
+                          restart_fn=None,
+                          verify_fn=None) -> dict:
+    """User-initiated upgrade path invoked from the control panel.
+
+    Safety contract:
+      1. Validate target version format strictly (no shell metacharacters).
+      2. Refuse while busy (reservations, controller locks, or in-flight requests).
+      3. Record previous version and back up metadata BEFORE touching anything;
+         if backup fails, abort immediately. Never log or return key material.
+      4. Always include rollback instructions naming the previous version and
+         the backup path.
+      5. Only self-upgrade in-process when the running gateway IS the installed
+         package inside a known pipx/venv environment. Otherwise return the
+         honest pinned exact command + restart step without mutating code.
+    """
+    ver = str(target or "").strip()
+    if not _is_valid_version_token(ver):
+        return {"ok": False, "status": 400,
+                "error": f"Invalid target version: {ver!r}"}
+
+    prev = current or current_version()
+    busy = refuse_if_busy(reservations_fn=reservations_fn,
+                          locks_fn=locks_fn,
+                          inflight_fn=inflight_fn)
+    if not busy.get("allowed"):
+        return {
+            "ok": False,
+            "status": 409,
+            "reason": "busy",
+            "error": busy.get("refuse_msg") or "Upgrade refused: active work in progress.",
+            "active": busy.get("active") or [],
+            "previous_version": prev,
+            "target_version": ver,
+        }
+
+    # Back up metadata BEFORE making any change; abort on failure.
+    _backup = backup_fn or backup_metadata
+    try:
+        backup = _backup()
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "status": 500,
+            "reason": "backup_failed",
+            "error": f"Metadata backup failed; upgrade aborted before making any changes: {exc}",
+            "previous_version": prev,
+            "target_version": ver,
+        }
+    backup_path = str((backup or {}).get("backup_path") or "")
+    if not backup_path:
+        return {
+            "ok": False,
+            "status": 500,
+            "reason": "backup_failed",
+            "error": "Metadata backup returned no backup path; upgrade aborted.",
+            "previous_version": prev,
+            "target_version": ver,
+        }
+
+    rollback = rollback_instruction(prev, backup_path)
+    method = (method_fn or detect_install_method)()
+    plan = (plan_fn or gateway_restart_plan)(ver, prev)
+    exact_cmd = exact_upgrade_command(ver, method)
+    restart_step = restart_instruction(plan)
+    safe_backup_summary = {
+        "backup_path": backup_path,
+        "files_count": int((backup or {}).get("files_count") or 0),
+    }
+
+    can_self = (
+        plan.get("mode") == "package"
+        and method.get("method") in ("pipx", "venv")
+        and not _is_zipapp_runtime()
+    )
+    if not can_self:
+        return {
+            "ok": True,
+            "status": 200,
+            "mode": "exact_command",
+            "message": (
+                "Metadata backed up. Because this gateway is not running directly "
+                "from a self-replaceable pipx/venv package, run the exact pinned "
+                "command below and then restart the gateway."
+            ),
+            "previous_version": prev,
+            "target_version": ver,
+            "install_method": method.get("method", "unknown"),
+            "gateway_mode": plan.get("mode", "unknown"),
+            "backup": safe_backup_summary,
+            "command": exact_cmd,
+            "restart_step": restart_step,
+            "rollback": rollback,
+        }
+
+    # Package-managed self-upgrade path: run pinned installer, restart, verify.
+    if method.get("method") == "pipx":
+        argv = ["pipx", "upgrade", f"uncommon-agency=={ver}"]
+    else:
+        argv = [sys.executable, "-m", "pip", "install", "--upgrade", f"uncommon-agency=={ver}"]
+
+    _run = run_fn or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=180))
+    try:
+        proc = _run(argv)
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "status": 500,
+            "mode": "failed",
+            "error": f"Installer execution failed: {exc}",
+            "previous_version": prev,
+            "target_version": ver,
+            "backup": safe_backup_summary,
+            "command": exact_cmd,
+            "rollback": rollback,
+        }
+    if getattr(proc, "returncode", 1) != 0:
+        err_tail = (getattr(proc, "stderr", "") or getattr(proc, "stdout", "") or "").strip()[:400]
+        return {
+            "ok": False,
+            "status": 500,
+            "mode": "failed",
+            "error": f"Package install failed (exit {getattr(proc, 'returncode', 1)}): {err_tail}",
+            "previous_version": prev,
+            "target_version": ver,
+            "backup": safe_backup_summary,
+            "command": exact_cmd,
+            "rollback": rollback,
+        }
+
+    _restart = restart_fn or restart_gateway
+    restarted = []
+    for label in plan.get("restart_labels") or []:
+        ok, msg = _restart(label)
+        restarted.append({"label": label, "ok": bool(ok), "message": msg})
+        if not ok:
+            return {
+                "ok": False,
+                "status": 500,
+                "mode": "restart_failed",
+                "error": f"Package {ver} installed, but gateway restart failed: {msg}",
+                "previous_version": prev,
+                "target_version": ver,
+                "backup": safe_backup_summary,
+                "restarted": restarted,
+                "rollback": rollback,
+            }
+
+    _verify = verify_fn or verify_running_version
+    matched, health = _verify(gateway_url(), ver)
+    if not matched:
+        return {
+            "ok": False,
+            "status": 500,
+            "mode": "verify_failed",
+            "error": (f"Package {ver} installed, but running gateway did not verify as {ver}: "
+                      f"{health.get('error', health)}"),
+            "previous_version": prev,
+            "target_version": ver,
+            "backup": safe_backup_summary,
+            "restarted": restarted,
+            "health": health,
+            "rollback": rollback,
+        }
+
+    return {
+        "ok": True,
+        "status": 200,
+        "mode": "upgraded",
+        "message": f"Upgraded from {prev} to {ver} and verified gateway health.",
+        "previous_version": prev,
+        "target_version": ver,
+        "running_version": health.get("version"),
+        "backup": safe_backup_summary,
+        "restarted": restarted,
+        "health": health,
+        "rollback": rollback,
+    }

@@ -16,13 +16,16 @@ subcommand.
 ## Requirements
 
 - Python 3.9 or newer
-- **macOS.** This is a macOS product today: the gateway, the panel, and the
-  launcher are built for a Mac, and other platforms are not supported yet.
+- **macOS or Linux/TiinyOS.**
+  - **macOS**: Full control plane, LaunchAgent supervision, and native desktop app.
+  - **Linux & Tiiny Appliances**: Zero-root standalone edge gateway (`uncommon-agency.pyz`) supervised natively under `systemctl --user` without requiring `sudo` or Docker.
 - At least one inference target — a local AI device (a Tiiny appliance, for
   example), a local server such as Off Grid AI Desktop, Ollama, or LM
   Studio, or a cloud provider you reach over HTTPS.
 
 ## Install
+
+### macOS (pip or venv)
 
 ```sh
 python3 -m venv ~/.venvs/uncommon-agency
@@ -30,6 +33,25 @@ source ~/.venvs/uncommon-agency/bin/activate
 pip install uncommon-agency
 uncommon-agency --version
 ```
+
+### Tiiny Appliances & Linux (Zero-Root Standalone)
+
+For Tiiny owners without root or sudo access, Uncommon Agency runs natively in 100% user-space as a single-file executable (`uncommon-agency.pyz`) with zero external dependencies:
+
+```sh
+# One-line user install:
+curl -fsSL https://raw.githubusercontent.com/garciacionet-alt/AI_Articles/main/uncommon-agency/scripts/install-tiiny.sh | bash
+```
+
+Or manually:
+```sh
+mkdir -p ~/.local/bin
+curl -sSL -o ~/.local/bin/uncommon-agency https://raw.githubusercontent.com/garciacionet-alt/AI_Articles/main/uncommon-agency/dist/uncommon-agency.pyz
+chmod +x ~/.local/bin/uncommon-agency
+~/.local/bin/uncommon-agency --port 8770
+```
+
+Runs on port `8770`, communicates with the local NPU on `http://127.0.0.1:80/v1` or `http://127.0.0.1:1234/v1`, uses ~25 MB RAM, and is supervised under `systemctl --user` without touching root.
 
 Install by package name, not by a versioned wheel filename, so this guide
 does not go stale at the next release. `uncommon-agency --check-updates`

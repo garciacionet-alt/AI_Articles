@@ -45,6 +45,7 @@ from . import agent_registry  # noqa: E402
 from . import intent as intent_mod  # noqa: E402
 from . import manifest_resolver as manifest_resolver_mod  # noqa: E402
 from . import manifest_overrides as manifest_overrides_mod  # noqa: E402
+from . import config_engine  # noqa: E402
 
 #: The live activity monitor. One per gateway process; the sampler
 #: thread fills it and the read routes serve from it. Created below,
@@ -336,6 +337,13 @@ def _record_refusal(m, agent, requested, result):
         row["detail"] = detail
     route = (result.get("payload") or {}).get("mesh_route") if isinstance(
         result.get("payload"), dict) else None
+    if isinstance(route, dict) and route.get("failover_from"):
+        row["failover_from"] = route.get("failover_from")
+        row["failover_to"] = route.get("failover_to")
+        row["failover_reason"] = route.get("failover_reason")
+        row["requested"] = requested
+        row["served"] = route.get("served") or row.get("model")
+        row["reason"] = route.get("failover_reason") or result.get("error") or ""
     if isinstance(route, dict) and isinstance(route.get("intent"), dict):
         row["intent_class"] = route["intent"].get("class")
         row["intent_version"] = route["intent"].get("v")
@@ -482,6 +490,7 @@ def _ui_payload(m) -> dict:
 
     return {
         "generated": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+        "version": _version(),
         "theme": {
             "background_image": bg,
             "background_url": ("http://127.0.0.1:%d/ui/background" % PORT) if bg else None,
@@ -490,6 +499,8 @@ def _ui_payload(m) -> dict:
         "policy": {cap: m.policy_for(cap) for cap in
                    ("chat", "embedding", "tts", "asr", "image_gen")},
         "targets": targets,
+        "config_targets": m.raw.get("targets") or {},
+        "auto_restore": m.raw.get("auto_restore", True),
         "pools": m.pools().get("pools", []),
         "capabilities": caps,
         "totals": {
@@ -519,8 +530,8 @@ def _ui_payload(m) -> dict:
         # other.
         "vault": _vault_measure(),
         "cloud_fallback": {
-            "current": "openrouter" if "openrouter" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "minimax" if "minimax" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "other",
-            "model": ((m.policy.get("chat") or {}).get("secondary") or "").strip(),
+            "current": "none" if not (((m.policy.get("chat") or {}).get("secondary") or "").strip()) or (((m.policy.get("chat") or {}).get("secondary") or "").strip()).lower() == "none" else "openrouter" if "openrouter" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "minimax" if "minimax" in (((m.policy.get("chat") or {}).get("secondary") or "").strip()) else "other",
+            "model": (((m.policy.get("chat") or {}).get("secondary") or "").strip()) if (((m.policy.get("chat") or {}).get("secondary") or "").strip()) and (((m.policy.get("chat") or {}).get("secondary") or "").strip()).lower() != "none" else None,
         },
         # The switch, its meaning, and its current value, so the panel can
         # show the setting WITHOUT inventing a second description of it
@@ -541,7 +552,32 @@ _PUBLIC_READS = {"/", "/ui", "/mesh/ui", "/ui/data", "/ui/background",
                  "/mesh/manifest", "/manifest",
                  "/mesh/manifest/overrides", "/manifest/overrides",
                  "/mesh/config/auto_restore",
-                 "/mesh/config/keep_resident"}
+                 "/mesh/config/keep_resident",
+                 "/mesh/upgrade/status"}
+
+def _load_upgrade():
+    """Import the upgrade helper in both installed-package and flat-tree layouts."""
+    import importlib
+    import importlib.util
+    if __package__:
+        try:
+            return importlib.import_module(f"{__package__}.upgrade")
+        except ImportError:
+            pass
+    try:
+        return importlib.import_module("uncommon_agency.upgrade")
+    except ImportError:
+        pass
+    here = Path(__file__).resolve().parent
+    for cand in (here / "upgrade.py", here / "uncommon_agency" / "upgrade.py"):
+        if cand.exists():
+            spec = importlib.util.spec_from_file_location("ua_upgrade", str(cand))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    raise ImportError("upgrade module is not available in this installation")
+
 
 def _version() -> str:
     """The version of the code that is actually running.
@@ -1208,6 +1244,12 @@ def _stream_chat(handler, m, agent, want, body, intent=None,
 
         def _record(result):
             """The ledger write, the same one the buffered path makes."""
+            if len(tried) > 1 and isinstance(result.get("payload"), dict):
+                result["payload"].setdefault("mesh_route", {})
+                result["payload"]["mesh_route"].setdefault("failover_from", tried[0])
+                result["payload"]["mesh_route"].setdefault("failover_to", f"{target.id}/{upstream}")
+                result["payload"]["mesh_route"].setdefault("failover_reason", "429 rate limit")
+                result["payload"]["mesh_route"].setdefault("served", upstream)
             _record_usage(m, agent, want, result)
 
         def _fn():
@@ -1247,11 +1289,20 @@ def _stream_chat(handler, m, agent, want, body, intent=None,
             # choose another box or wait for this one.
             head, sep, _rest = want.partition("/")
             pinned = bool(sep) and head in m.by_id
-            sec_entry = (m.policy.get("chat") or {}).get("secondary")
-            if sec_entry and not pinned and not intent:
+            chat_pol = m.policy.get("chat") or {}
+            sec_entry = (chat_pol.get("secondary") or "").strip()
+            sec_valid = bool(sec_entry) and sec_entry.lower() != "none"
+            fb_enabled = chat_pol.get("fallback_enabled") is not False
+            is_local_only = (
+                bool(body.get("local_only") is True or str(body.get("local_only", "")).strip().lower() in ("true", "1"))
+                or str(body.get("privacy", "")).strip().lower() in ("local", "local_only")
+            )
+            if sec_valid and fb_enabled and not pinned and not intent:
                 sec_target, sec_upstream = m._resolve_entry(sec_entry, "chat")
                 if sec_target is not None and sec_target.id not in tried:
-                    queue.append((sec_target, sec_upstream))
+                    is_cloud = (sec_target.kind != "tiiny") and not sec_target.is_local()
+                    if not (is_local_only and is_cloud):
+                        queue.append((sec_target, sec_upstream))
     status, payload = _refusal_body(last)
     handler._send(status, payload)
 
@@ -1364,6 +1415,14 @@ def _record_usage(m, agent: str, requested: str, result: dict) -> None:
         "status": result.get("status"),
         "counted": usage is not None,
     }
+    route = payload.get("mesh_route") if isinstance(payload, dict) else None
+    if isinstance(route, dict) and route.get("failover_from"):
+        row["failover_from"] = route.get("failover_from")
+        row["failover_to"] = route.get("failover_to")
+        row["failover_reason"] = route.get("failover_reason")
+        row["requested"] = requested
+        row["served"] = route.get("served") or row.get("model")
+        row["reason"] = route.get("failover_reason")
     # A scheduled job names itself in the ledger, not just its agent id:
     # job_id/job_name come from the registry metadata, with the agent-id
     # parse as the fallback for a row that predates the metadata. An
@@ -2003,6 +2062,14 @@ _PANEL_SCOPE_PATHS = frozenset({
     "/mesh/config/keep_resident",
     "/mesh/config/auto_restore",
     "/mesh/manifest/overrides",
+    "/mesh/policy",
+    "/mesh/config/policy",
+    "/mesh/config/target/enable",
+    "/mesh/config/target/upsert",
+    "/mesh/config/target/save",
+    "/mesh/config/target/remove",
+    "/mesh/upgrade/check",
+    "/mesh/upgrade/apply",
 })
 
 #: Routes requiring `admin`: they change what is loaded, downloaded or
@@ -2019,7 +2086,7 @@ _ADMIN_SCOPE_PREFIXES = ("/mesh/vault/unload/cancel/", "/mesh/vault/unload/resum
 #: told what - revoking an identity, changing policy or config, or
 #: clearing the background image everyone sees.
 _MASTER_SCOPE_PATHS = frozenset({
-    "/mesh/policy", "/mesh/config", "/mesh/config/policy",
+    "/mesh/config",
     "/mesh/config/policy/targets", "/mesh/fallback",
     "/ui/background", "/mesh/background",
 })
@@ -2531,8 +2598,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/mesh/config", "/mesh/config/targets"):
             self._send(200, {
                 "targets": m.raw.get("targets") or {},
+                "config_targets": m.raw.get("targets") or {},
                 "defaults": m.defaults,
                 "policy": m.policy,
+                "auto_restore": m.raw.get("auto_restore", True),
             })
             return
 
@@ -2638,6 +2707,18 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "targets": len(m.targets),
                               "models": len(m.available()),
                               "version": _version()})
+            return
+
+        if path == "/mesh/upgrade/status":
+            # Local-only status: current version, install method, restart
+            # mode, and busy state. Never contacts PyPI (no background
+            # polling, no telemetry).
+            try:
+                upg = _load_upgrade()
+                snap = upg.upgrade_status_snapshot(current=_version())
+                self._send(200, snap)
+            except Exception as exc:  # noqa: BLE001
+                self._send(500, {"ok": False, "error": str(exc)})
             return
 
         if path == "/mesh/vault/status":
@@ -3037,12 +3118,24 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/mesh/fallback":
             chat_sec = ((m.policy.get("chat") or {}).get("secondary") or "").strip()
-            current = "openrouter" if "openrouter" in chat_sec else "minimax" if "minimax" in chat_sec else "other"
+            if not chat_sec or chat_sec.lower() == "none":
+                current = "none"
+                model_val = None
+            elif "openrouter" in chat_sec:
+                current = "openrouter"
+                model_val = chat_sec
+            elif "minimax" in chat_sec:
+                current = "minimax"
+                model_val = chat_sec
+            else:
+                current = "other"
+                model_val = chat_sec
             self._send(200, {
                 "ok": True,
                 "current": current,
-                "model": chat_sec,
+                "model": model_val,
                 "options": {
+                    "none": None,
                     "openrouter": "openrouter/google/gemini-3.8-flash",
                     "minimax": "minimax/MiniMax-M3.1-Flash",
                 },
@@ -3334,13 +3427,27 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/mesh/fallback":
             b = self._body()
-            target_choice = str(b.get("target") or "").strip().lower()
+            target_val = b.get("target")
+            target_choice = str(target_val or "").strip().lower()
+            if target_choice in ("none", "null", ""):
+                res = m.set_policy("chat", secondary="")
+                if not res.get("ok"):
+                    self._send(500, res)
+                    return
+                self._send(200, {
+                    "ok": True,
+                    "current": "none",
+                    "model": None,
+                    "hermes_synced": False,
+                    "hermes_fallback": None,
+                })
+                return
             options = {
                 "openrouter": ("openrouter/google/gemini-3.8-flash", "openrouter", "google/gemini-3.8-flash"),
                 "minimax": ("minimax/MiniMax-M3.1-Flash", "minimax", "MiniMax-M3"),
             }
             if target_choice not in options:
-                self._send(400, {"error": f"target must be one of: {list(options.keys())}"})
+                self._send(400, {"error": f"target must be one of: {['none'] + list(options.keys())}"})
                 return
             mesh_secondary, hermes_prov, hermes_mod = options[target_choice]
             res = m.set_policy("chat", secondary=mesh_secondary)
@@ -3383,6 +3490,141 @@ class Handler(BaseHTTPRequestHandler):
             # refuses anything that is not a real boolean.
             result = m.set_auto_restore(b.get("enabled"))
             self._send(200 if result.get("ok") else 400, result)
+            return
+
+        if path == "/mesh/upgrade/check":
+            # User-initiated PyPI update check (no telemetry, no auto-apply).
+            try:
+                upg = _load_upgrade()
+                cur = _version()
+                check = upg.check_for_updates(cur)
+                snap = upg.upgrade_status_snapshot(current=cur)
+                target = check.get("latest") or cur
+                method = upg.detect_install_method()
+                exact_cmd = upg.exact_upgrade_command(target, method)
+                rollback_preview = upg.rollback_instruction(
+                    cur, "<backup-directory-created-before-upgrade>")
+                self._send(200, {
+                    "ok": True,
+                    "current": check.get("current", cur),
+                    "latest": check.get("latest"),
+                    "available": bool(check.get("available")),
+                    "message": check.get("message", ""),
+                    "release_notes": check.get("release_notes") or {
+                        "url": None, "verified": False,
+                        "note": "No release notes verified.",
+                    },
+                    "install_method": snap.get("install_method", "unknown"),
+                    "gateway_mode": snap.get("gateway_mode", "unknown"),
+                    "can_self_upgrade": bool(snap.get("can_self_upgrade")),
+                    "busy": snap.get("busy") or {"allowed": True, "active": []},
+                    "exact_command": exact_cmd,
+                    "restart_step": snap.get("restart_step", ""),
+                    "rollback_preview": rollback_preview,
+                    "auto_upgrade": False,
+                    "telemetry": False,
+                })
+            except Exception as exc:  # noqa: BLE001
+                self._send(500, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/mesh/upgrade/apply":
+            # User-initiated upgrade execution. Requires explicit confirmation
+            # and target version. Refuses while busy (409), backs up metadata
+            # first, never logs secrets, and returns either verified upgrade or
+            # honest exact pinned command + restart + rollback instructions.
+            b = self._body()
+            if b.get("confirm") is not True:
+                self._send(400, {
+                    "ok": False,
+                    "error": "Explicit user confirmation required: send confirm: true.",
+                })
+                return
+            target = str(b.get("target") or "").strip()
+            if not target:
+                self._send(400, {"ok": False, "error": "target version is required"})
+                return
+            try:
+                upg = _load_upgrade()
+                result = upg.execute_panel_upgrade(target, current=_version())
+                status_code = int(result.get("status") or (200 if result.get("ok") else 500))
+                self._send(status_code, result)
+            except Exception as exc:  # noqa: BLE001
+                self._send(500, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/mesh/config/target/enable":
+            b = self._body()
+            tid = str(b.get("target") or "").strip()
+            if not tid:
+                self._send(400, {"error": "target is required"})
+                return
+            enabled = b.get("enabled")
+            if not isinstance(enabled, bool):
+                self._send(400, {"error": "enabled must be true or false"})
+                return
+            cfg_path = getattr(m, "config_path", None) or CONFIG
+            try:
+                res = config_engine.apply_config(
+                    cfg_path,
+                    lambda doc: config_engine.set_target_enabled(doc, tid, enabled),
+                )
+                if res.get("ok") and hasattr(m, "_write_sibling"):
+                    try:
+                        m._write_sibling(lambda doc: config_engine.set_target_enabled(doc, tid, enabled))
+                    except Exception:
+                        pass
+                self._send(200 if res.get("ok") else 400, res)
+            except Exception as exc:
+                self._send(400, {"error": str(exc)})
+            return
+
+        if path in ("/mesh/config/target/upsert", "/mesh/config/target/save"):
+            b = self._body()
+            tid = str(b.get("target") or "").strip()
+            spec = b.get("spec")
+            if not tid:
+                self._send(400, {"error": "target is required"})
+                return
+            if not isinstance(spec, dict):
+                self._send(400, {"error": "spec must be an object"})
+                return
+            cfg_path = getattr(m, "config_path", None) or CONFIG
+            try:
+                res = config_engine.apply_config(
+                    cfg_path,
+                    lambda doc: config_engine.upsert_target(doc, tid, spec),
+                )
+                if res.get("ok") and hasattr(m, "_write_sibling"):
+                    try:
+                        m._write_sibling(lambda doc: config_engine.upsert_target(doc, tid, spec))
+                    except Exception:
+                        pass
+                self._send(200 if res.get("ok") else 400, res)
+            except Exception as exc:
+                self._send(400, {"error": str(exc)})
+            return
+
+        if path == "/mesh/config/target/remove":
+            b = self._body()
+            tid = str(b.get("target") or "").strip()
+            if not tid:
+                self._send(400, {"error": "target is required"})
+                return
+            cfg_path = getattr(m, "config_path", None) or CONFIG
+            try:
+                res = config_engine.apply_config(
+                    cfg_path,
+                    lambda doc: config_engine.remove_target(doc, tid),
+                )
+                if res.get("ok") and hasattr(m, "_write_sibling"):
+                    try:
+                        m._write_sibling(lambda doc: config_engine.remove_target(doc, tid))
+                    except Exception:
+                        pass
+                self._send(200 if res.get("ok") else 400, res)
+            except Exception as exc:
+                self._send(400, {"error": str(exc)})
             return
 
         if path in ("/mesh/manifest/overrides", "/manifest/overrides"):
@@ -3753,6 +3995,13 @@ class Handler(BaseHTTPRequestHandler):
             # ledger entry is about who asked, and a request that fails
             # still cost something.
             agent = _caller_agent(self)
+            hdr_local_only = (
+                self.headers.get("X-Local-Only", "").strip().lower() in ("1", "true", "yes", "on")
+                or self.headers.get("X-Privacy", "").strip().lower() in ("local", "local_only", "true", "1")
+                or self.headers.get("Privacy", "").strip().lower() in ("local", "local_only")
+            )
+            if hdr_local_only and isinstance(b, dict):
+                b.setdefault("local_only", True)
             # **The intent is read before the request, because whether
             # the request is a pin or a placement is a question about
             # WHO is asking.** An intent from an identity without the
@@ -4374,13 +4623,8 @@ def _minimax_quota_worker():
             q = minimax_quota.quota(force=True)
             if q.get("ok"):
                 if q.get("is_exhausted"):
-                    m = _load_mesh()
-                    sec = ((m.policy.get("chat") or {}).get("secondary") or "").strip()
-                    if "openrouter" not in sec:
-                        sys.stderr.write(
-                            "[quota:minimax] quota exhausted -> auto-switching fallback to OpenRouter Gemini\n")
-                        m.set_policy("chat", secondary="openrouter/google/gemini-3.8-flash")
-                        _sync_hermes_fallback("openrouter", "google/gemini-3.8-flash")
+                    sys.stderr.write(
+                        "[quota:minimax] quota exhausted (recommend switching fallback to OpenRouter or None; will not auto-switch)\n")
                 else:
                     sys.stderr.write(
                         f"[quota:minimax] healthy (weekly: {q.get('weekly_remaining_percent')}%, "

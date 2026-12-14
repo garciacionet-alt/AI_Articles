@@ -32,9 +32,21 @@ from pathlib import Path
 import config_paths
 
 #: The scopes an agent key may hold. Each is independent — ``route``
-#: does not imply ``read``, ``read`` does not imply ``reserve``, and
-#: nothing implies ``admin``.
-SCOPES = ("route", "read", "reserve", "admin", "panel")
+#: does not imply ``read``, ``read`` does not imply ``reserve``,
+#: nothing implies ``admin``, and ``panel`` governs browser control panel
+#: mutations (/mesh/config/keep_resident, /mesh/config/auto_restore,
+#: /mesh/manifest/overrides). A browser credential for panel operation
+#: requires both ``read`` and ``panel`` (read for panel reads/status,
+#: panel for mutations).
+#:
+#: ``schedule`` is the PLACEMENT scope: it is what ``intent.INTENT_SCOPE``
+#: checks before the mesh will honour an ``X-UA-Intent`` header and pick a
+#: candidate for a job. It is deliberately NOT implied by ``reserve`` --
+#: holding a box is not the same permission as choosing where work runs.
+#: Before it was added here it could not be issued at all, so the intent
+#: path was dead code: the gateway asked for a scope no identity could
+#: ever hold, and every intent was silently downgraded to a hard pin.
+SCOPES = ("route", "read", "reserve", "admin", "panel", "schedule")
 
 
 class StoreCorrupt(Exception):
@@ -422,10 +434,10 @@ def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(
         prog="agent_registry",
-        description="Issue, list and revoke the agent keys Uncommon Agency uses.")
+        description="Issue, list and revoke the agent and panel keys Uncommon Agency uses.")
     sub = ap.add_subparsers(dest="command", required=True)
 
-    p_issue = sub.add_parser("issue", help="issue a key to an agent")
+    p_issue = sub.add_parser("issue", help="issue a key to an agent or panel credential")
     p_issue.add_argument("agent", help="the agent's id")
     p_issue.add_argument("--owner", default="", help="the agent's owner")
     p_issue.add_argument("--display-name", default="",

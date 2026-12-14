@@ -662,7 +662,75 @@ def _run_agent(args) -> int:
         return _agent_issue(args, agent_registry)
     if args.agent_command == "revoke":
         return _agent_revoke(args, agent_registry)
-    print("uncommon-agency: agent needs a command: issue or revoke")
+    if args.agent_command == "models":
+        from . import hermes_setup
+        return hermes_setup.list_curated_models(
+            gateway_url=getattr(args, "gateway_url", None),
+            targets=getattr(args, "target", None),
+            include_downloaded=getattr(args, "include_downloaded", False),
+            as_json=getattr(args, "json", False),
+        )
+    print("uncommon-agency: agent needs a command: issue, revoke, or models")
+    return 2
+
+
+def _run_hermes(args) -> int:
+    """``uncommon-agency hermes setup|refresh|doctor|remove``."""
+    from . import hermes_setup
+
+    cmd = getattr(args, "hermes_command", None)
+    if cmd == "setup":
+        return hermes_setup.setup_hermes(
+            profiles=getattr(args, "profile", None),
+            all_profiles=getattr(args, "all_profiles", False),
+            gateway_url=getattr(args, "gateway_url", None),
+            hermes_bin=getattr(args, "hermes_bin", None),
+            hermes_root=getattr(args, "hermes_root", None),
+            targets=getattr(args, "target", None),
+            models=getattr(args, "model", None),
+            default_model=getattr(args, "default_model", None),
+            include_downloaded=getattr(args, "include_downloaded", False),
+            reserve=getattr(args, "reserve", False),
+            rotate_token=getattr(args, "rotate_token", False),
+            allow_untested_hermes=getattr(args, "allow_untested_hermes", False),
+            dry_run=getattr(args, "dry_run", False),
+            yes=getattr(args, "yes", False),
+            as_json=getattr(args, "json", False),
+        )
+    if cmd == "refresh":
+        return hermes_setup.refresh_hermes(
+            profiles=getattr(args, "profile", None),
+            all_profiles=getattr(args, "all_profiles", False),
+            gateway_url=getattr(args, "gateway_url", None),
+            hermes_bin=getattr(args, "hermes_bin", None),
+            hermes_root=getattr(args, "hermes_root", None),
+            include_downloaded=getattr(args, "include_downloaded", False),
+            default_model=getattr(args, "default_model", None),
+            dry_run=getattr(args, "dry_run", False),
+            yes=getattr(args, "yes", False),
+            as_json=getattr(args, "json", False),
+        )
+    if cmd == "doctor":
+        return hermes_setup.doctor_hermes(
+            profiles=getattr(args, "profile", None),
+            gateway_url=getattr(args, "gateway_url", None),
+            hermes_bin=getattr(args, "hermes_bin", None),
+            hermes_root=getattr(args, "hermes_root", None),
+            smoke=getattr(args, "smoke", False),
+            smoke_model=getattr(args, "smoke_model", None),
+            as_json=getattr(args, "json", False),
+        )
+    if cmd == "remove":
+        return hermes_setup.remove_hermes(
+            profiles=getattr(args, "profile", None),
+            hermes_bin=getattr(args, "hermes_bin", None),
+            hermes_root=getattr(args, "hermes_root", None),
+            revoke_token=getattr(args, "revoke_token", False),
+            dry_run=getattr(args, "dry_run", False),
+            yes=getattr(args, "yes", False),
+            as_json=getattr(args, "json", False),
+        )
+    print("uncommon-agency: hermes needs a command: setup, refresh, doctor, or remove")
     return 2
 
 def main(argv=None) -> int:
@@ -695,7 +763,7 @@ def main(argv=None) -> int:
     # second one, so every flag above keeps working exactly as it did:
     # without a subcommand, nothing below is reached.
     sub = parser.add_subparsers(
-        dest="command", metavar="{uninstall,upgrade}",
+        dest="command", metavar="{uninstall,upgrade,agent,hermes}",
         help="an operator command; without one, the gateway starts")
     p_uninstall = sub.add_parser(
         "uninstall", add_help=False,
@@ -725,6 +793,72 @@ def main(argv=None) -> int:
                          help="a preferred model; repeatable")
     p_revoke = agent_sub.add_parser("revoke", help="revoke an agent's key")
     p_revoke.add_argument("name", help="the agent's id")
+    p_models = agent_sub.add_parser("models", help="list curated models for agent configuration")
+    p_models.add_argument("--curated", action="store_true", default=True,
+                          help="filter to curated chat models (default: True)")
+    p_models.add_argument("--target", action="append", default=[],
+                          help="filter by target ID; repeatable")
+    p_models.add_argument("--include-downloaded", action="store_true",
+                          help="include downloaded but unstarted models")
+    p_models.add_argument("--gateway-url", default=None,
+                          help="gateway root URL (default: http://127.0.0.1:8767)")
+    p_models.add_argument("--json", action="store_true", help="output as JSON")
+
+    # Hermes automated provider management
+    p_hermes = sub.add_parser(
+        "hermes", help="automated Hermes custom provider setup and management")
+    hermes_sub = p_hermes.add_subparsers(dest="hermes_command", required=True)
+
+    # hermes setup
+    h_setup = hermes_sub.add_parser("setup", help="set up Uncommon Agency in Hermes profiles")
+    h_setup.add_argument("--profile", action="append", default=[], help="profile ID to configure; repeatable")
+    h_setup.add_argument("--all-profiles", action="store_true", help="configure all local Hermes profiles")
+    h_setup.add_argument("--gateway-url", default=None, help="gateway root URL")
+    h_setup.add_argument("--hermes-bin", default=None, help="path to hermes binary")
+    h_setup.add_argument("--hermes-root", default=None, help="path to hermes home directory")
+    h_setup.add_argument("--target", action="append", default=[], help="filter by target ID; repeatable")
+    h_setup.add_argument("--model", action="append", default=[], help="explicit mesh_id to include; repeatable")
+    h_setup.add_argument("--default-model", default=None, help="default mesh_id to select in Hermes")
+    h_setup.add_argument("--include-downloaded", action="store_true", help="include downloaded but unstarted models")
+    h_setup.add_argument("--reserve", action="store_true", help="grant reserve scope to profile token")
+    h_setup.add_argument("--rotate-token", action="store_true", help="revoke and re-issue token if existing row exists")
+    h_setup.add_argument("--allow-untested-hermes", action="store_true", help="proceed with untested Hermes versions")
+    h_setup.add_argument("--dry-run", action="store_true", help="print actions without modifying config or issuing keys")
+    h_setup.add_argument("--yes", action="store_true", help="skip interactive confirmation")
+    h_setup.add_argument("--json", action="store_true", help="output machine-readable JSON")
+
+    # hermes refresh
+    h_refresh = hermes_sub.add_parser("refresh", help="refresh models list in Hermes profiles from catalogue")
+    h_refresh.add_argument("--profile", action="append", default=[], help="profile ID to refresh; repeatable")
+    h_refresh.add_argument("--all-profiles", action="store_true", help="refresh all configured profiles")
+    h_refresh.add_argument("--include-downloaded", action="store_true", help="include downloaded models")
+    h_refresh.add_argument("--default-model", default=None, help="override default model")
+    h_refresh.add_argument("--gateway-url", default=None, help="gateway root URL")
+    h_refresh.add_argument("--hermes-bin", default=None, help="path to hermes binary")
+    h_refresh.add_argument("--hermes-root", default=None, help="path to hermes home directory")
+    h_refresh.add_argument("--dry-run", action="store_true", help="print actions without modifying config")
+    h_refresh.add_argument("--yes", action="store_true", help="skip confirmation")
+    h_refresh.add_argument("--json", action="store_true", help="output machine-readable JSON")
+
+    # hermes doctor
+    h_doc = hermes_sub.add_parser("doctor", help="diagnose Hermes configuration and gateway connectivity")
+    h_doc.add_argument("--profile", action="append", default=[], help="profile ID to check; repeatable")
+    h_doc.add_argument("--gateway-url", default=None, help="gateway root URL")
+    h_doc.add_argument("--hermes-bin", default=None, help="path to hermes binary")
+    h_doc.add_argument("--hermes-root", default=None, help="path to hermes home directory")
+    h_doc.add_argument("--smoke", action="store_true", help="run a test completion request")
+    h_doc.add_argument("--smoke-model", default=None, help="model mesh_id to use for smoke test")
+    h_doc.add_argument("--json", action="store_true", help="output machine-readable JSON")
+
+    # hermes remove
+    h_rm = hermes_sub.add_parser("remove", help="remove Uncommon Agency provider from Hermes profiles")
+    h_rm.add_argument("--profile", action="append", default=[], help="profile ID to remove from; repeatable")
+    h_rm.add_argument("--hermes-bin", default=None, help="path to hermes binary")
+    h_rm.add_argument("--hermes-root", default=None, help="path to hermes home directory")
+    h_rm.add_argument("--revoke-token", action="store_true", help="also revoke the agent key and remove from .env")
+    h_rm.add_argument("--dry-run", action="store_true", help="print actions without modifying config")
+    h_rm.add_argument("--yes", action="store_true", help="skip confirmation")
+    h_rm.add_argument("--json", action="store_true", help="output machine-readable JSON")
 
     # parse_known_args rather than parse_args, because the uninstall
     # forwards what it does not recognise to its own parser. The strict
@@ -740,6 +874,10 @@ def main(argv=None) -> int:
         if extra:
             parser.error("unrecognized arguments: %s" % " ".join(extra))
         return _run_agent(args)
+    if args.command == "hermes":
+        if extra:
+            parser.error("unrecognized arguments: %s" % " ".join(extra))
+        return _run_hermes(args)
     if extra:
         parser.error("unrecognized arguments: %s" % " ".join(extra))
 

@@ -2375,6 +2375,28 @@ input.control[type="password"] {
 }
 .mb-kr-btn:hover { border-color: var(--tm-accent, #5b8cff); color: var(--tm-text, #f1f5f9); }
 .mb-kr-btn.active { border-color: #f59e0b; color: #fbbf24; }
+.btn-stop {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--tm-danger, #ef4444);
+  background: transparent;
+  color: var(--tm-danger, #f87171);
+  cursor: pointer;
+  margin-left: 6px;
+  line-height: 1.2;
+}
+.btn-stop:hover {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: #f87171;
+  color: #fff;
+}
+.mb-stop-btn {
+  margin-left: 4px;
+}
+.act-stop-btn {
+  margin-left: auto;
+}
 .kr-box-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .kr-mode-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .kr-mode-select {
@@ -3828,6 +3850,213 @@ input.control[type="password"] {
   flex-direction: column;
   gap: 8px;
 }
+
+/* ----------------------------------------------------------- settings --- */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 14px;
+}
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.settings-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--tm-border, #212a3c);
+}
+.settings-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ap-card .settings-title-group {
+  margin-bottom: 4px;
+}
+.settings-card-head h3 {
+  font-size: var(--tm-step-1, 15px);
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  color: var(--tm-fg, #e9edf7);
+  margin: 0;
+}
+.settings-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--tm-step--1, 12px);
+  flex-wrap: wrap;
+}
+.settings-label {
+  color: var(--tm-fg, #e9edf7);
+  font-weight: 540;
+}
+.settings-msg {
+  font-size: 11px;
+  color: var(--tm-muted, #98a3b8);
+  margin-left: 6px;
+}
+.upgrade-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--tm-surface-2, #161b28);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: 6px;
+  font-size: var(--tm-step--1, 12px);
+}
+.upgrade-panel.err {
+  border-color: var(--tm-down, #ff6f7d);
+}
+.upgrade-panel.ok {
+  border-color: var(--tm-up, #3ecf8e);
+}
+.upgrade-code {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: var(--tm-bg, #0b0f19);
+  border: 1px solid var(--tm-border, #212a3c);
+  font-family: var(--tm-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--tm-fg, #e9edf7);
+}
+.upgrade-link {
+  color: var(--tm-accent, #5b8cff);
+  text-decoration: underline;
+}
+.settings-policy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.settings-policy-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--tm-surface-2, #161b28);
+  border-radius: 6px;
+  border: 1px solid var(--tm-border, #212a3c);
+  flex-wrap: wrap;
+}
+.settings-cap-name {
+  font-weight: 600;
+  font-size: 12px;
+  width: 90px;
+  color: var(--tm-accent-text, #5b8cff);
+}
+.settings-field-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 200px;
+}
+.settings-field-label {
+  font-size: 11px;
+  color: var(--tm-muted, #98a3b8);
+}
+.input-control {
+  background: var(--tm-surface-3, #1e2434);
+  border: 1px solid var(--tm-border, #212a3c);
+  border-radius: 4px;
+  color: var(--tm-fg, #e9edf7);
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  flex: 1 1 auto;
+}
+.input-control:focus {
+  border-color: var(--tm-accent, #5b8cff);
+  outline: none;
+}
+.settings-targets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-target-row {
+  padding: 10px 12px;
+  background: var(--tm-surface-2, #161b28);
+  border-radius: 6px;
+  border: 1px solid var(--tm-border, #212a3c);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.settings-target-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.settings-target-id {
+  font-size: 13px;
+  font-family: var(--tm-font-mono, monospace);
+  color: var(--tm-fg, #e9edf7);
+}
+.settings-target-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.settings-target-meta {
+  font-size: 11px;
+  color: var(--tm-muted, #98a3b8);
+  font-family: var(--tm-font-mono, monospace);
+}
+.settings-form-box {
+  background: var(--tm-surface-2, #161b28);
+  border: 1px solid var(--tm-accent, #5b8cff);
+  border-radius: 8px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.settings-form-box h4 {
+  margin: 0;
+  color: var(--tm-fg, #e9edf7);
+  font-size: 13px;
+}
+.settings-form-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-form-label {
+  font-size: 12px;
+  color: var(--tm-muted, #98a3b8);
+  width: 140px;
+  flex: none;
+}
+.settings-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
 /* == end MESH_CSS == */
 </style>
 </head>
@@ -3907,6 +4136,7 @@ input.control[type="password"] {
       <button type="button" class="tab" role="tab" id="tab-week" aria-controls="panel-week" aria-selected="false" tabindex="-1">Week</button>
       <button type="button" class="tab" role="tab" id="tab-vaults" aria-controls="panel-vaults" aria-selected="false" tabindex="-1">Vaults</button>
       <button type="button" class="tab" role="tab" id="tab-agents" aria-controls="panel-agents" aria-selected="false" tabindex="-1">Agents</button>
+      <button type="button" class="tab" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Settings</button>
     </div>
 
     <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
@@ -4012,6 +4242,7 @@ tiiny-route --all</code></pre>
       <div class="fb-toggle-bar">
         <span class="fb-label">Cloud Fallback:</span>
         <div class="fb-group" id="fb-toggle-group">
+          <button type="button" class="fb-btn" data-target="none" id="fb-btn-none">None (Local Only)</button>
           <button type="button" class="fb-btn" data-target="openrouter" id="fb-btn-or">OpenRouter (Gemini 3.8 Flash)</button>
           <button type="button" class="fb-btn" data-target="minimax" id="fb-btn-mm">MiniMax (M3.1 Flash)</button>
         </div>
@@ -4273,10 +4504,26 @@ tiiny-route --all</code></pre>
     </div>
     </div>
 
+    <div role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" tabindex="0" hidden>
+    <div class="settings-section">
+      <section class="section" aria-labelledby="h-settings">
+        <div class="section-head">
+          <h2 id="h-settings">Settings</h2>
+          <span class="hint">manage inference targets, capability routing policy, and startup restoration</span>
+          <button type="button" class="btn" id="settings-refresh" style="font-size:var(--tm-step--1);">refresh</button>
+        </div>
+        <div class="settings-body" id="settings-body">
+          <div class="empty">Loading settings…</div>
+        </div>
+      </section>
+    </div>
+    </div>
+
   </main>
 
   <footer class="footer">
     <span class="mono" id="api-endpoint">http://127.0.0.1:8767/mesh/ui</span>
+    <span class="mono" id="app-version" aria-label="Running version">v&mdash;</span>
     <span>updated <span id="updated-age">never</span></span>
     <span>read-only view · <button type="button" class="btn" id="refresh">refresh now</button></span>
   </footer>
@@ -4529,18 +4776,19 @@ tiiny-route --all</code></pre>
   }
 
   function updateThemeControl() {
-    var seg = $("#theme-control");
-    if (!seg) return;
+    var segs = document.querySelectorAll('[data-theme-control="1"], #theme-control');
     var choice = themeChoice();
-    var buttons = seg.querySelectorAll(".seg-btn");
-    for (var i = 0; i < buttons.length; i++) {
-      var b = buttons[i];
-      var on = b.getAttribute("data-theme-choice") === choice;
-      b.setAttribute("aria-checked", on ? "true" : "false");
-      b.title =
-        b.getAttribute("data-theme-choice") === "system"
-          ? "Follow the system appearance"
-          : "Always use the " + b.getAttribute("data-theme-choice") + " appearance";
+    for (var s = 0; s < segs.length; s++) {
+      var buttons = segs[s].querySelectorAll(".seg-btn");
+      for (var i = 0; i < buttons.length; i++) {
+        var b = buttons[i];
+        var on = b.getAttribute("data-theme-choice") === choice;
+        b.setAttribute("aria-checked", on ? "true" : "false");
+        b.title =
+          b.getAttribute("data-theme-choice") === "system"
+            ? "Follow the system appearance"
+            : "Always use the " + b.getAttribute("data-theme-choice") + " appearance";
+      }
     }
   }
 
@@ -5239,6 +5487,16 @@ var STORAGE = {};
         if (t.modality) bits.push(t.modality);
         if (t.age_s !== null && t.age_s !== undefined) bits.push(fmtDuration(t.age_s));
         row.appendChild(make("span", "act-task-meta", bits.join(" · ")));
+        if (t.model && entry.target) {
+          var stopBtn = make("button", "btn-stop act-stop-btn", "Stop");
+          stopBtn.type = "button";
+          stopBtn.title = "Stop " + t.model + " on " + entry.target;
+          stopBtn.addEventListener("click", function (e) {
+            e.stopPropagation();
+            stopModelWithConsent(entry.target, t.model);
+          });
+          row.appendChild(stopBtn);
+        }
         card.tasks.appendChild(row);
       });
     }
@@ -6211,9 +6469,48 @@ var STORAGE = {};
 
     var grid = make("div", "ap-grid");
 
+    /* -- theme ------------------------------------------------------ */
+    var themeCard = make("div", "card ap-card");
+    var themeTitleGroup = make("div", "settings-title-group");
+    themeTitleGroup.appendChild(make("h3", null, "Theme"));
+    var themeHelp = makeCardInfoButton("theme");
+    if (themeHelp) themeTitleGroup.appendChild(themeHelp);
+    themeCard.appendChild(themeTitleGroup);
+    themeCard.appendChild(
+      make(
+        "p",
+        "ap-sub",
+        "Follow your operating system's light or dark setting, or pin the panel to Light or Dark."
+      )
+    );
+    var themeSeg = make("div", "seg");
+    themeSeg.setAttribute("data-theme-control", "1");
+    themeSeg.setAttribute("role", "radiogroup");
+    themeSeg.setAttribute("aria-label", "Theme");
+    [["system", "System"], ["light", "Light"], ["dark", "Dark"]].forEach(function (pair) {
+      var b = make("button", "seg-btn", pair[1]);
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("data-theme-choice", pair[0]);
+      b.setAttribute("aria-checked", "false");
+      b.addEventListener("click", function () {
+        setTheme(pair[0]);
+      });
+      themeSeg.appendChild(b);
+    });
+    var themeRow = make("div", "ap-row");
+    themeRow.appendChild(themeSeg);
+    themeCard.appendChild(themeRow);
+    themeCard.appendChild(make("p", "ap-note", "Saved in this browser's local storage and applied before first paint."));
+    grid.appendChild(themeCard);
+
     /* -- background image ------------------------------------------- */
     var bgCard = make("div", "card ap-card");
-    bgCard.appendChild(make("h3", null, "Background image"));
+    var bgTitleGroup = make("div", "settings-title-group");
+    bgTitleGroup.appendChild(make("h3", null, "Background image"));
+    var bgHelp = makeCardInfoButton("bg_image");
+    if (bgHelp) bgTitleGroup.appendChild(bgHelp);
+    bgCard.appendChild(bgTitleGroup);
     bgCard.appendChild(
       make(
         "p",
@@ -6258,7 +6555,11 @@ var STORAGE = {};
 
     /* -- gateway key ------------------------------------------------ */
     var keyCard = make("div", "card ap-card");
-    keyCard.appendChild(make("h3", null, "Gateway key"));
+    var keyTitleGroup = make("div", "settings-title-group");
+    keyTitleGroup.appendChild(make("h3", null, "Gateway key"));
+    var keyHelp = makeCardInfoButton("gateway_key");
+    if (keyHelp) keyTitleGroup.appendChild(keyHelp);
+    keyCard.appendChild(keyTitleGroup);
     keyCard.appendChild(
       make(
         "p",
@@ -6402,6 +6703,8 @@ var STORAGE = {};
           return {
             ok: false,
             status: res.status,
+            reason: (data && data.reason) || null,
+            data: data,
             error: (data && data.error) || ("the gateway answered HTTP " + res.status)
           };
         }
@@ -6435,6 +6738,59 @@ var STORAGE = {};
         }
         return { ok: true, status: res.status, data: data };
       });
+    });
+  }
+
+  function stopModelWithConsent(target, model, onSuccess) {
+    if (!target || !model) return;
+    var reqBody = {
+      action: "stop",
+      target: target,
+      model: model
+    };
+    apiWrite("/mesh/lifecycle", reqBody).then(function (res) {
+      if (res.ok) {
+        if (typeof onSuccess === "function") onSuccess();
+        pollNow();
+        if (modelBrowser && modelBrowser.target === target) {
+          loadModels(target);
+        }
+        return;
+      }
+      var isStrict = (res.status === 409 && (res.reason === "strict_keep_resident" || (res.data && res.data.reason === "strict_keep_resident")));
+      if (isStrict) {
+        var msg = "Model \"" + model + "\" on " + target + " is configured as Strict Keep Resident.\n\n" +
+          "Are you sure you want to stop it? Stopping a Strict Keep Resident model requires explicit user consent.";
+        if (window.confirm(msg)) {
+          var consentBody = {
+            action: "stop",
+            target: target,
+            model: model,
+            consent: true
+          };
+          apiWrite("/mesh/lifecycle", consentBody).then(function (res2) {
+            if (res2.ok) {
+              if (typeof onSuccess === "function") onSuccess();
+              pollNow();
+              if (modelBrowser && modelBrowser.target === target) {
+                loadModels(target);
+              }
+            } else if (res2.status === 403) {
+              window.alert("Cannot stop model: agent credentials cannot consent. A panel or master credential is required.");
+            } else {
+              window.alert("Failed to stop " + model + ": " + (res2.error || ("HTTP " + res2.status)));
+            }
+          }).catch(function (err) {
+            window.alert("Error stopping model: " + describeError(err));
+          });
+        }
+      } else if (res.status === 403) {
+        window.alert("Cannot stop model: agent credentials cannot consent. A panel or master credential is required.");
+      } else {
+        window.alert("Failed to stop " + model + ": " + (res.error || ("HTTP " + res.status)));
+      }
+    }).catch(function (err) {
+      window.alert("Error stopping model: " + describeError(err));
     });
   }
 
@@ -6749,8 +7105,13 @@ var STORAGE = {};
   }
 
   function updateFallbackButtons(activeTarget) {
+    var btnNone = $("#fb-btn-none");
     var btnOr = $("#fb-btn-or");
     var btnMm = $("#fb-btn-mm");
+    if (btnNone) {
+      if (activeTarget === "none") btnNone.classList.add("active");
+      else btnNone.classList.remove("active");
+    }
     if (btnOr) {
       if (activeTarget === "openrouter") btnOr.classList.add("active");
       else btnOr.classList.remove("active");
@@ -6769,7 +7130,7 @@ var STORAGE = {};
         if (status) setText(status, "Error: " + (res.error || "switch failed"));
         return;
       }
-      var label = targetChoice === "openrouter" ? "OpenRouter Gemini" : "MiniMax M3.1";
+      var label = targetChoice === "none" ? "None (Strictly Local)" : targetChoice === "openrouter" ? "OpenRouter Gemini" : "MiniMax M3.1";
       if (status) setText(status, "Fallback active: " + label);
       updateFallbackButtons(targetChoice);
       fetchMesh();
@@ -6780,15 +7141,19 @@ var STORAGE = {};
 
   var fbInitialized = false;
   function renderFallbackToggle(fbData) {
-    var curr = (fbData && fbData.current) || "other";
+    var curr = (fbData && fbData.current) || "none";
     updateFallbackButtons(curr);
     var status = $("#fb-status");
     if (status && (!status.textContent || !status.textContent.trim())) {
-      var label = curr === "openrouter" ? "OpenRouter Gemini" : curr === "minimax" ? "MiniMax M3.1" : (curr || "custom");
+      var label = curr === "none" ? "None (Strictly Local)" : curr === "openrouter" ? "OpenRouter Gemini" : curr === "minimax" ? "MiniMax M3.1" : (curr || "custom");
       setText(status, "Active: " + label);
     }
     if (!fbInitialized) {
       fbInitialized = true;
+      var btnNone = $("#fb-btn-none");
+      if (btnNone) {
+        btnNone.addEventListener("click", function () { switchFallback("none"); });
+      }
       var btnOr = $("#fb-btn-or");
       if (btnOr) {
         btnOr.addEventListener("click", function () { switchFallback("openrouter"); });
@@ -7370,6 +7735,16 @@ var STORAGE = {};
         }
         top.appendChild(make("span", "mb-badge st " + stClass, stLabel));
       }
+      if (m.status === "running") {
+        var stopBtn = make("button", "btn-stop mb-stop-btn", "Stop");
+        stopBtn.type = "button";
+        stopBtn.title = "Stop " + id + " on " + data.target;
+        stopBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          stopModelWithConsent(data.target, id);
+        });
+        top.appendChild(stopBtn);
+      }
       if (krTarget) {
         var isKeep = (krTarget.models || []).indexOf(id) >= 0;
         var curMode = krTarget.mode || "convenience";
@@ -7421,7 +7796,8 @@ var STORAGE = {};
     { id: "tiiny", label: "Tiiny" },
     { id: "week", label: "Week" },
     { id: "vaults", label: "Vaults" },
-    { id: "agents", label: "Agents" }
+    { id: "agents", label: "Agents" },
+    { id: "settings", label: "Settings" }
   ];
 
   // A tab that needs data from the gateway registers a loader here. The
@@ -7461,6 +7837,7 @@ var STORAGE = {};
     }
     if (id === "models") renderModelBrowser();
     if (id === "vaults" && vaultTab) vaultTab.show();
+    if (id === "settings") loadSettings();
     return id;
   }
 
@@ -8180,6 +8557,9 @@ var STORAGE = {};
   }
 
   function renderAll(data) {
+    if (data && data.version) {
+      setText($("#app-version"), "v" + data.version);
+    }
     var theme = data.theme || {};
     applyAccent(theme);
     applyBackground(theme);
@@ -8238,6 +8618,9 @@ var STORAGE = {};
     if (empty) empty.hidden = Object.keys(policy).length > 0;
     var tEmpty = $("#target-empty");
     if (tEmpty) tEmpty.hidden = targets.length > 0;
+    if (currentTab() === "settings") {
+      renderSettings();
+    }
   }
 
   function setConnection(mode, err) {
@@ -8584,8 +8967,107 @@ var STORAGE = {};
       impact: [
         "Revoking an agent is immediate — the agent's key stops working on its next request. The action cannot be undone from the dashboard; you will need to generate a new key."
       ]
+    },
+    "h-settings": {
+      title: "Settings",
+      purpose: "Configure startup auto-restore, cloud fallback consent, and inference targets across the mesh estate, alongside appearance and browser gateway key.",
+      how: "Use the info button on each card for what it is for, why it matters, and what data you need. Toggle startup auto-restore, choose None (Local Only) or a cloud fallback provider, and add, edit, enable, disable, or remove inference targets.",
+      choices: [
+        "Turn startup auto-restore on or off for keep-resident models.",
+        "Choose None (Local Only), OpenRouter, or MiniMax for cloud fallback on HTTP 429.",
+        "Add a new target, edit an existing target's endpoint, kind, priority, and key env var, toggle it on or off, or remove it.",
+        "Upload or remove a background image and save or clear this browser's gateway key."
+      ],
+      impact: [
+        "Changes are written atomically to the gateway configuration file with a backup created first.",
+        "Disabling or removing a target stops new traffic to it immediately.",
+        "Selecting a cloud fallback provider allows unpinned chat prompts to leave local hardware on upstream HTTP 429; None keeps prompts strictly local.",
+        "Startup auto-restore controls whether resident models are reloaded when the gateway starts."
+      ]
     }
   };
+
+  /* ----------------------------------------------- settings cards help -- */
+  /* the author directive (2026-12-14 08:45 PST):
+     "On the settings tab, we need an information button for every card that
+      describes what the card is used, why it's important and what data the user
+      needs to fill out the card."
+     Every Settings card info button opens plain-language help with 3 parts:
+     1. What this is for
+     2. Why it matters (consequences: privacy, residency, keys)
+     3. What you need (actual inputs, data sources, secrets) */
+
+  var SETTINGS_CARD_HELP = {
+    "auto_restore": {
+      title: "Startup Auto-Restore",
+      what: "Controls whether the gateway reloads your configured keep-resident models on local Tiiny appliances when the gateway starts.",
+      why: "When enabled, resident models warm up automatically when the gateway starts so agents do not wait on a cold load; it only loads models that fit within each appliance's available memory headroom. When disabled, models stay unloaded until a request asks for them.",
+      need: "Nothing to fill out — just choose Turn On or Turn Off. Requires a panel or gateway key to save the change."
+    },
+    "cloud_fallback": {
+      title: "Cloud Fallback",
+      what: "Sets an optional secondary cloud provider (OpenRouter or MiniMax) for unpinned chat requests when local appliances return HTTP 429 (rate-limited or busy).",
+      why: "Prompts stay strictly local when set to None (Local Only). Selecting a cloud provider lets unpinned chat requests leave local hardware and incur cloud spend on upstream 429; exact pins (target/model), intent placements, and local-only/private requests never fall back to cloud.",
+      need: "Just a choice: None (Local Only), OpenRouter, or MiniMax. If you choose a cloud provider, its target must be configured with its API key environment variable in the gateway. Requires a panel or gateway key to save."
+    },
+    "targets": {
+      title: "Inference Targets",
+      what: "Adds, edits, enables, disables, or removes inference endpoints — local appliances (such as Tiiny), local servers (Ollama, LM Studio, OffGrid), or cloud providers.",
+      why: "Every enabled target becomes routable across the mesh, letting agents discover models, reserve hardware slots, and send completions. Disabling a target stops new traffic to it while keeping its configuration.",
+      need: "Target ID (unique name, e.g. 'tiiny-1'), Kind ('tiiny', 'openai', or 'anthropic'), Base URL (e.g. 'http://127.0.0.1:8000/v1'), optional Admin URL (for Tiiny lifecycle and residency control), Key Env Var (the environment variable name holding the bearer token, if needed — not the secret itself), and Priority (lower numbers preferred). Requires a panel or gateway key to save."
+    },
+    "system_upgrade": {
+      title: "System & Upgrade",
+      what: "Shows the running Uncommon Agency version, lets you manually check PyPI for newer releases, backs up local metadata, and starts an explicit upgrade or prints the exact pinned command.",
+      why: "Upgrades are strictly user-initiated — never automatic and never polled in the background — with zero telemetry beyond the PyPI lookup itself. Upgrades are refused while reservations, controller locks, or requests are active, metadata is backed up first, and rollback steps naming the previous version are shown before you commit.",
+      need: "Nothing to fill out — click 'Check for updates' to query PyPI, review the target version, release notes, and rollback instructions, then explicitly confirm to upgrade. Requires a panel or gateway key."
+    },
+    "theme": {
+      title: "Theme",
+      what: "Chooses whether the dashboard uses your system appearance, Light mode, or Dark mode.",
+      why: "Adjusts panel contrast and palette to your preference without affecting any gateway routing or data. Your choice is saved in this browser's local storage and applied before first paint so the page does not flash on reload.",
+      need: "Nothing to fill out — just pick System, Light, or Dark. No gateway key is required."
+    },
+    "bg_image": {
+      title: "Background Image",
+      what: "Uploads or removes a custom background image displayed behind the dashboard.",
+      why: "Personalizes the panel visually. The image is stored on the gateway, persists across restarts, and sits beneath a veil so text stays readable in both light and dark themes.",
+      need: "An image file from your computer (PNG, JPEG, WebP, or GIF, up to 12 MB). Optional. Requires a gateway or panel key to upload or remove."
+    },
+    "gateway_key": {
+      title: "Gateway Key",
+      what: "Saves or clears the bearer key this browser sends when making changes to the gateway (settings, targets, fallback, policy, or background).",
+      why: "Reading the dashboard needs no key on loopback, but write actions are refused without an authorized credential. The key is stored only in this browser's local storage — never written into the mesh config — and clearing the field and clicking Save key removes it.",
+      need: "Your panel credential or gateway key from setup (for example, minted with 'uncommon-agency agent' or read from the gateway's key file on the host)."
+    }
+  };
+
+  function openCardHelp(helpId, opener) {
+    var help = SETTINGS_CARD_HELP[helpId];
+    if (!help) return;
+    var bodyHtml =
+      '<section class="help-sec"><h3>What this is for</h3><p>' + helpEsc(help.what) + "</p></section>" +
+      '<section class="help-sec"><h3>Why it matters</h3><p>' + helpEsc(help.why) + "</p></section>" +
+      '<section class="help-sec"><h3>What you need</h3><p>' + helpEsc(help.need) + "</p></section>";
+    showHelpDialog(help.title, bodyHtml, opener);
+  }
+
+  function makeCardInfoButton(helpId) {
+    var help = SETTINGS_CARD_HELP[helpId];
+    if (!help) return null;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "help-btn card-help-btn";
+    btn.setAttribute("aria-label", "About " + help.title);
+    btn.title = "About " + help.title;
+    btn.setAttribute("data-help-card", helpId);
+    btn.innerHTML = '<span aria-hidden="true">i</span>';
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      openCardHelp(helpId, btn);
+    });
+    return btn;
+  }
 
   /* ------------------------------------------------------- the vault guide */
   /* The information button on the Vaults tab. It answers one question:
@@ -10003,6 +10485,568 @@ var STORAGE = {};
     };
   }
 
+  /* ------------------------------------------------------------- settings -- */
+
+  var settingsState = null;
+  var upgradeStatusState = null;
+  var upgradeCheckState = null;
+  var upgradeApplyState = null;
+  var editingTargetId = null;
+  var isAddingTarget = false;
+
+  function loadSettings() {
+    var headers = authHeaders();
+    // Local-only status read: never contacts PyPI.
+    fetch(API_BASE + "/mesh/upgrade/status", { headers: headers })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (snap) {
+        if (snap && snap.ok) {
+          upgradeStatusState = snap;
+          if (snap.current_version) setText($("#app-version"), "v" + snap.current_version);
+          renderSettings();
+        }
+      })
+      .catch(function () {});
+    return fetch(API_BASE + "/mesh/config", { headers: headers })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        settingsState = data || {};
+        renderSettings();
+      })
+      .catch(function () {
+        if (state.data && !settingsState) {
+          settingsState = {
+            targets: state.data.config_targets || {},
+            policy: state.data.policy || {},
+            auto_restore: state.data.auto_restore !== undefined ? state.data.auto_restore : true
+          };
+        }
+        renderSettings();
+      });
+  }
+
+  function renderSettings() {
+    var root = $("#settings-body");
+    if (!root) return;
+    root.textContent = "";
+
+    var cfg = settingsState || {};
+    var targets = cfg.targets || (state.data && state.data.config_targets) || {};
+    var policy = cfg.policy || (state.data && state.data.policy) || {};
+    var autoRestore = cfg.auto_restore !== undefined
+      ? cfg.auto_restore
+      : (state.data && state.data.auto_restore !== undefined ? state.data.auto_restore : true);
+
+    // --- Card 1: Startup Auto-Restore ---
+    var arCard = make("div", "card settings-card");
+    var arHead = make("div", "settings-card-head");
+    var arTitleGroup = make("div", "settings-title-group");
+    arTitleGroup.appendChild(make("h3", "", "Startup Auto-Restore"));
+    var arHelp = makeCardInfoButton("auto_restore");
+    if (arHelp) arTitleGroup.appendChild(arHelp);
+    arHead.appendChild(arTitleGroup);
+    arCard.appendChild(arHead);
+
+    var arBody = make("div", "settings-card-body");
+    var arRow = make("div", "settings-row");
+    arRow.appendChild(make("span", "settings-label", "Restore resident models on gateway startup:"));
+    var arBadge = make("span", "badge " + (autoRestore ? "act-idle" : "act-busy"), autoRestore ? "Enabled" : "Disabled");
+    arRow.appendChild(arBadge);
+
+    var arBtn = make("button", "btn", autoRestore ? "Turn Off" : "Turn On");
+    arBtn.type = "button";
+    var arMsg = make("span", "settings-msg");
+    arBtn.addEventListener("click", function () {
+      arBtn.disabled = true;
+      setText(arMsg, "Saving…");
+      apiWrite("/mesh/config/auto_restore", { enabled: !autoRestore }).then(function (res) {
+        arBtn.disabled = false;
+        if (res.ok) {
+          setText(arMsg, "Saved");
+          loadSettings();
+          pollNow();
+        } else {
+          setText(arMsg, res.error || "Failed");
+        }
+      });
+    });
+    arRow.appendChild(arBtn);
+    arRow.appendChild(arMsg);
+    arBody.appendChild(arRow);
+    arCard.appendChild(arBody);
+    root.appendChild(arCard);
+
+    // --- Card 2: Cloud Fallback ---
+    var fbCard = make("div", "card settings-card");
+    var fbHead = make("div", "settings-card-head");
+    var fbTitleGroup = make("div", "settings-title-group");
+    fbTitleGroup.appendChild(make("h3", "", "Cloud Fallback"));
+    var fbHelp = makeCardInfoButton("cloud_fallback");
+    if (fbHelp) fbTitleGroup.appendChild(fbHelp);
+    fbHead.appendChild(fbTitleGroup);
+    fbCard.appendChild(fbHead);
+
+    var fbBody = make("div", "settings-card-body");
+    var fbDesc = make("p", "hint", "Prompts will remain strictly local unless a cloud secondary is selected. When a cloud secondary is active, requests only leave local resources on upstream HTTP 429 (rate limited). Pinned requests and intent placements never fall back to cloud.");
+    fbBody.appendChild(fbDesc);
+
+    var fbRow = make("div", "settings-row");
+    fbRow.appendChild(make("span", "settings-label", "Secondary Fallback Provider:"));
+
+    var chatSec = ((policy.chat && policy.chat.secondary) || "").trim();
+    var currentTarget = "none";
+    if (chatSec && chatSec.toLowerCase() !== "none") {
+      if (chatSec.indexOf("openrouter") !== -1) currentTarget = "openrouter";
+      else if (chatSec.indexOf("minimax") !== -1) currentTarget = "minimax";
+      else currentTarget = "other";
+    }
+
+    var fbBadge = make("span", "badge " + (currentTarget === "none" ? "act-idle" : "act-busy"),
+      currentTarget === "none" ? "None (Strictly Local)" :
+      currentTarget === "openrouter" ? "OpenRouter (Gemini)" :
+      currentTarget === "minimax" ? "MiniMax (M3.1)" : chatSec);
+    fbRow.appendChild(fbBadge);
+
+    var fbGroup = make("div", "fb-group");
+    var targetsList = [
+      { id: "none", label: "None (Local Only)" },
+      { id: "openrouter", label: "OpenRouter" },
+      { id: "minimax", label: "MiniMax" }
+    ];
+
+    var fbStatus = make("span", "settings-msg");
+
+    targetsList.forEach(function (item) {
+      var btn = make("button", "btn fb-btn" + (currentTarget === item.id ? " active" : ""), item.label);
+      btn.type = "button";
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        setText(fbStatus, "Setting fallback to " + item.label + "…");
+        apiWrite("/mesh/fallback", { target: item.id }).then(function (res) {
+          btn.disabled = false;
+          if (res.ok) {
+            setText(fbStatus, "Saved");
+            loadSettings();
+            pollNow();
+          } else {
+            setText(fbStatus, res.error || "Failed");
+          }
+        }).catch(function (err) {
+          btn.disabled = false;
+          setText(fbStatus, "Error: " + describeError(err));
+        });
+      });
+      fbGroup.appendChild(btn);
+    });
+
+    fbRow.appendChild(fbGroup);
+    fbRow.appendChild(fbStatus);
+    fbBody.appendChild(fbRow);
+    fbCard.appendChild(fbBody);
+    root.appendChild(fbCard);
+
+    // --- Card 3: Inference Targets ---
+    var tgtCard = make("div", "card settings-card");
+    var tgtHead = make("div", "settings-card-head");
+    var tgtTitleGroup = make("div", "settings-title-group");
+    var targetIds = Object.keys(targets);
+    tgtTitleGroup.appendChild(make("h3", "", "Inference Targets (" + targetIds.length + ")"));
+    var tgtHelp = makeCardInfoButton("targets");
+    if (tgtHelp) tgtTitleGroup.appendChild(tgtHelp);
+    tgtHead.appendChild(tgtTitleGroup);
+
+    var addBtn = make("button", "btn", "+ Add Target");
+    addBtn.type = "button";
+    addBtn.addEventListener("click", function () {
+      isAddingTarget = true;
+      editingTargetId = null;
+      renderSettings();
+      var formEl = $("#settings-target-form");
+      if (formEl) formEl.scrollIntoView({ behavior: "smooth" });
+    });
+    tgtHead.appendChild(addBtn);
+    tgtCard.appendChild(tgtHead);
+
+    var tgtBody = make("div", "settings-card-body");
+
+    // If adding or editing, display form
+    if (isAddingTarget || editingTargetId) {
+      var formBox = make("div", "settings-form-box");
+      formBox.id = "settings-target-form";
+      var formTitle = make("h4", "", isAddingTarget ? "Add New Target" : "Edit Target: " + editingTargetId);
+      formBox.appendChild(formTitle);
+
+      var curSpec = (!isAddingTarget && editingTargetId && targets[editingTargetId]) || {};
+
+      var fIdBox = make("div", "settings-form-row");
+      fIdBox.appendChild(make("label", "settings-form-label", "Target ID:"));
+      var fIdInput = make("input", "input-control");
+      fIdInput.type = "text";
+      fIdInput.value = isAddingTarget ? "" : editingTargetId;
+      if (!isAddingTarget) fIdInput.disabled = true;
+      fIdBox.appendChild(fIdInput);
+      formBox.appendChild(fIdBox);
+
+      var fKindBox = make("div", "settings-form-row");
+      fKindBox.appendChild(make("label", "settings-form-label", "Kind:"));
+      var fKindSel = make("select", "input-control");
+      ["openai", "tiiny", "anthropic"].forEach(function (k) {
+        var opt = make("option", "", k);
+        opt.value = k;
+        if ((curSpec.kind || "openai") === k) opt.selected = true;
+        fKindSel.appendChild(opt);
+      });
+      fKindBox.appendChild(fKindSel);
+      formBox.appendChild(fKindBox);
+
+      var fUrlBox = make("div", "settings-form-row");
+      fUrlBox.appendChild(make("label", "settings-form-label", "Base URL:"));
+      var fUrlInput = make("input", "input-control");
+      fUrlInput.type = "text";
+      fUrlInput.value = curSpec.base_url || "";
+      fUrlInput.placeholder = "http://127.0.0.1:8000/v1";
+      fUrlBox.appendChild(fUrlInput);
+      formBox.appendChild(fUrlBox);
+
+      var fAdminBox = make("div", "settings-form-row");
+      fAdminBox.appendChild(make("label", "settings-form-label", "Admin URL (Tiiny):"));
+      var fAdminInput = make("input", "input-control");
+      fAdminInput.type = "text";
+      fAdminInput.value = curSpec.admin_url || "";
+      fAdminInput.placeholder = "http://... (for appliances)";
+      fAdminBox.appendChild(fAdminInput);
+      formBox.appendChild(fAdminBox);
+
+      var fKeyBox = make("div", "settings-form-row");
+      fKeyBox.appendChild(make("label", "settings-form-label", "Key Env Var:"));
+      var fKeyInput = make("input", "input-control");
+      fKeyInput.type = "text";
+      fKeyInput.value = curSpec.key_env || "";
+      fKeyInput.placeholder = "ENV_VAR_NAME";
+      fKeyBox.appendChild(fKeyInput);
+      formBox.appendChild(fKeyBox);
+
+      var fPrioBox = make("div", "settings-form-row");
+      fPrioBox.appendChild(make("label", "settings-form-label", "Priority:"));
+      var fPrioInput = make("input", "input-control");
+      fPrioInput.type = "number";
+      fPrioInput.value = curSpec.priority !== undefined ? curSpec.priority : 20;
+      fPrioBox.appendChild(fPrioInput);
+      formBox.appendChild(fPrioBox);
+
+      var formBtns = make("div", "settings-form-actions");
+      var fSaveBtn = make("button", "btn", "Save Target");
+      fSaveBtn.type = "button";
+      var fCancelBtn = make("button", "btn", "Cancel");
+      fCancelBtn.type = "button";
+      var fStatus = make("span", "settings-msg");
+
+      fCancelBtn.addEventListener("click", function () {
+        isAddingTarget = false;
+        editingTargetId = null;
+        renderSettings();
+      });
+
+      fSaveBtn.addEventListener("click", function () {
+        var tid = fIdInput.value.trim();
+        var base = fUrlInput.value.trim();
+        if (!tid) {
+          setText(fStatus, "Target ID is required");
+          return;
+        }
+        if (!base) {
+          setText(fStatus, "Base URL is required");
+          return;
+        }
+        var spec = {
+          kind: fKindSel.value,
+          base_url: base,
+          priority: parseInt(fPrioInput.value, 10) || 20
+        };
+        var adm = fAdminInput.value.trim();
+        if (adm) spec.admin_url = adm;
+        var kenv = fKeyInput.value.trim();
+        if (kenv) spec.key_env = kenv;
+        if (curSpec.capabilities) spec.capabilities = curSpec.capabilities;
+        if (curSpec.keep_resident) spec.keep_resident = curSpec.keep_resident;
+        if (curSpec.note) spec.note = curSpec.note;
+
+        fSaveBtn.disabled = true;
+        setText(fStatus, "Saving…");
+        apiWrite("/mesh/config/target/upsert", { target: tid, spec: spec }).then(function (res) {
+          fSaveBtn.disabled = false;
+          if (res.ok) {
+            isAddingTarget = false;
+            editingTargetId = null;
+            loadSettings();
+            pollNow();
+          } else {
+            setText(fStatus, res.error || "Failed to save target");
+          }
+        });
+      });
+
+      formBtns.appendChild(fSaveBtn);
+      formBtns.appendChild(fCancelBtn);
+      formBtns.appendChild(fStatus);
+      formBox.appendChild(formBtns);
+      tgtBody.appendChild(formBox);
+    }
+
+    // Target list
+    var tgtList = make("div", "settings-targets-list");
+    if (!targetIds.length) {
+      tgtList.appendChild(make("div", "empty", "No targets configured in estate."));
+    } else {
+      targetIds.forEach(function (tid) {
+        var spec = targets[tid] || {};
+        var isEnabled = spec.enabled !== false;
+
+        var row = make("div", "settings-target-row");
+        var top = make("div", "settings-target-top");
+        top.appendChild(make("strong", "settings-target-id", tid));
+        top.appendChild(make("span", "mb-badge ty", spec.kind || "openai"));
+        top.appendChild(make("span", "mb-badge meta", "P: " + (spec.priority !== undefined ? spec.priority : "—")));
+        top.appendChild(make("span", "badge " + (isEnabled ? "act-idle" : "act-busy"), isEnabled ? "Enabled" : "Disabled"));
+
+        var actions = make("div", "settings-target-actions");
+        var enBtn = make("button", "btn", isEnabled ? "Disable" : "Enable");
+        enBtn.type = "button";
+        enBtn.addEventListener("click", function () {
+          enBtn.disabled = true;
+          apiWrite("/mesh/config/target/enable", { target: tid, enabled: !isEnabled }).then(function (res) {
+            enBtn.disabled = false;
+            if (res.ok) {
+              loadSettings();
+              pollNow();
+            } else {
+              window.alert("Failed: " + (res.error || res.status));
+            }
+          });
+        });
+        actions.appendChild(enBtn);
+
+        var edBtn = make("button", "btn", "Edit");
+        edBtn.type = "button";
+        edBtn.addEventListener("click", function () {
+          editingTargetId = tid;
+          isAddingTarget = false;
+          renderSettings();
+          var formEl = $("#settings-target-form");
+          if (formEl) formEl.scrollIntoView({ behavior: "smooth" });
+        });
+        actions.appendChild(edBtn);
+
+        var rmBtn = make("button", "btn btn-stop", "Remove");
+        rmBtn.type = "button";
+        rmBtn.addEventListener("click", function () {
+          if (window.confirm("Remove target \"" + tid + "\" from configuration?")) {
+            rmBtn.disabled = true;
+            apiWrite("/mesh/config/target/remove", { target: tid }).then(function (res) {
+              rmBtn.disabled = false;
+              if (res.ok) {
+                if (editingTargetId === tid) editingTargetId = null;
+                loadSettings();
+                pollNow();
+              } else {
+                window.alert("Failed to remove: " + (res.error || res.status));
+              }
+            });
+          }
+        });
+        actions.appendChild(rmBtn);
+        top.appendChild(actions);
+        row.appendChild(top);
+
+        var meta = [];
+        if (spec.base_url) meta.push("URL: " + spec.base_url);
+        if (spec.admin_url) meta.push("Admin: " + spec.admin_url);
+        if (spec.key_env) meta.push("Key: " + spec.key_env);
+        if (meta.length) {
+          row.appendChild(make("div", "settings-target-meta", meta.join(" · ")));
+        }
+        tgtList.appendChild(row);
+      });
+    }
+
+    tgtBody.appendChild(tgtList);
+    tgtCard.appendChild(tgtBody);
+    root.appendChild(tgtCard);
+
+    // --- Card 4: System & Upgrade ---
+    var upgCard = make("div", "card settings-card");
+    upgCard.id = "settings-upgrade-card";
+    var upgHead = make("div", "settings-card-head");
+    var upgTitleGroup = make("div", "settings-title-group");
+    upgTitleGroup.appendChild(make("h3", "", "System & Upgrade"));
+    var upgHelp = makeCardInfoButton("system_upgrade");
+    if (upgHelp) upgTitleGroup.appendChild(upgHelp);
+    upgHead.appendChild(upgTitleGroup);
+    upgCard.appendChild(upgHead);
+
+    var upgBody = make("div", "settings-card-body");
+    var upgSnap = upgradeStatusState || {};
+    var runningVer = upgSnap.current_version || (state.data && state.data.version) || "—";
+    var gwMode = upgSnap.gateway_mode || "unknown";
+    var instMethod = upgSnap.install_method || "unknown";
+    var busyInfo = upgSnap.busy || { allowed: true, active: [] };
+
+    var upgRow = make("div", "settings-row");
+    upgRow.appendChild(make("span", "settings-label", "Running version:"));
+    var verBadge = make("span", "badge act-idle mono", "v" + runningVer);
+    verBadge.id = "settings-running-version";
+    upgRow.appendChild(verBadge);
+
+    var modeLabel = gwMode === "package"
+      ? ("package (" + instMethod + ")")
+      : gwMode === "deployed"
+        ? "deployed copy (exact command)"
+        : "manual / standalone";
+    upgRow.appendChild(make("span", "badge", modeLabel));
+
+    var busyBadge = make("span", "badge " + (busyInfo.allowed ? "act-idle" : "act-busy"),
+      busyInfo.allowed ? "Idle (ready)" : ("Busy (" + (busyInfo.active || []).length + " active)"));
+    upgRow.appendChild(busyBadge);
+
+    var checkBtn = make("button", "btn", "Check for updates");
+    checkBtn.type = "button";
+    checkBtn.id = "upgrade-check-btn";
+    var upgMsg = make("span", "settings-msg");
+    upgMsg.id = "upgrade-status-msg";
+    checkBtn.addEventListener("click", function () {
+      checkBtn.disabled = true;
+      setText(upgMsg, "Checking PyPI…");
+      upgradeApplyState = null;
+      apiWrite("/mesh/upgrade/check", {}).then(function (res) {
+        checkBtn.disabled = false;
+        if (res.ok && res.data) {
+          upgradeCheckState = res.data;
+          setText(upgMsg, "");
+          renderSettings();
+        } else {
+          setText(upgMsg, res.error || ("HTTP " + res.status));
+        }
+      }).catch(function (err) {
+        checkBtn.disabled = false;
+        setText(upgMsg, "Check failed: " + describeError(err));
+      });
+    });
+    upgRow.appendChild(checkBtn);
+    upgRow.appendChild(upgMsg);
+    upgBody.appendChild(upgRow);
+
+    upgBody.appendChild(make("p", "hint",
+      "User-initiated only. Checking queries PyPI for the latest version with no telemetry, no auto-upgrade, and no background polling."));
+
+    if (!busyInfo.allowed && busyInfo.active && busyInfo.active.length) {
+      var busyBox = make("div", "upgrade-panel err");
+      busyBox.appendChild(make("strong", "", busyInfo.refuse_msg || "Upgrade refused while active work is in progress."));
+      var bList = make("ul", "");
+      busyInfo.active.forEach(function (item) {
+        bList.appendChild(make("li", "", item));
+      });
+      busyBox.appendChild(bList);
+      upgBody.appendChild(busyBox);
+    }
+
+    if (upgradeCheckState) {
+      var chk = upgradeCheckState;
+      var chkBox = make("div", "upgrade-panel" + (chk.available ? "" : " ok"));
+      chkBox.id = "upgrade-check-result";
+      chkBox.appendChild(make("strong", "", chk.message || "Update check complete."));
+
+      var rn = chk.release_notes || {};
+      var rnRow = make("div", "settings-row");
+      rnRow.appendChild(make("span", "settings-label", "Release notes:"));
+      if (rn.verified && rn.url) {
+        var lnk = make("a", "upgrade-link", "View release notes for " + (chk.latest || ""));
+        lnk.href = rn.url;
+        lnk.target = "_blank";
+        lnk.rel = "noopener noreferrer";
+        rnRow.appendChild(lnk);
+      } else {
+        rnRow.appendChild(make("span", "hint", rn.note || "No verified release notes found for this version."));
+      }
+      chkBox.appendChild(rnRow);
+
+      if (chk.available && chk.latest) {
+        if (chk.rollback_preview) {
+          chkBox.appendChild(make("span", "settings-label", "Rollback plan (recorded before upgrading):"));
+          chkBox.appendChild(make("pre", "upgrade-code", chk.rollback_preview));
+        }
+        var actRow = make("div", "settings-row");
+        var applyBtn = make("button", "btn",
+          chk.can_self_upgrade
+            ? ("Upgrade to " + chk.latest)
+            : ("Back up metadata & show upgrade command for " + chk.latest));
+        applyBtn.type = "button";
+        applyBtn.id = "upgrade-apply-btn";
+        var applyMsg = make("span", "settings-msg");
+        applyBtn.addEventListener("click", function () {
+          var promptText = chk.can_self_upgrade
+            ? ("Back up local metadata, upgrade Uncommon Agency from " + chk.current + " to " + chk.latest + ", and restart the gateway?")
+            : ("Back up local metadata and prepare the exact pinned upgrade command for " + chk.latest + "?");
+          if (!window.confirm(promptText)) return;
+          applyBtn.disabled = true;
+          setText(applyMsg, "Running backup & upgrade…");
+          apiWrite("/mesh/upgrade/apply", { target: chk.latest, confirm: true }).then(function (res) {
+            applyBtn.disabled = false;
+            upgradeApplyState = (res.data && typeof res.data === "object")
+              ? res.data
+              : { ok: false, error: res.error || ("HTTP " + res.status) };
+            renderSettings();
+          }).catch(function (err) {
+            applyBtn.disabled = false;
+            upgradeApplyState = { ok: false, error: "Upgrade request failed: " + describeError(err) };
+            renderSettings();
+          });
+        });
+        actRow.appendChild(applyBtn);
+        actRow.appendChild(applyMsg);
+        chkBox.appendChild(actRow);
+      }
+      upgBody.appendChild(chkBox);
+    }
+
+    if (upgradeApplyState) {
+      var ap = upgradeApplyState;
+      var apBox = make("div", "upgrade-panel " + (ap.ok ? "ok" : "err"));
+      apBox.id = "upgrade-apply-result";
+      apBox.appendChild(make("strong", "", ap.ok ? (ap.message || "Upgrade step complete.") : (ap.error || "Upgrade failed.")));
+      if (ap.active && ap.active.length) {
+        var ul = make("ul", "");
+        ap.active.forEach(function (item) { ul.appendChild(make("li", "", item)); });
+        apBox.appendChild(ul);
+      }
+      if (ap.backup && ap.backup.backup_path) {
+        apBox.appendChild(make("div", "hint",
+          "Metadata backup (" + (ap.backup.files_count || 0) + " items): " + ap.backup.backup_path));
+      }
+      if (ap.command) {
+        apBox.appendChild(make("span", "settings-label", "Exact pinned upgrade command:"));
+        apBox.appendChild(make("pre", "upgrade-code", ap.command));
+      }
+      if (ap.restart_step) {
+        apBox.appendChild(make("span", "settings-label", "Next step (restart gateway so new code serves):"));
+        apBox.appendChild(make("pre", "upgrade-code", ap.restart_step));
+      }
+      if (ap.running_version) {
+        apBox.appendChild(make("div", "hint", "Verified running gateway version: v" + ap.running_version));
+      }
+      if (ap.rollback) {
+        apBox.appendChild(make("span", "settings-label", "Rollback instructions:"));
+        apBox.appendChild(make("pre", "upgrade-code", ap.rollback));
+      }
+      upgBody.appendChild(apBox);
+    }
+
+    upgCard.appendChild(upgBody);
+    root.appendChild(upgCard);
+  }
+
   function boot() {
     var html = document.documentElement;
 
@@ -10029,14 +11073,21 @@ var STORAGE = {};
   buildWeekNav();
     initResvAgentField();
 
-    // The appearance section lives only in the Overview tab, at the bottom.
-    var overviewPanel = $("#panel-overview");
-    if (overviewPanel) {
-      overviewPanel.appendChild(buildAppearance());
+    // The appearance, background image, and gateway key section lives in the Settings tab.
+    var settingsPanel = $("#panel-settings");
+    if (settingsPanel) {
+      settingsPanel.appendChild(buildAppearance());
     } else {
-      var main = $("main");
-      if (main) main.appendChild(buildAppearance());
+      var overviewPanel = $("#panel-overview");
+      if (overviewPanel) {
+        overviewPanel.appendChild(buildAppearance());
+      } else {
+        var main = $("main");
+        if (main) main.appendChild(buildAppearance());
+      }
     }
+    // Sync all theme controls (header + Appearance Theme card) to stored choice.
+    updateThemeControl();
 
     // The Appearance section is built here, so the help buttons go in
     // after it exists - otherwise it is the one section without one.
@@ -10056,6 +11107,13 @@ var STORAGE = {};
     if (refresh) {
       refresh.addEventListener("click", function () {
         fetchMesh();
+      });
+    }
+
+    var sRefresh = $("#settings-refresh");
+    if (sRefresh) {
+      sRefresh.addEventListener("click", function () {
+        loadSettings();
       });
     }
 

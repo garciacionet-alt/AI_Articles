@@ -27,10 +27,10 @@ wrapper from the canonical body — recorded as part of the tested method.
 | Harness | Candidate to test | Status |
 |---|---|---|
 | Muse | Use the installed version's documented skill format; if it needs a wrapper, generate it from the canonical body and check it against the canonical file so the two cannot drift silently. | Unverified |
-| OpenClaw | Copy the `uncommon-agency/` directory to the installed version's documented skill location; add host metadata only if the test proves it is required. | Unverified |
+| OpenClaw | 2026.12.10: Native workspace skill install and discovery verified 2026-12-14; mock 26/26 twice; script-executed live Octo leg PASS (reservation, exact-pin completion, no failover, release, exact +1 ledger delta). Unprompted harness-agent probe NOT RUN — OpenClaw's brain could reach TiinyAnt. | Partial |
 | MiniMax Code | Confirm the installed version's documented location and format, then copy the skill directory or point it at the agent guide, whichever that version supports. | Unverified |
 | OpenHuman | Test the installed version's documented skill mechanism first, then an instruction-file pointer to `AGENT-GUIDE.md` only if documented; record which was discovered. | Unverified |
-| Goose | Installed version's documentation first; copy the skill directory or point it at the guide only as that documentation directs. | Unverified |
+| Goose | 1.54.0: Native skills-directory discovery verified 2026-12-14; mock 26/26 twice; script-executed live Octo leg PASS (reservation, exact-pin completion, no failover, release, exact +1 ledger delta). Unprompted harness-agent probe NOT RUN — Goose's brain is cloud and no cloud spend was authorized. | Partial |
 | Pi | Same: documentation first, no guessed paths. | Unverified |
 | DeepSeek Harness | Same again: documentation first, fresh session, discovery proved before execution. | Unverified |
 | Hermes | Install the canonical skill by the installed version's documented method, in a profile where any separate native integration cannot quietly do the work instead. The generic skill must not require native tools or paths. | Unverified — baseline only |

@@ -3411,7 +3411,7 @@ class Mesh:
 
     def chat(self, model: str, body: dict, timeout: int = 300,
              auto_load: bool = True, caller: str = "",
-             intent: dict | None = None) -> dict:
+             intent: dict | None = None, local_only: bool = False) -> dict:
         """Route a chat request, with a retry and a fallback.
 
         Two failure modes are handled, because they are different problems:
@@ -3459,6 +3459,11 @@ class Mesh:
         tried: list[str] = []
         last: dict = {"ok": False, "error": "no target serves model " + repr(want)}
         borrow_info: dict = {}
+        is_local_only = (
+            bool(local_only)
+            or bool(body.get("local_only") is True or str(body.get("local_only", "")).strip().lower() in ("true", "1"))
+            or str(body.get("privacy", "")).strip().lower() in ("local", "local_only")
+        )
 
         # A caller that NAMES a box and a model the box cannot run gets an
         # honest answer, in the mesh's own words: which model, which box,
@@ -3511,6 +3516,8 @@ class Mesh:
         for target, upstream in _cands:
             tried.append(target.id)
             payload: dict = dict(body)
+            payload.pop("local_only", None)
+            payload.pop("privacy", None)
             payload["model"] = upstream
             for k, v in (target.extra_body or {}).items():
                 payload.setdefault(k, v)
@@ -3697,7 +3704,11 @@ class Mesh:
                             # a model request, not a pin.
                             head, sep, _rest = want.partition("/")
                             pinned = bool(sep) and head in self.by_id
-                            sec_entry = (self.policy.get("chat") or {}).get("secondary")
+                            chat_pol = self.policy.get("chat") or {}
+                            sec_entry = (chat_pol.get("secondary") or "").strip()
+                            sec_valid = bool(sec_entry) and sec_entry.lower() != "none"
+                            fb_enabled = chat_pol.get("fallback_enabled") is not False
+
                             # **An intent request does not fail over.**
                             #
                             # The set is the WHOLE permission: the mesh
@@ -3720,17 +3731,21 @@ class Mesh:
                             # caller's chosen fallback - and naming it is
                             # the consent. What is refused here is the
                             # mesh reaching for a provider on its own.
-                            if sec_entry and not pinned and not intent:
+                            if sec_valid and fb_enabled and not pinned and not intent:
                                 sec_target, sec_upstream = self._resolve_entry(sec_entry, "chat")
                                 if sec_target and sec_target.id not in tried:
-                                    sys.stderr.write(
-                                        f"[mesh:failover] {target.id} returned HTTP 429 -> failing over to {sec_entry}\n")
-                                    fb_res = self.chat(sec_entry, body, timeout=timeout, auto_load=auto_load, caller=caller)
-                                    if fb_res.get("ok"):
-                                        if isinstance(fb_res.get("payload"), dict) and "mesh_route" in fb_res["payload"]:
-                                            fb_res["payload"]["mesh_route"]["failover_from"] = target.id
-                                            fb_res["payload"]["mesh_route"]["failover_reason"] = "429 rate limit"
-                                        return fb_res
+                                    is_cloud = (sec_target.kind != "tiiny") and not sec_target.is_local()
+                                    if not (is_local_only and is_cloud):
+                                        sys.stderr.write(
+                                            f"[mesh:failover] {target.id} returned HTTP 429 -> failing over to {sec_entry}\n")
+                                        fb_res = self.chat(sec_entry, body, timeout=timeout, auto_load=auto_load,
+                                                           caller=caller, local_only=is_local_only)
+                                        if fb_res.get("ok"):
+                                            if isinstance(fb_res.get("payload"), dict) and "mesh_route" in fb_res["payload"]:
+                                                fb_res["payload"]["mesh_route"]["failover_from"] = target.id
+                                                fb_res["payload"]["mesh_route"]["failover_to"] = sec_entry
+                                                fb_res["payload"]["mesh_route"]["failover_reason"] = "429 rate limit"
+                                            return fb_res
                             break
 
                         # a real answer from the target: pass it through, even
@@ -3841,10 +3856,18 @@ class Mesh:
             st_npu, npu_payload, _ = _request(
                 t.admin("/api/v1/npu/status"), t.key(), timeout=10)
             npu_reason = ""
-            if isinstance(npu_payload, dict):
-                npu_reason = (
-                    (npu_payload.get("npu") or {}).get("reason", {}).get("message", "")
-                ) if isinstance(npu_payload.get("npu"), dict) else ""
+            if isinstance(npu_payload, dict) and isinstance(npu_payload.get("npu"), dict):
+                # **A reason that is PRESENT and NULL is still a null.**
+                # `.get("reason", {})` only substitutes the default when the
+                # key is ABSENT, so an appliance that reports
+                # `"reason": null` - which tiiny-b does, because it has
+                # never faulted - handed None to the next `.get()` and the
+                # whole restore died with "'NoneType' object has no
+                # attribute 'get'". Every startup logged six failed
+                # attempts and the keep-resident models were never
+                # restored. The `or {}` is what makes a null reason mean
+                # "no reason" rather than "crash".
+                npu_reason = (npu_payload["npu"].get("reason") or {}).get("message", "")
 
             st_mod, mod_payload, _ = _request(
                 t.admin("/api/v1/models/running"), t.key(), timeout=10)

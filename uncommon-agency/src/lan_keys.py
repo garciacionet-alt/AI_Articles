@@ -13,8 +13,13 @@ So the keys are per device, and each carries its own **scopes**:
     ledger, the reservations.
 ``route``
     May send model requests through the gateway.
+``admin``
+    May trigger appliance lifecycle and vault operations. Admin does
+    NOT grant panel editing or configuration changes; panel editing
+    requires the ``panel`` scope, which is issued through the agent
+    registry, not as a device key.
 
-The two are **independent**. A device with ``route`` alone can use the
+The scopes are **independent**. A device with ``route`` alone can use the
 capacity without seeing who else is spending it, and a device with
 ``read`` alone can watch without being able to spend. A phone that
 wants both gets both; nothing implies the other.
@@ -43,7 +48,10 @@ import config_paths
 #: The scopes a device key may hold. The empty tuple means a key that
 #: can do nothing, which is a legitimate thing to want: a device you
 #: have issued a key to before you have decided what it may do.
-#: Admin scope allows user panel editing and curation without the master key.
+#: Admin scope allows appliance lifecycle and vault operations. It does
+#: NOT grant user panel editing or configuration changes — panel editing
+#: requires the "panel" scope, which is issued via agent_registry, not
+#: as a device key. A device key with admin gets 403 on panel paths.
 SCOPES = ("read", "route", "admin")
 
 #: What a device key may NOT do, however it is issued: the actions
