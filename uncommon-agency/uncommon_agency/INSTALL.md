@@ -36,22 +36,24 @@ uncommon-agency --version
 
 ### Tiiny Appliances & Linux (Zero-Root Standalone)
 
-For Tiiny owners without root or sudo access, Uncommon Agency runs natively in 100% user-space as a single-file executable (`uncommon-agency.pyz`) with zero external dependencies:
+For Tiiny owners without root or sudo access, Uncommon Agency runs natively in 100% user space as a hash-verified single-file executable (`uncommon-agency-0.10.29.pyz`) with zero external dependencies:
 
 ```sh
-# One-line user install:
-curl -fsSL https://raw.githubusercontent.com/garciacionet-alt/AI_Articles/main/uncommon-agency/scripts/install-tiiny.sh | bash
+# One-line user install (downloads pinned release, verifies SHA-256 & version, configures systemd --user):
+curl -fsSL https://raw.githubusercontent.com/garciacionet-alt/AI_Articles/main/uncommon-agency/src/scripts/install-tiiny.sh | bash
 ```
 
-Or manually:
+Or manually (pinning the release asset and verifying its SHA-256):
 ```sh
 mkdir -p ~/.local/bin
-curl -sSL -o ~/.local/bin/uncommon-agency https://raw.githubusercontent.com/garciacionet-alt/AI_Articles/main/uncommon-agency/dist/uncommon-agency.pyz
+curl -fsSL -o ~/.local/bin/uncommon-agency \
+  https://github.com/garciacionet-alt/AI_Articles/releases/download/uncommon-agency-v0.10.29/uncommon-agency-0.10.29.pyz
 chmod +x ~/.local/bin/uncommon-agency
+~/.local/bin/uncommon-agency --version
 ~/.local/bin/uncommon-agency --port 8770
 ```
 
-Runs on port `8770`, communicates with the local NPU on `http://127.0.0.1:80/v1` or `http://127.0.0.1:1234/v1`, uses ~25 MB RAM, and is supervised under `systemctl --user` without touching root.
+Runs on loopback port `8770`, targets the local Tiiny governed endpoint (`http://127.0.0.1:80/v1`, key referenced via `TIINY_API_KEY` in `~/.config/uncommon-agency/env`, mode `0600`), uses ~25–30 MB RAM, configures no cloud fallback by default, and is supervised under `systemctl --user` without root or Docker. Because it lives in user space, if a future TiinyOS upgrade wipes user space, simply re-run the one-line installer.
 
 Install by package name, not by a versioned wheel filename, so this guide
 does not go stale at the next release. `uncommon-agency --check-updates`
@@ -137,16 +139,17 @@ check `/mesh/targets` for that. Chat completions need an explicit model id
 from the catalogue (`/mesh/catalogue`); there is no default chat model, and
 streaming (`stream: true`) is not supported.
 
-**One routing behaviour to know before you point an agent at this:** if a
-chat secondary is configured (`policy.chat.secondary`, readable at
-`GET /mesh/policy`) and the chosen target returns upstream HTTP `429`, the
-gateway re-sends the same prompt to that secondary — often a cloud target —
-with no per-request consent check, even for an explicit model id. A
-successful failover is marked `failover_from` in `mesh_route`, after the
-prompt has left; a failed one still sent it. The gateway also retries a
-transport failure once itself, so a completion is not at-most-once. If work
-must stay local, leave the chat secondary unconfigured. The shipped agent
-skill has agents check the policy before every chat request.
+**Cloud fallback is explicit opt-in (`none` is the safe default):** prompts stay
+strictly on local hardware unless you explicitly configure a chat secondary
+(`policy.chat.secondary`, readable at `GET /mesh/policy` or in the Settings tab's
+**Cloud Fallback** card). Even when a cloud secondary is opted in, it is only
+used for unpinned bare chat requests after an upstream HTTP `429`: exact pins
+(`<target>/<model>`), intent-placed requests, and local-only/private requests
+(`local_only: true`, `privacy: "local"`, `X-Local-Only`) **never** fall back to
+cloud. Every failover that does occur is disclosed with `failover_from`,
+`failover_to`, and `failover_reason` in `mesh_route` and the request ledger. The
+gateway also retries a transport failure once itself, so a completion is not
+at-most-once.
 
 ## Check the installation
 
@@ -161,8 +164,9 @@ change — without `--write` nothing is written.
 
 ## Issue an agent its own key
 
-Scopes are independent (`route`, `read`, `reserve`, `admin`), `--scope` is
-repeatable, and at least one is required:
+Scopes are independent (`route`, `read`, `reserve`, `admin`, `panel`, `schedule`),
+`--scope` is repeatable, and at least one is required (`schedule` is delegation-only
+and is never granted by default; `panel` governs browser control-panel edits):
 
 ```sh
 uncommon-agency agent issue my-agent --scope route --scope read --scope reserve
@@ -214,11 +218,14 @@ skills and issue the agent its own key. Copying only that directory leaves
 the guide and adapters behind; the skill alone is complete. A remote
 gateway should be reached over HTTPS with verified trust (a verifiable
 certificate, or fingerprint pinning against the fingerprint printed at
-startup) — never by disabling TLS verification. This is beta and it is a document,
-not an integration: there is no automated installer, no native plugin, and
-no marketplace package, and no agent harness is claimed as supported yet —
-every adapter row stays unverified until that harness has passed a recorded
-end-to-end test.
+startup) — never by disabling TLS verification. For **Hermes Agent**, automated provider setup is available via
+`uncommon-agency hermes setup` (with `refresh`, `doctor`, and `remove`),
+writing scoped `route`/`read` tokens to the profile `.env` and curated
+catalogue models with `discover_models: false`. For other harnesses
+(Cursor, Aider, OpenCode, OpenClaw, Goose, Cline), see
+`skill/CONFIGURING-OTHER-AGENTS.md` and `skill/ADAPTERS.md` for honest
+per-harness verification status (no harness beyond Hermes setup is claimed as
+automatically installed).
 
 ## From source
 
