@@ -247,6 +247,58 @@ def planned_models() -> dict[str, str]:
     return planned
 
 
+def _intent_for_route(tier: str, chosen_box: str, chosen_model: str):
+    """The scheduling intent for this job class.
+
+    **The intent is a SET, not a winner.** The router picks a box as a
+    preference; the set says every box that can serve this class with a
+    model that box can PROVE it can run. The mesh places the work on
+    whichever of them is free, and refuses rather than substituting a
+    model outside the set.
+
+    **A candidate is a box and a model that box can run.** The
+    catalogue's runnable tri-state decides: `true` is proven, `null` is
+    on disk and never started (the mesh loads it for the request, and
+    the cache floor decides whether it fits), and **`false` is never a
+    candidate** - the box cannot run it at all, and the set is a
+    statement about where the work MAY run.
+
+    The router's own choice is first. The mesh may reorder it - a
+    resident model beats a load - and says so in the route when it does.
+    """
+    if not tier or not chosen_box:
+        return None
+    try:
+        tier_models = [c[0] for c in tiers.TIER_CHOICES.get(tier, ())]
+    except Exception:
+        tier_models = []
+    if chosen_model and chosen_model not in tier_models:
+        tier_models = [chosen_model] + tier_models
+
+    candidates = []
+    seen = set()
+    order = [chosen_box] + [b for b in BOXES if b != chosen_box]
+    for box in order:
+        mesh_target = (BOXES.get(box) or {}).get("mesh_target")
+        if not mesh_target:
+            continue
+        rows = catalogue_models(box) or {}
+        for model in tier_models:
+            key = (mesh_target, model)
+            if key in seen:
+                continue
+            row = rows.get(model)
+            if row is None:
+                continue
+            if row.get("runnable") is False:
+                continue
+            seen.add(key)
+            candidates.append({"target": mesh_target, "model": model})
+    if not candidates:
+        return None
+    return {"v": 1, "class": tier, "candidates": candidates}
+
+
 def _pick_box(tier: str) -> str:
     """Choose the box for a task that did not name one.
 
@@ -500,7 +552,58 @@ class TiinyRouterDelegationProvider(DelegationProvider):
             "state the model actually reached, which is not always the one that was asked for."
         )
 
+    def delegation_provider_override(self) -> tuple[str, str]:
+        """The provider and model the delegation should use, if overridden.
+
+        **Empty means the Tiiny mesh, which is the default.** the author asked
+        for MiniMax M3.1 for the subagents for a few hours, so the
+        choice has to live somewhere that can be undone by removing two
+        lines from a file - not by editing code.
+
+        Read through `get_env_value_prefer_dotenv`, so a value in
+        `~/.hermes/.env` takes effect without restarting the gateway.
+
+        Returns ``(provider, model)``, both empty when there is no
+        override.
+        """
+        provider = ""
+        model = ""
+        try:
+            from hermes_cli.config import get_env_value_prefer_dotenv
+
+            provider = (get_env_value_prefer_dotenv("TIINY_DELEGATION_PROVIDER") or "").strip()
+            model = (get_env_value_prefer_dotenv("TIINY_DELEGATION_MODEL") or "").strip()
+        except Exception:
+            provider = provider or (os.environ.get("TIINY_DELEGATION_PROVIDER") or "").strip()
+            model = model or (os.environ.get("TIINY_DELEGATION_MODEL") or "").strip()
+        return provider, model
+
     def route_task(self, task: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
+        # **An overridden provider short-circuits the Tiiny routing.**
+        #
+        # The whole router exists to place a job on a Tiiny. When the
+        # delegation is pointed elsewhere - MiniMax, for a few hours -
+        # there is no box to pick, no model to choose, and no intent to
+        # send: the intent's candidates are Tiiny boxes and their
+        # models, and a route that is not going to a Tiiny must not
+        # carry them.
+        _ov_provider, _ov_model = self.delegation_provider_override()
+        if _ov_provider:
+            route = {k: v for k, v in config.items() if k != "service_tier"}
+            route["provider"] = _ov_provider
+            # **Clear the base_url and the key.** A route with a
+            # base_url and no key is a DIRECT endpoint, and a direct
+            # endpoint with no key inherits the parent's bearer - so the
+            # provider would answer 401 and the child would fall back
+            # to the paid provider, invisibly. An empty base_url puts
+            # the route on the runtime provider system, which resolves
+            # the provider block's own key_env.
+            route["base_url"] = ""
+            route.pop("api_key", None)
+            route["model"] = _ov_model or route.get("model") or ""
+            route["label"] = "delegation override: %s" % _ov_provider
+            return route
+
         goal = str(task.get("goal") or "")
         forced = task.get("tier")
         requested_thinking = str(task.get("thinking") or "auto").strip().lower()
@@ -560,10 +663,57 @@ class TiinyRouterDelegationProvider(DelegationProvider):
         # reservation, and still knows which target served it.
         route["model"] = "%s/%s" % (BOXES[box]["mesh_target"], model)
         route["label"] = label
+        # **The intent, not just a winner.**
+        #
+        # The model above is the router's PREFERENCE - and it is
+        # target-qualified, so the gateway treats it as a hard pin, and a
+        # busy box kills the child instead of moving it. The intent
+        # header says the same request is a PLACEMENT: here is the
+        # class, and here is every box that can serve it with a model
+        # that box can prove.
+        #
+        # The gateway honours that header only from a credential holding
+        # the `schedule` scope. Without it the header is ignored and the
+        # request stays the hard pin it appears to be - so sending it
+        # unconditionally is safe.
+        _intent = _intent_for_route(tier, box, model)
+        if _intent:
+            # **The intent travels in `request_overrides`.**
+            #
+            # Hermes' delegation base filters a provider's route answer
+            # to a fixed set of keys - `ROUTE_KEYS` - and ignores
+            # everything else. `extra_headers` is not on that list, and
+            # neither is `extra_body`, so both are dropped before the
+            # request is built. **`request_overrides` IS on that list**,
+            # and its keys become the request's `extra_body`, which the
+            # SDK merges into the top level of the request body - which
+            # is where the gateway reads the intent from.
+            #
+            # The header is set too: the delegation machinery drops it,
+            # but a client that can set headers can use it, and the
+            # gateway trusts both identically.
+            # **Inside `extra_body`, not beside it.** The merged
+            # overrides become the request's kwargs, so a top-level
+            # key would be an unknown kwarg rather than a body field.
+            # `extra_body` is the one key that means "merge this into
+            # the request body", and it is deep-merged so it survives.
+            _overrides = dict(route.get("request_overrides") or {})
+            _extra = dict(_overrides.get("extra_body") or {})
+            _extra["ua_intent"] = _intent
+            _overrides["extra_body"] = _extra
+            route["request_overrides"] = _overrides
+            _headers = dict(route.get("extra_headers") or {})
+            _headers["X-UA-Intent"] = json.dumps(_intent, separators=(",", ":"))
+            route["extra_headers"] = _headers
         # The GATEWAY, not the box. A child that talks straight to an
         # appliance is invisible: no ledger row, no reservation check, no
         # auto-load, and nothing to recover when the box reboots empty.
-        route["provider"] = BOXES[box]["infer_provider"]
+        # **The delegation path's provider, not the ordinary one.**
+        # The gateway honours an X-UA-Intent header only from a
+        # credential holding the `schedule` scope, and that scope lives
+        # on this provider's key. The ordinary provider keeps the
+        # ordinary key, so an ordinary client cannot soften a pin.
+        route["provider"] = "custom:tiinymesh-schedule"
 
         # No fallback chain on the route.  An inherited chain would answer a
         # cold-box 404 from the paid provider — invisibly, and with a bill.

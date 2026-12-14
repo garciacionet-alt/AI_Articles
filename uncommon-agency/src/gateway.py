@@ -43,6 +43,7 @@ import config_paths  # noqa: E402
 import ledger  # noqa: E402
 import lan_keys  # noqa: E402
 import agent_registry  # noqa: E402
+import intent as intent_mod  # noqa: E402
 
 #: The live activity monitor. One per gateway process; the sampler
 #: thread fills it and the read routes serve from it. Created below,
@@ -242,6 +243,110 @@ def _resolve_agent_id(presented_key: str) -> str:
     return info["agent"]
 
 
+
+
+def _log_ignored_intent(agent, reason):
+    """Say that an intent was ignored, and why.
+
+    **An ignored intent is a reinterpretation of the request**, so it
+    has to be legible. Without this line, an operator reading the log
+    sees a request that was served and cannot tell that the caller
+    asked for something the mesh did not do.
+    """
+    try:
+        sys.stderr.write(
+            "[mesh:intent] ignored an intent from %r: %s\n" % (agent, reason))
+    except Exception:
+        pass
+
+
+def _intent_for(handler, agent, mesh, body=None):
+    """The scheduling intent on this request, if it is allowed to have one.
+
+    **Trust is the whole question here.** The intent is a claim. It is
+    honoured only when the VERIFIED identity holds the `schedule`
+    scope - which is a different thing from `reserve`, which is about
+    holding a box.
+
+    **An unauthorised intent is ignored**, and the request is treated as
+    the hard pin it appears to be: one box, one model, and a refusal if
+    that box cannot serve it.
+
+    **Two ways in, one trust rule.** The header is the shape Pax named,
+    and a client that can set headers uses it. But Hermes' custom
+    provider fields are a whitelist, and `extra_headers` is not on it -
+    so a delegated route's header is dropped before the request is
+    built. `extra_body.ua_intent` is on it, and it reaches the body the
+    gateway already reads. **Both are trusted identically.**
+    """
+    raw = handler.headers.get(intent_mod.INTENT_HEADER)
+    if raw is None and isinstance(body, dict):
+        raw = body.get(intent_mod.INTENT_BODY_FIELD)
+    if raw is None:
+        return None
+    if isinstance(raw, (dict, list)):
+        raw = json.dumps(raw)
+    parsed, reason = intent_mod.parse_intent(raw)
+    if parsed is None:
+        _log_ignored_intent(agent, reason)
+        return None
+    try:
+        allowed = agent_registry.check_scope(agent, intent_mod.INTENT_SCOPE)
+    except Exception:
+        allowed = False
+    if not allowed:
+        _log_ignored_intent(
+            agent, "the identity %r does not hold the %r scope"
+            % (agent, intent_mod.INTENT_SCOPE))
+        return None
+    try:
+        sys.stderr.write(
+            "[mesh:intent] %r placed a %r job against %d candidate(s)\n"
+            % (agent, parsed.get("class"), len(parsed.get("candidates") or [])))
+    except Exception:
+        pass
+    return parsed
+
+
+def _record_refusal(m, agent, requested, result):
+    """A refusal is a ledger row too.
+
+    **A request that was refused still happened.** It cost a queue
+    position, it cost the caller a retry, and it is the fact an
+    operator needs when the question is "why did my job not run?".
+
+    The ledger carried no `status: 409` lines at all - refusals were
+    invisible to the next reader, and an invisible refusal reads like a
+    job that simply did not happen.
+    """
+    row = {
+        "agent": agent,
+        "source": "mesh",
+        "target": result.get("target") or "",
+        "model": result.get("model") or requested,
+        "requested_model": requested,
+        "status": result.get("status"),
+        "counted": False,
+        "refused": True,
+        "reason": result.get("error") or "",
+    }
+    detail = result.get("detail")
+    if detail:
+        row["detail"] = detail
+    route = (result.get("payload") or {}).get("mesh_route") if isinstance(
+        result.get("payload"), dict) else None
+    if isinstance(route, dict) and isinstance(route.get("intent"), dict):
+        row["intent_class"] = route["intent"].get("class")
+        row["intent_version"] = route["intent"].get("v")
+    try:
+        meta = agent_registry.metadata_for(agent) if agent else {}
+    except Exception:
+        meta = {}
+    if meta.get("job_id"):
+        row["job_id"] = meta["job_id"]
+        if meta.get("job_name"):
+            row["job_name"] = meta["job_name"]
+    ledger.record(row)
 
 
 def _fingerprint(key: str) -> str:
@@ -2998,8 +3103,36 @@ class Handler(BaseHTTPRequestHandler):
             # ledger entry is about who asked, and a request that fails
             # still cost something.
             agent = _caller_agent(self)
-            result = m.chat(want, b, timeout=300)
+            # **The intent is read before the request, because whether
+            # the request is a pin or a placement is a question about
+            # WHO is asking.** An intent from an identity without the
+            # scope is ignored, and the request is a pin.
+            intent = _intent_for(self, agent, m, b)
+            # **The intent is the gateway's business, not the
+            # appliance's.** It is stripped before the body goes
+            # upstream, so the appliance never sees a field it does not
+            # understand and cannot answer.
+            if intent is not None and isinstance(b, dict):
+                b = {k: v for k, v in b.items()
+                     if k != intent_mod.INTENT_BODY_FIELD}
+            result = m.chat(want, b, timeout=300, intent=intent)
             _record_usage(m, agent, want, result)
+            # **A refusal is a STATUS, not the mesh's `ok` flag.**
+            #
+            # The mesh's `ok` says whether it routed the request
+            # cleanly; a request the upstream answered - even with an
+            # error the caller needs to see - comes back with
+            # `ok: False` and the upstream's status. So `not ok` is not
+            # a refusal: a 200 that the mesh passed through is not a
+            # refusal, and recording it as one would put a success in
+            # the ledger wearing a refusal's label.
+            _status = result.get("status")
+            try:
+                _refused = int(_status) >= 400
+            except (TypeError, ValueError):
+                _refused = False
+            if _refused:
+                _record_refusal(m, agent, want, result)
             if result.get("loading"):
                 # The model is still loading on the appliance. That is not a
                 # broken gateway, and a bare 502 says it is - which sends

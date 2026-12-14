@@ -193,6 +193,15 @@ def claims_state() -> list:
     return out
 
 
+def _order_by_residency(pairs, resident):
+    """Order the equivalence set so a resident model comes first.
+
+    The caller's order is kept within each group, so this is a
+    tiebreak and not an override of what the caller asked for.
+    """
+    return sorted(pairs, key=lambda pair: 0 if (pair[0].id, pair[1]) in resident else 1)
+
+
 def _claim_is_stale(path: Path) -> bool:
     """Is this claim left over from a process that died?
 
@@ -2181,6 +2190,139 @@ class Mesh:
         # The caller named nobody, or named somebody else.
         return False
 
+    def _intent_candidates(self, intent):
+        """The intent's equivalence set, validated and ordered.
+
+        Returns ``(candidates, why_not)``. `candidates` is a list of
+        ``(target, model)`` pairs; `why_not` says why the set is empty.
+
+        **The set is the whole permission.** A candidate naming a
+        target the mesh does not have is not quietly dropped and a
+        substitute found - a candidate that cannot be honoured is a
+        refusal, because the set is what says where the work may run.
+
+        Three eligibility rules, and each of them is a fact about a
+        different thing:
+
+        * **the target exists** - the mesh knows the box.
+        * **the box is not held by another's reservation** - a
+          reservation protects the box from eviction, and a job placed
+          on it would be a job that fights somebody else's work. The
+          candidate is SKIPPED, not a refusal of the whole request:
+          the point of a set is that there is somewhere else to go.
+        * **the model can hold the context the job needs** -
+          `min_context` is a hard filter, so a child that has outgrown
+          a model is placed where it fits or refused BEFORE it starts,
+          rather than dying mid-compression.
+
+        **A resident model beats a load.** On this estate a load is a
+        swap, and a swap costs somebody else's cache.
+        """
+        pairs = []
+        why = []
+        reserved = self._reserved_target_ids()
+
+        min_context = intent.get("min_context")
+        # **One catalogue read, used for both facts.** The catalogue is
+        # the only place that knows what an appliance is running and
+        # what a model's window is, and reading it twice would be two
+        # round trips for one decision.
+        rows = []
+        try:
+            rows = self.catalogue() or []
+        except Exception:
+            rows = []
+        resident = set()
+        context_by_model = {}
+        for row in rows:
+            target = row.get("target")
+            model = row.get("target_model_id") or row.get("model_id")
+            if not target or not model:
+                continue
+            if str(row.get("status") or "") == "running":
+                resident.add((target, model))
+            window = row.get("context_window")
+            if window:
+                context_by_model[(target, model)] = int(window)
+
+        for entry in intent.get("candidates") or []:
+            tid = entry.get("target")
+            model = entry.get("model")
+            target = self.by_id.get(tid)
+            if target is None:
+                why.append("%s is not a target this mesh knows" % tid)
+                continue
+            if tid in reserved:
+                why.append("%s is held by another agent's reservation" % tid)
+                continue
+            if min_context:
+                window = context_by_model.get((tid, model))
+                if window is not None and int(window) < int(min_context):
+                    why.append("%s on %s holds %s tokens, less than the %s the job needs"
+                               % (model, tid, window, min_context))
+                    continue
+            pairs.append((target, model))
+
+        if not pairs:
+            return [], "; ".join(why) or "the intent carried no candidates"
+
+        pairs = _order_by_residency(pairs, resident)
+        # **The reasons are kept even when the set is not empty.** A
+        # candidate that was skipped is a fact worth stating: the
+        # caller can see that tiiny-a was passed over and why.
+        return pairs, "; ".join(why)
+
+    def _reserved_target_ids(self) -> set:
+        """The boxes another agent is holding right now.
+
+        **A reservation is about holding a box.** A job placed on a held
+        box fights the holder's work, and the appliance serves one
+        generation at a time, so the two evict each other.
+
+        The holder's OWN reservation does not block it - a job may run
+        on the box its own agent reserved.
+        """
+        try:
+            import reservations as RESV
+        except Exception:
+            return set()
+        try:
+            entries = RESV.active()
+        except Exception:
+            return set()
+        held = set()
+        for entry in entries or []:
+            fn = getattr(RESV, "holds_now", None)
+            if fn is not None and not fn(entry):
+                continue
+            owner = str(entry.get("owner") or "")
+            if owner and owner == str(self.agent or ""):
+                continue
+            for device in RESV.entry_devices(entry):
+                if device:
+                    held.add(device)
+        return held
+
+    def _context_windows(self) -> dict:
+        """``(target, model)`` -> the model's context window.
+
+        Read from the catalogue, which is the only place that knows what
+        an appliance will actually serve. A model whose window cannot be
+        read is not filtered on - an unknown fact is not a refusal.
+        """
+        out = {}
+        try:
+            rows = self.catalogue()
+        except Exception:
+            return out
+        for row in rows or []:
+            target = row.get("target")
+            model = row.get("target_model_id") or row.get("model_id")
+            window = row.get("context_window")
+            if target and model and window:
+                out[(target, model)] = int(window)
+        return out
+
     def _blocked_by_reservation(self, model: str) -> dict | None:
         """Why no target serves this model, when a reservation is the reason.
 
@@ -3188,7 +3330,8 @@ class Mesh:
                     self._inflight_release(target, model)
 
     def chat(self, model: str, body: dict, timeout: int = 300,
-             auto_load: bool = True, caller: str = "") -> dict:
+             auto_load: bool = True, caller: str = "",
+             intent: dict | None = None) -> dict:
         """Route a chat request, with a retry and a fallback.
 
         Two failure modes are handled, because they are different problems:
@@ -3211,6 +3354,18 @@ class Mesh:
         (TTL, default 300 s) so that a multi-turn job does not reload
         on every turn. The caller must set `caller` to a unique
         per-job string so each agent's job gets its own lease.
+
+        With `intent`, the request is placed against the intent's
+        equivalence set rather than by resolving the model name. **The
+        set is the whole permission: the mesh never substitutes outside
+        it and never falls to cloud.** The intent's candidates are the
+        places the work may run; the order inside the set is a
+        preference, and a resident model beats a load.
+
+        The caller is responsible for the intent's TRUST - the mesh
+        only honours an intent whose scope was checked upstream. An
+        intent that arrives here unverified is a bug in the caller, and
+        this method trusts what it is given.
         """
         want = model or ""
         tried: list[str] = []
@@ -3242,7 +3397,7 @@ class Mesh:
         # the difference between an agent that waits and one that gives up:
         # "tiiny-a is reserved by another-agent for 240s" is actionable, and
         # "no target serves model" is not.
-        blocked = self._blocked_by_reservation(want)
+        blocked = None if intent else self._blocked_by_reservation(want)
         if blocked:
             last = {
                 "ok": False,
@@ -3251,7 +3406,21 @@ class Mesh:
                 "reserved": blocked["reservations"],
             }
 
-        for target, upstream in self.candidates_for(want):
+        # **An intent request is placed against its equivalence set.**
+        # A pin is not - a pin is one box, and this is the whole point.
+        if intent:
+            _cands, _why = self._intent_candidates(intent)
+            if not _cands:
+                return {"ok": False, "status": 409,
+                        "error": "no candidate in the intent is eligible",
+                        "detail": _why,
+                        "intent": {"class": intent.get("class"),
+                                   "v": intent.get("v"),
+                                   "candidates": intent.get("candidates")}}
+        else:
+            _cands = self.candidates_for(want)
+
+        for target, upstream in _cands:
             tried.append(target.id)
             payload: dict = dict(body)
             payload["model"] = upstream
@@ -3392,6 +3561,20 @@ class Mesh:
                                 "borrowed": bool(borrowed),
                                 "lease": used_lease,
                             }
+                            if intent:
+                                # **Requested versus served, stated.**
+                                # A served candidate other than the
+                                # first is a fact the caller can see,
+                                # never a silent move.
+                                resp["mesh_route"]["intent"] = {
+                                    "class": intent.get("class"),
+                                    "v": intent.get("v"),
+                                    "candidates": intent.get("candidates"),
+                                    "min_context": intent.get("min_context"),
+                                    "served_target": target.id,
+                                    "served_model": upstream,
+                                    "queue_wait_s": 0,
+                                }
                             return {"ok": True, "status": status, "payload": resp,
                                     "target": target.id, "attempts": attempt + 1,
                                     "borrowed": borrow_info}

@@ -96,21 +96,28 @@ def test_a_pinned_request_that_gets_a_429_is_NOT_served_by_the_secondary(
 
 
 def test_an_unqualified_request_may_still_use_the_secondary(tmp_path, monkeypatch):
-    """The operator's policy still works - and the caller can see it did."""
+    """The operator's policy still works - and the cloud IS called.
+
+    **Assert the secondary was actually called.** With every upstream
+    answering 429, an assertion that "something was called" passes even
+    if only the appliance was tried - so the operator-policy half was
+    assumed rather than proven. An `openrouter` URL in the recorded
+    calls is the proof.
+    """
     m, ant = _mesh(tmp_path)
     calls = _pin_is_429(monkeypatch, m)
     monkeypatch.setattr(M, "_claims_dir", lambda: tmp_path / "claims")
 
     out = m.chat(Q4, {"messages": [{"role": "user", "content": "hi"}]})
 
-    # the secondary was tried
-    assert calls, "nothing was called at all"
+    # **The cloud was called.** This is the assertion that was missing.
+    cloud = [c for c in calls if "openrouter" in c or "google" in c]
+    assert cloud, "the secondary was never called for an unqualified request: %s" % calls
+
     # and the result carries the route, so the caller can see the model
     # that answered was not the one it asked for
     payload = out.get("payload") or {}
     route = payload.get("mesh_route") if isinstance(payload, dict) else None
-    if route is None and isinstance(out.get("payload"), dict):
-        route = out["payload"].get("mesh_route")
     assert out.get("ok") is not True or route, \
         "a failover that succeeded says so in the route: %s" % json.dumps(out)[:300]
 

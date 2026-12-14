@@ -123,6 +123,19 @@ def _mesh(tmp_path, rows, active=None, reserved=None):
     m.lifecycle = _lifecycle
     m._target_lock = lambda tid: __import__("threading").RLock()
 
+    # **The restore waits for a model to come up, and this fake has no
+    # appliance to come up.** Without this the restore waits out its
+    # full timeout - and the publisher's per-file timeout fires, which
+    # reads as "the package is broken" when the package is fine and the
+    # wait was for a model that was never going to arrive.
+    m.wait_resident = lambda target_id, model, wait_s=90: "running"
+
+    # **And the fake does not touch the real claim store.** The borrow
+    # claims the box's session cache; a unit test has no business
+    # claiming a box on a live appliance.
+    m._inflight_acquire = lambda target, model: (True, 1)
+    m._inflight_release = lambda target, model: None
+
     # The restore path (and the reboot-detection reads) call the
     # module-level _request to look at the appliance.  Stub it so it
     # returns empty, harmless payloads rather than hitting the network.
