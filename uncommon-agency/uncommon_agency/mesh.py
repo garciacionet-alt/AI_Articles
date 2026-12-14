@@ -3609,7 +3609,22 @@ class Mesh:
                             head, sep, _rest = want.partition("/")
                             pinned = bool(sep) and head in self.by_id
                             sec_entry = (self.policy.get("chat") or {}).get("secondary")
-                            if sec_entry and not pinned:
+                            # **An intent request does not fail over.**
+                            #
+                            # The set is the WHOLE permission: the mesh
+                            # never substitutes outside the intent's
+                            # candidates, and never falls to cloud for an
+                            # intent request. A bare model id is the one
+                            # case where a cloud fallback is allowed -
+                            # and an intent request is exactly the case
+                            # where it is not, because the caller named
+                            # the places the work may run.
+                            #
+                            # So an intent that cannot be placed is
+                            # REFUSED, retryably, with the reason named -
+                            # not quietly answered by a provider the
+                            # caller did not ask for.
+                            if sec_entry and not pinned and not intent:
                                 sec_target, sec_upstream = self._resolve_entry(sec_entry, "chat")
                                 if sec_target and sec_target.id not in tried:
                                     sys.stderr.write(

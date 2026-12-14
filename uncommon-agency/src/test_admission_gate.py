@@ -122,6 +122,8 @@ def test_a_pinned_request_on_a_busy_box_refuses_rather_than_moving(tmp_path, mon
 def test_a_pinned_model_is_never_substituted(tmp_path, monkeypatch):
     """A pin to a model that does not exist is a refusal, not a substitute."""
     m, ant, octo = _mesh(tmp_path, _rows(resident=[Q36]))
+    claims = tmp_path / "claims"
+    monkeypatch.setattr(M, "_claims_dir", lambda: claims)
     monkeypatch.setattr(M, "catalogue", lambda target, **kw: {
         "ok": True, "target": target.id,
         "models": [dict(r) for r in _rows(resident=[Q36]).values()]})

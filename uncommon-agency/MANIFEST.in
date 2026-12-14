@@ -1,0 +1,4 @@
+include README.md
+include config.example.json
+include uncommon_agency/INSTALL.md
+recursive-include uncommon_agency/skill *.md

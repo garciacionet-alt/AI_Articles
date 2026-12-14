@@ -231,10 +231,18 @@ def test_the_control_panel_is_titled_with_the_new_name():
         raise AssertionError("ui/index.html does not carry the product's name at all")
 
 
+#: Files whose job is to SEARCH for the old names, so they have to name
+#: them to do it. This file is the first; the skill contract test is the
+#: second, and it carries the same list for the same reason. Exempting a
+#: file by name is deliberate: the exemption is a statement about what the
+#: file IS, not a pattern that could be gamed by adding a string.
+GUARD_FILES = (Path(__file__).name, "test_skill_contract.py")
+
+
 def test_the_flat_tree_has_no_old_name_in_its_own_strings():
     """Docstrings and user-visible literals in the flat tree's modules."""
     for path in sorted(HERE.glob("*.py")):
-        if path.name == Path(__file__).name:
+        if path.name in GUARD_FILES:
             # This file names the old names in order to look for them.
             continue
         _check(path.read_text(encoding="utf-8"), path.name)

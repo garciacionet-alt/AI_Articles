@@ -37,6 +37,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mesh as M  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _isolate_claims(tmp_path, monkeypatch):
+    """Isolate claims dir to prevent interference from live claims or other tests."""
+    c_dir = tmp_path / "claims"
+    c_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(M, "_claims_dir", lambda: c_dir)
+
+
 UNSUPPORTED = ["Qwen/Qwen4-35B-A3B", "thinkingmachines/Inkling-2-Mini"]
 
 
@@ -86,6 +94,12 @@ class _FakeMesh(M.Mesh):
 
     def _may_use(self, target_id):
         return True
+
+    def _inflight_acquire(self, target, model):
+        return True, 1
+
+    def _inflight_release(self, target, model):
+        pass
 
 
 # --- the refusal comes before the download ------------------------------------

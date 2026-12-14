@@ -661,6 +661,8 @@ def test_a_refusal_is_not_the_same_as_nothing_needed(tmp_path, monkeypatch):
     refusal and calls the appliance anyway - which answers with its own
     generic 404. The mesh knew why; the caller was told something else."""
     m, t2, _cat = _mesh(tmp_path, _rows(resident=[Q4]), active={Q4})
+    claims = tmp_path / "claims"
+    monkeypatch.setattr(M, "_claims_dir", lambda: claims)
     monkeypatch.setattr(M, "catalogue", lambda target: _cat(target))
     m.lifecycle = lambda tid, model, action, evict=False: {"ok": True}
     calls = []

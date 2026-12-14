@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "uncommon-agency"
-version = "0.10.25"
+version = "0.10.26"
 description = "An OpenAI-compatible gateway across local and cloud AI, with a control panel, cross-agent reservations, and a governed pool of agency."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -38,4 +38,4 @@ packages = ["uncommon_agency"]
 include-package-data = true
 
 [tool.setuptools.package-data]
-uncommon_agency = ["*.json", "ui/*"]
+uncommon_agency = ["*.json", "ui/*", "skill/*.md", "skill/uncommon-agency/*.md"]
