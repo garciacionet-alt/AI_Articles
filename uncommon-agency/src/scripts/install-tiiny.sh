@@ -9,13 +9,13 @@
 # ==============================================================================
 set -euo pipefail
 
-UA_VERSION="0.10.29"
-UA_PYZ_SHA256="49acb6d3fc6d6e0aea660b63aee401db0f57dd5d1f2129d834a627b0ef515f27"
+UA_VERSION="0.10.30"
+UA_PYZ_SHA256="a80dc51a124a2b85e3069d9513c029a571001ab2eb65f06f6f71d4e8883630d2"
 UA_PYZ_URL="https://github.com/garciacionet-alt/AI_Articles/releases/download/uncommon-agency-v${UA_VERSION}/uncommon-agency-${UA_VERSION}.pyz"
 
 PORT="${UA_PORT:-8770}"
 BIN_DIR="${HOME}/.local/bin"
-CONF_DIR="${HOME}/.config/uncommon-agency"
+CONF_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/uncommon-agency"
 STATE_DIR="${HOME}/.local/share/uncommon-agency"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
 PYZ_TARGET="${BIN_DIR}/uncommon-agency"
@@ -25,6 +25,49 @@ ENV_FILE="${CONF_DIR}/env"
 echo "=================================================================="
 echo "Uncommon Agency v${UA_VERSION} — Zero-Root Native Installer"
 echo "=================================================================="
+echo ""
+echo "Before you begin — details you may want handy after install:"
+echo "  • Tiiny appliance(s):  a short name, IP address (for any additional"
+echo "                         Tiinys), and your TiinyOS API / bearer token"
+echo "                         (TiinyOS Settings -> API key, or"
+echo "                         'tiiny auth key --device-address <ip>')."
+echo "  • Cloud APIs (opt):    provider name(s) and API key env var names."
+echo ""
+echo "You do not need everything right now — you can add, edit, or change"
+echo "any target, cloud fallback, or preference later in the app's"
+echo "Settings tab (or via 'uncommon-agency --setup')."
+echo ""
+
+if [ -t 0 ] && [ "${UA_YES:-0}" != "1" ]; then
+  while true; do
+    printf "Ready to install? [C]ontinue / [W]ait / [Q]uit [C]: "
+    read -r REPLY || REPLY="c"
+    case "$(printf '%s' "${REPLY}" | tr '[:upper:]' '[:lower:]')" in
+      ""|c|continue)
+        break
+        ;;
+      w|wait)
+        printf "Paused while you gather details. Press Enter to continue (or 'q' to quit): "
+        read -r REPLY2 || REPLY2="c"
+        case "$(printf '%s' "${REPLY2}" | tr '[:upper:]' '[:lower:]')" in
+          q|quit)
+            echo "Install cancelled — nothing was changed."
+            exit 0
+            ;;
+        esac
+        break
+        ;;
+      q|quit)
+        echo "Install cancelled — nothing was changed."
+        exit 0
+        ;;
+      *)
+        echo "  Please enter C (continue), W (wait), or Q (quit)."
+        ;;
+    esac
+  done
+  echo ""
+fi
 
 # 1. Check required tools (fail closed)
 if ! command -v python3 >/dev/null 2>&1; then
@@ -88,13 +131,30 @@ if [ "${REPORTED_VER}" != "${UA_VERSION}" ]; then
 fi
 echo "✓ Installed ${PYZ_TARGET} (version ${REPORTED_VER})"
 
+# 4b. Install companion console shims (uncommon-agency-doctor, uncommon-agency-reserve)
+cat << EOF > "${BIN_DIR}/uncommon-agency-doctor"
+#!/usr/bin/env bash
+exec env PYTHONPATH="${PYZ_TARGET}\${PYTHONPATH:+:\$PYTHONPATH}" python3 -m uncommon_agency.tiiny_doctor "\$@"
+EOF
+chmod 0755 "${BIN_DIR}/uncommon-agency-doctor"
+
+cat << EOF > "${BIN_DIR}/uncommon-agency-reserve"
+#!/usr/bin/env bash
+exec env PYTHONPATH="${PYZ_TARGET}\${PYTHONPATH:+:\$PYTHONPATH}" python3 -m uncommon_agency.tiiny_reserve "\$@"
+EOF
+chmod 0755 "${BIN_DIR}/uncommon-agency-reserve"
+echo "✓ Installed companion commands: ${BIN_DIR}/uncommon-agency-doctor, ${BIN_DIR}/uncommon-agency-reserve"
+
 # 5. Provision 0600 env file for credentials (referenced by name only; never inlined)
 if [ ! -f "${ENV_FILE}" ]; then
   (
     umask 077
     cat << 'EOF' > "${ENV_FILE}"
 # Uncommon Agency target credentials (mode 0600; never commit or share).
-# Set TIINY_API_KEY to your appliance's bearer token, then restart the service:
+# Set TIINY_API_KEY to your TiinyOS API / bearer token:
+#   - From TiinyOS Settings -> API key, or
+#   - Via the Tiiny CLI: `tiiny auth key --device-address <appliance-ip>`
+# Remove the leading `# ` on the line below, save, then restart the service:
 #   systemctl --user restart uncommon-agency.service
 # TIINY_API_KEY=
 EOF
@@ -191,7 +251,18 @@ if echo "${HEALTH}" | grep -q '"ok": true' && echo "${HEALTH}" | grep -q "\"vers
   echo "  Health:  ${HEALTH}"
   echo "  Panel:   http://127.0.0.1:${PORT}/ui"
   echo "  Config:  ${CONFIG_FILE}"
-  echo "  Secrets: ${ENV_FILE} (set TIINY_API_KEY and restart service)"
+  echo "  Secrets: ${ENV_FILE} (set TIINY_API_KEY to your TiinyOS API token and restart service)"
+  echo "  Wizard:  ${PYZ_TARGET} --setup --config ${CONFIG_FILE}"
+  echo ""
+  echo "  Next steps — connect your AI agent:"
+  echo "    1. Export the agent skill into your harness's skills folder:"
+  echo "         ${PYZ_TARGET} skill export <skills-dir>"
+  echo "       (add --all to also export AGENT-GUIDE.md, ADAPTERS.md, CONFIGURING-OTHER-AGENTS.md)"
+  echo "    2. Issue each agent its own scoped key:"
+  echo "         ${PYZ_TARGET} agent issue my-agent --scope route --scope read"
+  echo "    3. Hermes Agent users: run '${PYZ_TARGET} hermes setup'"
+  echo "       Other harnesses: see CONFIGURING-OTHER-AGENTS.md and ADAPTERS.md (manual setup)."
+  echo ""
   echo "  Note:    Zero-root user-space install. If a TiinyOS upgrade wipes"
   echo "           user space, simply re-run this installer."
   echo "=================================================================="

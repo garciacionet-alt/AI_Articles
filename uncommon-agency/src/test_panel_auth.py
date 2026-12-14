@@ -153,6 +153,10 @@ def test_the_page_carries_its_own_icon():
         "index.html has no icon of its own, so the browser will ask the "
         "gateway for /favicon.ico without a key and be refused"
     )
+    assert "%F0%9F%90%B4" not in html, "stale horse-emoji favicon must not ship"
+    assert "M16 3.9 26.6 9.7v12.6L16 28.1 5.4 22.3V9.7Z" in html, (
+        "favicon must be the Uncommon Agency SVG logo mark"
+    )
 
 
 def test_the_generated_page_matches_its_sources():

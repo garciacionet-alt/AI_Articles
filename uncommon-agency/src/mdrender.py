@@ -195,6 +195,7 @@ def render_markdown(md: str, title: str = "Uncommon Agency README") -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_escape(title)}</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22 fill=%22none%22 stroke=%22%235b8cff%22 stroke-width=%221.8%22%3E%3Cpath d=%22M16 3.9 26.6 9.7v12.6L16 28.1 5.4 22.3V9.7Z%22 opacity=%22.65%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%223.2%22 fill=%22%235b8cff%22 stroke=%22none%22/%3E%3Ccircle cx=%2216%22 cy=%225.4%22 r=%221.9%22 fill=%22%235b8cff%22 stroke=%22none%22/%3E%3Ccircle cx=%2225.9%22 cy=%2221.2%22 r=%221.9%22 fill=%22%235b8cff%22 stroke=%22none%22/%3E%3Ccircle cx=%226.1%22 cy=%2221.2%22 r=%221.9%22 fill=%22%235b8cff%22 stroke=%22none%22/%3E%3C/svg%3E">
 <style>
   :root {{
     --bg: #0f141c;

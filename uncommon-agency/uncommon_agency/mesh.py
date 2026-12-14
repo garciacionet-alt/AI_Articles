@@ -332,33 +332,38 @@ def default_env_path() -> Path:
 
 def load_env(path: os.PathLike | str | None = None,
              names: Iterable[str] | None = None) -> None:
-    """Read the named credentials from the Hermes env file into the process
+    """Read the named credentials from the env file into the process
     environment.
 
-    Credentials live in ~/.hermes/.env and nowhere else. A service that
-    wants a target's key has to load them the way Hermes does - by name,
-    never by value. Existing environment variables win, so an explicit
-    export always overrides the file.
+    Reads ``~/.hermes/.env`` (or ``TIINY_MESH_ENV``) first, and when no
+    explicit *path* was passed also checks ``~/.config/uncommon-agency/env``
+    (created by the zero-root Linux/Tiiny installer). Existing environment
+    variables always win, so an explicit export overrides any file.
 
     Only the names asked for are loaded: the mesh's own by default, plus
     whatever the caller adds. Loading the whole file is how a gateway ends
     up holding somebody's calendar secret.
     """
     wanted = set(MESH_ENV_NAMES if names is None else names)
-    p = Path(path if path is not None else default_env_path()).expanduser()
-    if not p.exists():
-        return
-    try:
-        for line in p.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            name, value = line.split("=", 1)
-            name = name.strip()
-            if name and name in wanted and name not in os.environ:
-                os.environ[name] = value.strip().strip('"').strip("'")
-    except OSError:
-        pass
+    candidates = [Path(path if path is not None else default_env_path()).expanduser()]
+    if path is None and "HERMES_HOME" not in os.environ:
+        xdg_env = config_paths.xdg_dir() / "env"
+        if xdg_env not in candidates:
+            candidates.append(xdg_env)
+    for p in candidates:
+        if not p.exists():
+            continue
+        try:
+            for line in p.read_text().splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                name, value = line.split("=", 1)
+                name = name.strip()
+                if name and name in wanted and name not in os.environ:
+                    os.environ[name] = value.strip().strip('"').strip("'")
+        except OSError:
+            pass
 
 # --------------------------------------------------------------------------
 # configuration

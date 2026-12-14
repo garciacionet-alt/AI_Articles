@@ -36,7 +36,7 @@ services:
       # happens to hold.
       context: ..
       dockerfile: docker/Dockerfile
-    image: uncommon-agency:0.10.29
+    image: uncommon-agency:0.10.30
     container_name: ua-pilot-gateway
     restart: unless-stopped
     ports:

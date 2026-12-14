@@ -82,22 +82,33 @@ def legacy_dir() -> Path:
     return home() / LEGACY_DIR_NAME
 
 
+def xdg_dir() -> Path:
+    """Where the zero-root Linux/Tiiny installer places configuration."""
+    base = Path(os.environ.get("XDG_CONFIG_HOME", "~/.config")).expanduser()
+    return base / "uncommon-agency"
+
+
 def config_home() -> Path:
     """The directory the configuration is read from and written to.
 
     The new directory wins when it exists. The old one is used when the
-    new one does not. When neither exists, the new one is returned, so a
-    fresh install creates the new one and never the old.
+    new one does not. On Linux/Tiiny zero-root installs (where neither
+    Hermes directory holds a config.json and HERMES_HOME is not explicitly
+    overridden), ``~/.config/uncommon-agency`` is used when its
+    ``config.json`` exists. When none exists, the new directory is
+    returned so a fresh install creates the new one and never the old.
 
     **Nothing is moved.** The old directory keeps its contents, its
     credentials and its state, and a reader that wants the new layout
     gets it by creating the new directory.
     """
-    current, legacy = current_dir(), legacy_dir()
+    current, legacy, xdg = current_dir(), legacy_dir(), xdg_dir()
     if (current / "config.json").exists():
         return current
     if (legacy / "config.json").exists():
         return legacy
+    if "HERMES_HOME" not in os.environ and (xdg / "config.json").exists():
+        return xdg
     if current.exists():
         return current
     if legacy.exists():

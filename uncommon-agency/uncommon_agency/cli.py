@@ -38,12 +38,47 @@ def _config_path() -> Path:
 def _example_path() -> Path:
     return Path(__file__).resolve().parent / "config.example.json"
 
+def _is_zipapp() -> bool:
+    """True when running from inside a standalone .pyz archive."""
+    return ".pyz" in str(Path(__file__).resolve())
+
+
+def _is_tiiny_host(timeout: float = 1.0) -> bool:
+    """True when running directly on a TiinyOS appliance.
+
+    TiinyOS exposes its governed API on loopback port 80 (answering HTTP 200,
+    401, or 403 even before a bearer token is configured), whereas a desktop
+    machine has no Tiiny admin endpoint on 127.0.0.1:80. ``UA_FORCE_TIINY_HOST``
+    allows deterministic testing ("1" forces True, "0" forces False).
+    """
+    forced = os.environ.get("UA_FORCE_TIINY_HOST", "").strip().lower()
+    if forced in ("1", "true", "yes"):
+        return True
+    if forced in ("0", "false", "no"):
+        return False
+    import urllib.error
+    for path in ("/api/v1/sys/status", "/api/v1/npu/status"):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:80{path}", timeout=timeout) as resp:
+                if resp.status in (200, 401, 403):
+                    return True
+        except urllib.error.HTTPError as err:
+            if err.code in (401, 403):
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def _check(config: str | None) -> int:
     """Validate the config and print what it resolves to."""
     path = Path(config).expanduser() if config else _config_path()
     if not path.exists():
         print(f"uncommon-agency: no config at {path}")
-        print(f"copy {_example_path()} to {path} and edit it")
+        if _is_zipapp():
+            print(f"run `uncommon-agency --setup --config {path}` to create one")
+        else:
+            print(f"copy {_example_path()} to {path} and edit it, or run `uncommon-agency --setup`")
         return 1
     try:
         with open(path) as fh:
@@ -177,26 +212,76 @@ def _setup_wizard(config_arg: str | None) -> int:
     print(" Uncommon Agency setup")
     print("=" * 62)
     print(f"Config file: {path}")
-    print("Every question has a 'none' answer. A mesh can be one appliance,")
-    print("none, local servers only, cloud only, or any mix of them.")
+    print()
+    print("Before you begin — helpful details to have handy:")
+    print("  • Tiiny appliance(s):  a short name, IP address (e.g. 192.168.x.x)")
+    print("                         or .local hostname for any remote box, and your")
+    print("                         TiinyOS API / bearer token (TiinyOS Settings ->")
+    print("                         API key, or `tiiny auth key --device-address <ip>`).")
+    print("  • Local servers (opt): Ollama, LM Studio, or Off Grid AI Desktop")
+    print("                         (probed automatically on this machine).")
+    print("  • Cloud APIs (opt):    provider name(s) and the env var name holding")
+    print("                         each API key (you never paste secrets here).")
+    print()
+    print("You do not need everything right now — every question has a 'none'")
+    print("answer, and you can add, edit, or change any target, fallback, or")
+    print("preference later in the dashboard's Settings tab.")
     print()
 
+    if sys.stdin.isatty() or os.environ.get("UA_WIZARD_PREFLIGHT") == "1":
+        while True:
+            ready = _ask(
+                "Ready to begin? [C]ontinue / [W]ait / [Q]uit [C]: ", "c"
+            ).lower()
+            if ready in ("q", "quit"):
+                print("Setup cancelled — nothing was changed. Run `uncommon-agency --setup` when ready.")
+                return 0
+            if ready in ("w", "wait"):
+                again = _ask(
+                    "Paused while you gather details. Press Enter to continue (or 'q' to quit): ",
+                    "c",
+                ).lower()
+                if again in ("q", "quit"):
+                    print("Setup cancelled — nothing was changed. Run `uncommon-agency --setup` when ready.")
+                    return 0
+                break
+            if ready in ("c", "continue", ""):
+                break
+            print("    Please enter C (continue), W (wait), or Q (quit).")
+        print()
+
     # -- 1. appliances ----------------------------------------------------
-    raw = _ask("How many Tiiny appliances do you have? [0]: ", "0")
+    on_tiiny = _is_tiiny_host()
+    appliances = []
+    if on_tiiny:
+        print("Detected TiinyOS appliance on this machine (http://127.0.0.1:80).")
+        inc = _ask("Include this Tiiny appliance as a local target? [Y/n]: ", "y").lower()
+        if inc not in ("n", "no"):
+            local_name = _ask("Name for this appliance [local-tiiny]: ", "local-tiiny")
+            appliances.append((local_name, "http://127.0.0.1:80"))
+            print(f"    -> {local_name} at http://127.0.0.1:80")
+        raw = _ask("How many additional Tiiny appliances do you have? [0]: ", "0")
+    else:
+        raw = _ask("How many Tiiny appliances do you have? [0]: ", "0")
     try:
         wanted_appliances = max(0, min(8, int(raw)))
     except ValueError:
         wanted_appliances = 0
 
-    appliances = []
     for index in range(wanted_appliances):
-        default_name = (("tiiny-a", "tiiny-b")[index]
-                        if index < 2 else f"tiiny-{index + 1}")
-        default_url = f"http://192.0.2.{10 + index}"
-        name = _ask(f"Appliance {index + 1} name [{default_name}]: ", default_name)
-        url = _ask(f"Appliance {index + 1} address [{default_url}]: ", default_url)
+        slot = len(appliances)
+        default_name = (("tiiny-a", "tiiny-b")[slot]
+                        if slot < 2 else f"tiiny-{slot + 1}")
+        default_url = f"http://192.0.2.{10 + slot}"
+        name = _ask(f"Appliance {slot + 1} name [{default_name}]: ", default_name)
+        url = _ask(f"Appliance {slot + 1} address (IP or hostname.local) [{default_url}]: ", default_url)
         if not url.startswith("http"):
             url = "http://" + url
+        # Warn gently if the entered host looks like a bare nickname (no dot, not localhost).
+        from urllib.parse import urlparse
+        host = (urlparse(url).hostname or "").strip().lower()
+        if host and "." not in host and host not in ("localhost", "::1"):
+            print(f"    ! Note: '{host}' has no IP or domain suffix; use an IP (e.g. 192.168.x.x) or .local name if DNS cannot resolve it.")
         appliances.append((name, url))
         print(f"    -> {name} at {url}")
     if not appliances:
@@ -206,13 +291,18 @@ def _setup_wizard(config_arg: str | None) -> int:
     print("\nLooking for local inference servers on this machine...")
     running = []
     for tid, label, url in LOCAL_SERVERS:
+        if on_tiiny and tid == "lmstudio":
+            # Port 1234 on a Tiiny appliance is TiinyOS's own internal llama.cpp
+            # backend, already governed through port 80 — never mislabel as LM Studio.
+            print(f"    {label:22} {url:30} skipped (TiinyOS internal backend; governed via port 80)")
+            continue
         models = _probe_local(url)
         state = f"answering ({models} models)" if models else "not answering"
         print(f"    {label:22} {url:30} {state}")
         if models:
             running.append(tid)
 
-    known = [tid for tid, _, _ in LOCAL_SERVERS]
+    known = [tid for tid, _, _ in LOCAL_SERVERS if not (on_tiiny and tid == "lmstudio")]
     names = ", ".join(running)
     hint = "Enter for none" if not names else "Enter for the default"
     chosen = _ask(f"Use which of these? (comma-separated, {hint}) [{names}]: ",
@@ -223,15 +313,14 @@ def _setup_wizard(config_arg: str | None) -> int:
         print("       appliances, on cloud targets, or on both.")
 
     # -- 3. cloud --------------------------------------------------------
-    print("\nCloud provider - the paid tier, and the fallback when a local")
-    print("target cannot serve the request. Choose as many as you like:")
+    print("\nCloud provider - the paid tier. Choose as many as you like:")
     for index, (tid, label, url, key_env, model) in enumerate(CLOUD_PROVIDERS, 1):
         print(f"    {index}) {label}")
     custom_choice = len(CLOUD_PROVIDERS) + 1
     none_choice = custom_choice + 1
     print(f"    {custom_choice}) Custom router - any OpenAI-compatible endpoint")
     print(f"    {none_choice}) None - local only")
-    print("    Comma-separated, e.g. 1,2 - the first one becomes the fallback.")
+    print("    Comma-separated, e.g. 1,2. Automatic fallback on local 429 is OFF by default (explicit opt-in).")
     default_choice = str(none_choice)
     raw = _ask(f"Choice(s) [{default_choice}]: ", default_choice)
 
@@ -283,13 +372,21 @@ def _setup_wizard(config_arg: str | None) -> int:
             clouds.append({"tid": "custom", "label": "Custom router",
                            "url": url, "key_env": key, "model": model})
             print(f"    -> custom at {url}")
+    fallback_secondary = ""
     if not clouds:
         print("    -> no cloud target. Nothing will be paid for by accident.")
-    elif len(clouds) > 1:
-        print(f"    -> {len(clouds)} cloud providers. {clouds[0]['tid']} is the")
-        print("       automatic fallback when a local target cannot serve a")
-        print("       request; the others serve a request that names their")
-        print("       model, and any of them can be made the fallback.")
+    else:
+        cand = f"{clouds[0]['tid']}/{clouds[0]['model']}" if clouds[0].get("model") else ""
+        if cand:
+            fb_ans = _ask(
+                f"Allow unpinned chat requests to fall back to {cand} on local HTTP 429? [y/N]: ",
+                "n",
+            ).lower()
+            if fb_ans in ("y", "yes"):
+                fallback_secondary = cand
+                print(f"    -> cloud fallback enabled: {cand} (exact pins, intent, and local-only never fall back)")
+            else:
+                print("    -> cloud fallback left OFF (strictly local unless a cloud model is named explicitly).")
 
     # -- 4. write it ------------------------------------------------------
     template = targets.get("tiiny-a")
@@ -355,8 +452,7 @@ def _setup_wizard(config_arg: str | None) -> int:
     policy = cfg.setdefault("policy", {})
     chat = policy.setdefault("chat", {})
     chat["primary"] = primary
-    chat["secondary"] = (f"{clouds[0]['tid']}/{clouds[0]['model']}"
-                         if clouds and clouds[0]["model"] else "")
+    chat["secondary"] = fallback_secondary
 
     # Defaults name a TARGET, not a model: the mesh resolves whatever
     # that target can actually serve, and a pinned model id may not be
@@ -395,10 +491,12 @@ def _setup_wizard(config_arg: str | None) -> int:
         "routes around a target that is switched off.",
         "",
         "Cloud targets are the paid tier, and you can enable more than one.",
-        "The first is the automatic fallback when a local target cannot",
-        "serve the request; the others serve a request that names their",
-        "model. Swap the fallback with POST /mesh/policy, or from the",
-        "Routing tab of the panel.",
+        "Automatic fallback on local HTTP 429 is OFF by default (explicit",
+        "opt-in). When policy.chat.secondary is empty, prompts stay local",
+        "unless a request names a cloud model explicitly; when a secondary is",
+        "opted in, exact pins, intent placements, and local-only requests",
+        "still never fall back to cloud. Change fallback anytime in the",
+        "Settings tab (Cloud Fallback card) or via POST /mesh/fallback.",
         "",
         "Check what this resolves to with:",
         "",
@@ -429,8 +527,23 @@ def _setup_wizard(config_arg: str | None) -> int:
         print("\n  Credentials: put the VALUES in your env file, never in here.")
         for name in dict.fromkeys(keys):
             print(f"    {name}=...")
-        print("    The file the mesh reads is ~/.hermes/.env by default")
-        print("    (TIINY_MESH_ENV points somewhere else).")
+        if on_tiiny or path.parent.name == "uncommon-agency":
+            print("    On a Tiiny zero-root install, put values in ~/.config/uncommon-agency/env (mode 0600).")
+            print("    For TIINY_API_KEY, use your TiinyOS API / bearer token (TiinyOS Settings -> API key,")
+            print("    or `tiiny auth key --device-address <ip>` via the Tiiny CLI).")
+        else:
+            print("    The file the mesh reads is ~/.hermes/.env by default")
+            print("    (TIINY_MESH_ENV points somewhere else).")
+    print("\n  Next steps — connect your AI agent:")
+    print("    1. Export the Uncommon Agency skill into your harness's skills folder:")
+    print("         uncommon-agency skill export <skills-dir>")
+    print("       (add --all to also export AGENT-GUIDE.md, ADAPTERS.md, and CONFIGURING-OTHER-AGENTS.md)")
+    print("    2. Issue each agent its own scoped key (never share the master gateway key):")
+    print("         uncommon-agency agent issue my-agent --scope route --scope read")
+    print("    3. Hermes Agent users can configure the provider automatically:")
+    print("         uncommon-agency hermes setup")
+    print("       Other harnesses (Cursor, Aider, OpenCode, OpenClaw, Goose, Cline):")
+    print("       see CONFIGURING-OTHER-AGENTS.md and ADAPTERS.md for manual steps and status.")
     print("\nRun `uncommon-agency --check` to see what the config resolves to.")
     return 0
 
@@ -733,6 +846,123 @@ def _run_hermes(args) -> int:
     print("uncommon-agency: hermes needs a command: setup, refresh, doctor, or remove")
     return 2
 
+def _read_shipped_skill_files() -> dict[str, bytes]:
+    """Read all shipped skill files whether running from disk or a .pyz ZipApp."""
+    import zipfile
+
+    rel_files = (
+        "uncommon-agency/SKILL.md",
+        "AGENT-GUIDE.md",
+        "ADAPTERS.md",
+        "CONFIGURING-OTHER-AGENTS.md",
+    )
+    here = Path(__file__).resolve()
+    # 1. Standard on-disk package or flat-tree layout
+    for base in (here.parent / "skill", here.parent.parent / "skill"):
+        if (base / "uncommon-agency" / "SKILL.md").is_file():
+            out: dict[str, bytes] = {}
+            for rel in rel_files:
+                p = base / rel
+                if p.is_file():
+                    out[rel] = p.read_bytes()
+            return out
+
+    # 2. ZipApp (.pyz) or zipped egg/wheel layout
+    archive_path: Path | None = None
+    for parent in here.parents:
+        if parent.suffix == ".pyz" and parent.is_file():
+            archive_path = parent
+            break
+    if archive_path is None:
+        # Check sys.path entries for a .pyz containing uncommon_agency/skill/
+        for entry in sys.path:
+            p = Path(entry)
+            if p.suffix == ".pyz" and p.is_file():
+                archive_path = p
+                break
+    if archive_path is not None:
+        out = {}
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            names = set(zf.namelist())
+            for rel in rel_files:
+                member = f"uncommon_agency/skill/{rel}"
+                if member in names:
+                    out[rel] = zf.read(member)
+        if out:
+            return out
+
+    return {}
+
+
+def _run_skill(args) -> int:
+    """``uncommon-agency skill export|path`` — export the shipped agent skill.
+
+    Works identically from a pip/venv install and from the standalone .pyz
+    ZipApp, and refuses to overwrite an existing skill directory unless
+    ``--force`` is passed explicitly.
+    """
+    cmd = getattr(args, "skill_command", None)
+    if cmd == "path":
+        here = Path(__file__).resolve()
+        for base in (here.parent / "skill", here.parent.parent / "skill"):
+            if (base / "uncommon-agency" / "SKILL.md").is_file():
+                print(base)
+                return 0
+        print("Running from a single-file ZipApp (.pyz); there is no unpacked skill directory.")
+        print("Export the skill to a directory with:")
+        print("  uncommon-agency skill export <skills-dir>          # writes uncommon-agency/SKILL.md")
+        print("  uncommon-agency skill export <skills-dir> --all    # also writes AGENT-GUIDE.md, ADAPTERS.md, CONFIGURING-OTHER-AGENTS.md")
+        return 0
+
+    if cmd == "export":
+        dest_root = Path(args.dest).expanduser()
+        include_all = bool(getattr(args, "all", False))
+        force = bool(getattr(args, "force", False))
+
+        shipped = _read_shipped_skill_files()
+        if "uncommon-agency/SKILL.md" not in shipped:
+            print("uncommon-agency: shipped skill files not found in this installation.", file=sys.stderr)
+            return 1
+
+        to_write = (
+            list(shipped.keys())
+            if include_all
+            else ["uncommon-agency/SKILL.md"]
+        )
+
+        # Refuse to clobber any existing target file unless --force was given.
+        existing = [dest_root / rel for rel in to_write if (dest_root / rel).exists()]
+        if existing and not force:
+            print("uncommon-agency: refusing to overwrite existing skill file(s):", file=sys.stderr)
+            for p in existing:
+                print(f"  {p}", file=sys.stderr)
+            print("Re-run with --force to overwrite, or pick a different destination directory.", file=sys.stderr)
+            return 1
+
+        written: list[Path] = []
+        for rel in to_write:
+            target = dest_root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(shipped[rel])
+            written.append(target)
+
+        print(f"Exported Uncommon Agency skill to {dest_root / 'uncommon-agency'}:")
+        for p in written:
+            print(f"  {p}")
+        if not include_all:
+            print("\nCompanion docs (AGENT-GUIDE.md, ADAPTERS.md, CONFIGURING-OTHER-AGENTS.md)")
+            print(f"are also shipped; re-run with `--all` (e.g. `uncommon-agency skill export {dest_root} --all --force`) to export them.")
+        print("\nNext steps:")
+        print("  • Issue your agent its own scoped key:")
+        print("      uncommon-agency agent issue my-agent --scope route --scope read")
+        print("  • Hermes Agent users: run `uncommon-agency hermes setup` to wire the provider.")
+        print("  • Other harnesses: see CONFIGURING-OTHER-AGENTS.md and ADAPTERS.md (manual setup).")
+        return 0
+
+    print("uncommon-agency: skill needs a command: export or path", file=sys.stderr)
+    return 2
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="uncommon-agency",
@@ -763,7 +993,7 @@ def main(argv=None) -> int:
     # second one, so every flag above keeps working exactly as it did:
     # without a subcommand, nothing below is reached.
     sub = parser.add_subparsers(
-        dest="command", metavar="{uninstall,upgrade,agent,hermes}",
+        dest="command", metavar="{uninstall,upgrade,agent,hermes,skill}",
         help="an operator command; without one, the gateway starts")
     p_uninstall = sub.add_parser(
         "uninstall", add_help=False,
@@ -860,6 +1090,20 @@ def main(argv=None) -> int:
     h_rm.add_argument("--yes", action="store_true", help="skip confirmation")
     h_rm.add_argument("--json", action="store_true", help="output machine-readable JSON")
 
+    # Skill export (works from both pip/venv and standalone .pyz ZipApp)
+    p_skill = sub.add_parser(
+        "skill", help="export the shipped generic agent skill and companion guides")
+    skill_sub = p_skill.add_subparsers(dest="skill_command", required=True)
+    s_export = skill_sub.add_parser(
+        "export", help="write uncommon-agency/SKILL.md into a target skills directory")
+    s_export.add_argument("dest", help="destination directory where uncommon-agency/ will be written")
+    s_export.add_argument("--all", action="store_true",
+                          help="also export AGENT-GUIDE.md, ADAPTERS.md, and CONFIGURING-OTHER-AGENTS.md")
+    s_export.add_argument("--force", action="store_true",
+                          help="overwrite existing files at the destination")
+    skill_sub.add_parser(
+        "path", help="print the installed skill directory (or export instructions for .pyz)")
+
     # parse_known_args rather than parse_args, because the uninstall
     # forwards what it does not recognise to its own parser. The strict
     # behaviour is put back for every other path: a stray argument
@@ -878,6 +1122,10 @@ def main(argv=None) -> int:
         if extra:
             parser.error("unrecognized arguments: %s" % " ".join(extra))
         return _run_hermes(args)
+    if args.command == "skill":
+        if extra:
+            parser.error("unrecognized arguments: %s" % " ".join(extra))
+        return _run_skill(args)
     if extra:
         parser.error("unrecognized arguments: %s" % " ".join(extra))
 

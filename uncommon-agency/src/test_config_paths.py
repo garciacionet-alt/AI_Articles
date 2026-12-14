@@ -108,3 +108,15 @@ def test_the_mesh_loads_both_spellings_from_the_env_file():
     assert "TIINY_MESH_KEY" in names
     assert "AGENT_COMMONS_KEY" in names
     assert "TIINY_API_KEY" not in names  # a box credential, not ours
+
+
+def test_xdg_zero_root_config_dir_is_used_when_hermes_dirs_absent(tmp_path, monkeypatch):
+    """On a Linux/Tiiny zero-root install with no ~/.hermes config, ~/.config/uncommon-agency wins."""
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    xdg = tmp_path / ".config" / "uncommon-agency"
+    xdg.mkdir(parents=True)
+    (xdg / "config.json").write_text("{}", encoding="utf-8")
+    assert config_paths.config_home() == xdg
+    assert config_paths.config_file() == xdg / "config.json"

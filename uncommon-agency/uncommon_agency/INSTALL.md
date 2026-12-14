@@ -36,7 +36,7 @@ uncommon-agency --version
 
 ### Tiiny Appliances & Linux (Zero-Root Standalone)
 
-For Tiiny owners without root or sudo access, Uncommon Agency runs natively in 100% user space as a hash-verified single-file executable (`uncommon-agency-0.10.29.pyz`) with zero external dependencies:
+For Tiiny owners without root or sudo access, Uncommon Agency runs natively in 100% user space as a hash-verified single-file executable (`uncommon-agency-0.10.30.pyz`) with zero external dependencies:
 
 ```sh
 # One-line user install (downloads pinned release, verifies SHA-256 & version, configures systemd --user):
@@ -47,13 +47,15 @@ Or manually (pinning the release asset and verifying its SHA-256):
 ```sh
 mkdir -p ~/.local/bin
 curl -fsSL -o ~/.local/bin/uncommon-agency \
-  https://github.com/garciacionet-alt/AI_Articles/releases/download/uncommon-agency-v0.10.29/uncommon-agency-0.10.29.pyz
+  https://github.com/garciacionet-alt/AI_Articles/releases/download/uncommon-agency-v0.10.30/uncommon-agency-0.10.30.pyz
 chmod +x ~/.local/bin/uncommon-agency
 ~/.local/bin/uncommon-agency --version
 ~/.local/bin/uncommon-agency --port 8770
 ```
 
-Runs on loopback port `8770`, targets the local Tiiny governed endpoint (`http://127.0.0.1:80/v1`, key referenced via `TIINY_API_KEY` in `~/.config/uncommon-agency/env`, mode `0600`), uses ~25–30 MB RAM, configures no cloud fallback by default, and is supervised under `systemctl --user` without root or Docker. Because it lives in user space, if a future TiinyOS upgrade wipes user space, simply re-run the one-line installer.
+Runs on loopback port `8770`, targets the local Tiiny governed endpoint (`http://127.0.0.1:80/v1`, key referenced via `TIINY_API_KEY` in `~/.config/uncommon-agency/env`, mode `0600`), uses ~25–30 MB RAM, configures no cloud fallback by default, installs `uncommon-agency`, `uncommon-agency-doctor`, and `uncommon-agency-reserve` in `~/.local/bin/`, and is supervised under `systemctl --user` without root or Docker.
+
+To obtain `TIINY_API_KEY`, copy your TiinyOS API / bearer token from TiinyOS Settings (or run `tiiny auth key --device-address <ip>` from the Tiiny CLI), paste it into `~/.config/uncommon-agency/env` (removing any leading `# `), and run `systemctl --user restart uncommon-agency.service`. To add more Tiinys or cloud targets interactively, run `~/.local/bin/uncommon-agency --setup --config ~/.config/uncommon-agency/config.json`. Because this install lives in user space, if a future TiinyOS upgrade wipes user space, simply re-run the one-line installer.
 
 Install by package name, not by a versioned wheel filename, so this guide
 does not go stale at the next release. `uncommon-agency --check-updates`
@@ -200,31 +202,42 @@ expires on its own, so a crashed agent does not lock a device forever.
 
 ## The agent skill
 
-The package ships a generic, harness-neutral skill under
-`uncommon_agency/skill/` in the installed package:
+The package (and the standalone Tiiny `.pyz` ZipApp) ships a generic,
+harness-neutral skill under `uncommon_agency/skill/`:
 
 - `skill/uncommon-agency/SKILL.md` — the canonical skill;
 - `skill/AGENT-GUIDE.md` — a pointer and checklist for agents that read
   instruction files;
-- `skill/ADAPTERS.md` — candidate harnesses; no installation location is verified yet.
+- `skill/ADAPTERS.md` — candidate harnesses and honest verification status;
+- `skill/CONFIGURING-OTHER-AGENTS.md` — manual setup notes for Cursor, Aider,
+  OpenCode, OpenClaw, Goose, and Cline.
+
+Export the skill directly from either a `pip` install or the zero-root Tiiny
+`.pyz` executable (refuses to overwrite existing files unless `--force` is
+passed):
 
 ```sh
-# with the venv from the install step still active:
-python3 -c 'import uncommon_agency, os; print(os.path.join(os.path.dirname(uncommon_agency.__file__), "skill"))'
+# Writes <skills-dir>/uncommon-agency/SKILL.md (works on macOS, Linux, and Tiiny .pyz):
+uncommon-agency skill export <skills-dir>
+
+# Also export AGENT-GUIDE.md, ADAPTERS.md, and CONFIGURING-OTHER-AGENTS.md:
+uncommon-agency skill export <skills-dir> --all
 ```
 
-Copy the `uncommon-agency/` skill directory where your harness looks for
-skills and issue the agent its own key. Copying only that directory leaves
-the guide and adapters behind; the skill alone is complete. A remote
-gateway should be reached over HTTPS with verified trust (a verifiable
-certificate, or fingerprint pinning against the fingerprint printed at
-startup) — never by disabling TLS verification. For **Hermes Agent**, automated provider setup is available via
+Place `uncommon-agency/` where your harness looks for skills and issue the
+agent its own scoped key (`uncommon-agency agent issue my-agent --scope route --scope read`).
+Exporting only `uncommon-agency/SKILL.md` leaves the companion guides behind;
+the skill alone is complete. A remote gateway should be reached over HTTPS with
+verified trust (a verifiable certificate, or fingerprint pinning against the
+fingerprint printed at startup) — never by disabling TLS verification.
+
+For **Hermes Agent**, automated provider setup is available via
 `uncommon-agency hermes setup` (with `refresh`, `doctor`, and `remove`),
 writing scoped `route`/`read` tokens to the profile `.env` and curated
 catalogue models with `discover_models: false`. For other harnesses
 (Cursor, Aider, OpenCode, OpenClaw, Goose, Cline), see
-`skill/CONFIGURING-OTHER-AGENTS.md` and `skill/ADAPTERS.md` for honest
-per-harness verification status (no harness beyond Hermes setup is claimed as
+`CONFIGURING-OTHER-AGENTS.md` and `ADAPTERS.md` for honest per-harness
+verification status (no harness beyond Hermes provider setup is claimed as
 automatically installed).
 
 ## From source
