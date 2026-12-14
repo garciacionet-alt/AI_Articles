@@ -56,6 +56,8 @@ def _mesh(tmp_path):
                      base_url="https://openrouter.ai/api/v1", keep_resident=[])
     m.targets.append(cloud)
     m.by_id[cloud.id] = cloud
+    m._target_is_available = lambda tid: True
+    m._reserved_targets = lambda: set()
     return m, ant
 
 

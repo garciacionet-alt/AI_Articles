@@ -197,8 +197,37 @@ def _order_by_residency(pairs, resident):
 
     The caller's order is kept within each group, so this is a
     tiebreak and not an override of what the caller asked for.
+
+    **The tiebreak only reorders the LOCAL candidates.** Its whole
+    purpose is to avoid a LOAD - and a load on an appliance evicts
+    another workload's cache. A cloud candidate never loads anything
+    locally, so there is no churn to save by displacing it, and
+    displacing it would override the caller's explicit choice.
+
+    So a cloud candidate keeps the slot the caller gave it, and the
+    local candidates are sorted by residency among the slots they
+    occupy. The caller who put the cloud model FIRST as the primary
+    gets it as the primary; the caller who put it LAST gets it as the
+    fallback. Either way it is the caller's choice, which is the point:
+    **a candidate that names a cloud target is the caller's consent,
+    and consent that gets silently reordered is not consent.**
     """
-    return sorted(pairs, key=lambda pair: 0 if (pair[0].id, pair[1]) in resident else 1)
+    if not pairs:
+        return list(pairs)
+
+    local_slots = [i for i, pair in enumerate(pairs)
+                   if getattr(pair[0], "kind", "") == "tiiny"]
+    if not local_slots:
+        return list(pairs)
+
+    local_pairs = [pairs[i] for i in local_slots]
+    ordered = sorted(local_pairs,
+                     key=lambda pair: 0 if (pair[0].id, pair[1]) in resident
+                     else 1)
+    out = list(pairs)
+    for slot, pair in zip(local_slots, ordered):
+        out[slot] = pair
+    return out
 
 
 def _claim_is_stale(path: Path) -> bool:
@@ -408,6 +437,7 @@ class Target:
     boot: list[str] = field(default_factory=list)     # command that starts a stopped local server
     extra_body: dict = field(default_factory=dict)     # merged into every request to this target
     keep_resident: list[str] = field(default_factory=list)  # re-loaded after a device reboot
+    keep_resident_mode: str = ""                            # "convenience" | "strict" | "none"
     capabilities: list[str] = field(default_factory=list)    # what this target can do at all
     unsupported_models: list[str] = field(default_factory=list)  # models that cannot run on this target (OS not compatible)
     # The share of the NPU pool that must stay free for the prompt cache
@@ -423,6 +453,19 @@ class Target:
     # True by default, so a config written before this field existed
     # behaves exactly as it did.
     enabled: bool = True
+
+    @property
+    def effective_keep_resident_mode(self) -> str:
+        """'convenience', 'strict', or 'none'.
+
+        Migration: an existing keep_resident list defaults to 'convenience'.
+        An empty list or absent setting defaults to 'none'.
+        Never silently defaults to 'strict'.
+        """
+        mode = (getattr(self, "keep_resident_mode", "") or "").strip().lower()
+        if mode in ("convenience", "strict", "none"):
+            return mode
+        return "convenience" if self.keep_resident else "none"
 
     # -- credential ------------------------------------------------------
     def key(self) -> str:
@@ -1190,13 +1233,17 @@ class Mesh:
                 continue
             targets[t.id] = {
                 "models": list(t.keep_resident),
+                "mode": t.effective_keep_resident_mode,
                 "note": t.note,
             }
         if enabled:
+            active_entries = [
+                f"{k} [{v['mode']}]: {', '.join(v['models'])}"
+                for k, v in targets.items() if v["models"] and v["mode"] != "none"
+            ]
             effect = ("the gateway re-loads these models at startup: "
-                      + (", ".join(f"{k}: {', '.join(v['models'])}"
-                                   for k, v in targets.items() if v["models"])
-                         or "no target has a keep_resident model yet"))
+                      + (", ".join(active_entries)
+                         or "no target has a keep_resident model configured"))
         else:
             effect = ("the restore switch is OFF, so nothing is re-loaded; "
                       "the lists below are what WOULD be re-loaded")
@@ -1339,8 +1386,9 @@ class Mesh:
             },
         }
 
-    def set_keep_resident(self, target_id: str, models: list[str]) -> dict:
-        """Set the models one appliance keeps resident.
+    def set_keep_resident(self, target_id: str, models: list[str],
+                          mode: str | None = None) -> dict:
+        """Set the models one appliance keeps resident, and its eviction mode.
 
         A narrow write, on purpose: the panel changes ONE box's list, and a
         whole-config write for that would be a foot-gun - every other key
@@ -1373,6 +1421,18 @@ class Mesh:
             if mid not in wanted:
                 wanted.append(mid)
 
+        chosen_mode = None
+        if mode is not None:
+            clean_mode = str(mode).strip().lower()
+            if clean_mode not in ("convenience", "strict", "none"):
+                return {"ok": False,
+                        "error": "mode must be one of: 'convenience', 'strict', 'none'"}
+            chosen_mode = clean_mode
+            if chosen_mode == "none":
+                wanted = []
+        else:
+            chosen_mode = target.effective_keep_resident_mode
+
         # Checked BEFORE the write, not after it. A model the appliance
         # can never run is refused outright, because a keep_resident list
         # that can never restore is a setting that only ever fails, and
@@ -1396,6 +1456,8 @@ class Mesh:
             return {"ok": False, "error": f"no target named {tid!r} in the config"}
         spec = dict(targets[tid])
         spec["keep_resident"] = wanted
+        if chosen_mode:
+            spec["keep_resident_mode"] = chosen_mode
         targets[tid] = spec
         raw["targets"] = targets
         try:
@@ -1416,9 +1478,13 @@ class Mesh:
         self.targets = rebuilt
         self.by_id = {t.id: t for t in rebuilt}
 
-        written = [str(p)] + self._write_sibling(
-            lambda doc: (doc.setdefault("targets", {}).setdefault(tid, {})
-                         .__setitem__("keep_resident", wanted)))
+        def _mutate(doc):
+            t_entry = doc.setdefault("targets", {}).setdefault(tid, {})
+            t_entry["keep_resident"] = wanted
+            if chosen_mode:
+                t_entry["keep_resident_mode"] = chosen_mode
+
+        written = [str(p)] + self._write_sibling(_mutate)
 
         # What was warned about, said plainly. The write HAPPENED - the
         # operator asked for it - but the warnings travel with the answer,
@@ -1719,6 +1785,13 @@ class Mesh:
             # store catalogue is a big read and must not happen on
             # every snapshot.
             rows = [r for r in self.catalogue() if r.get("target") == target.id]
+            try:
+                from . import manifest as _manifest
+                for row in rows:
+                    if not row.get("category"):
+                        row["category"] = _manifest.category_of(row.get("model_id", ""))
+            except Exception:
+                pass
             for row in rows:
                 if not row.get("capabilities"):
                     row["capabilities"] = _classify(row, target)
@@ -3011,6 +3084,11 @@ class Mesh:
             "physical_free_pct": self._npu_free_pct(npu),
         }
 
+    def _strict_keep_models(self, target: Target) -> set[str]:
+        if getattr(target, "effective_keep_resident_mode", "convenience") == "strict":
+            return set(getattr(target, "keep_resident", None) or [])
+        return set()
+
     def capacity_plan(self, target: Target, wanted,
                       facts: dict | None = None) -> "capacity.CapacityPlan":
         """What loading ``wanted`` would do to this appliance's resident set.
@@ -3020,9 +3098,12 @@ class Mesh:
         invisible until a box quietly times out.
         """
         facts = facts if facts is not None else self._capacity_facts(target)
+        mode = getattr(target, "effective_keep_resident_mode", "convenience")
+        keep = getattr(target, "keep_resident", None) or [] if mode != "none" else []
         return capacity.plan(
             target.id, wanted, facts.get("rows") or {},
-            keep=getattr(target, "keep_resident", None) or [],
+            keep=keep,
+            strict_keep=self._strict_keep_models(target),
             active=facts.get("active") or set(),
             reserved=facts.get("reserved") or set(),
             headroom_pct=float(getattr(target, "cache_headroom_pct",
@@ -3357,9 +3438,17 @@ class Mesh:
         With `intent`, the request is placed against the intent's
         equivalence set rather than by resolving the model name. **The
         set is the whole permission: the mesh never substitutes outside
-        it and never falls to cloud.** The intent's candidates are the
-        places the work may run; the order inside the set is a
-        preference, and a resident model beats a load.
+        it.** The intent's candidates are the places the work may run;
+        the order inside the set is a preference, and a resident model
+        beats a load.
+
+        **A candidate may name a cloud target.** The caller knows
+        whether they have paid for a cloud model, so the set may name
+        one as the primary or as the fallback - and the mesh walks the
+        list in order. What the mesh will not do is *invent* one: an
+        intent request never falls back to `policy.chat.secondary` on
+        its own. Naming a cloud candidate is the caller's consent, and
+        it is how a caller asks for a cloud failover.
 
         The caller is responsible for the intent's TRUST - the mesh
         only honours an intent whose scope was checked upstream. An
@@ -3613,8 +3702,7 @@ class Mesh:
                             #
                             # The set is the WHOLE permission: the mesh
                             # never substitutes outside the intent's
-                            # candidates, and never falls to cloud for an
-                            # intent request. A bare model id is the one
+                            # candidates. A bare model id is the one
                             # case where a cloud fallback is allowed -
                             # and an intent request is exactly the case
                             # where it is not, because the caller named
@@ -3624,6 +3712,14 @@ class Mesh:
                             # REFUSED, retryably, with the reason named -
                             # not quietly answered by a provider the
                             # caller did not ask for.
+                            #
+                            # **A caller that WANTS a cloud fallback says
+                            # so by naming it in the candidate set.** The
+                            # mesh walks that list in order, so a cloud
+                            # candidate last in the set is exactly the
+                            # caller's chosen fallback - and naming it is
+                            # the consent. What is refused here is the
+                            # mesh reaching for a provider on its own.
                             if sec_entry and not pinned and not intent:
                                 sec_target, sec_upstream = self._resolve_entry(sec_entry, "chat")
                                 if sec_target and sec_target.id not in tried:
@@ -3914,7 +4010,7 @@ class Mesh:
         return status
 
     def lifecycle(self, target_id: str, model: str, action: str,
-                  evict: bool = False) -> dict:
+                  evict: bool = False, consent: bool = False) -> dict:
         """download | start | stop on a Tiiny, over the device's own HTTP API.
 
         Records a failed start in the SHARED ledger (`_FAILED_STARTS`),
@@ -3939,6 +4035,24 @@ class Mesh:
             return {"ok": False, "error": f"no target {target_id}"}
         if t.kind != "tiiny":
             return {"ok": False, "error": f"{target_id} is not an appliance; it has no model lifecycle"}
+        if action == "stop":
+            mode = getattr(t, "effective_keep_resident_mode", None)
+            if callable(mode):
+                mode = mode()
+            elif mode is None:
+                mode = getattr(t, "keep_resident_mode", "") or "none"
+            keep = getattr(t, "keep_resident", None) or []
+            if mode == "strict" and model in keep:
+                if not consent:
+                    return {
+                        "ok": False,
+                        "status": 409,
+                        "error": f"cannot stop '{model}' on {target_id}: it is configured as Strict Keep Resident and cannot be stopped without explicit user consent",
+                        "reason": "strict_keep_resident",
+                        "target": target_id,
+                        "model": model,
+                        "hint": "explicit user consent (consent=true with panel or master credential) is required to stop a strict keep-resident model",
+                    }
         if action == "start":
             # A DIRECT start is an operator action: there is no request
             # afterwards to clean up after it, so it refuses a headroom

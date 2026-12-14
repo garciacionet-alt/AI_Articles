@@ -12,9 +12,9 @@
 # - Only UA objects are created: one image, one container, one volume, one
 #   network. Nothing that belongs to TiinyOS is stopped, modified, removed
 #   or pruned.
-# - The pilot's port is 8768, not the Mac's 8767 and not the LAN
+# - The pilot's port is 8770, not the Mac's 8767 and not the LAN
 #   gateway's 8768 — the LAN gateway already holds 8768 on the Mac, and
-#   on the appliance it is 8770, which is free.
+#   on the appliance 8770 is free.
 # - The container gets resource limits, so a runaway gateway cannot starve
 #   the inference server that is the actual point of the appliance.
 # - Rollback removes UA objects and nothing else. It is one command, and
@@ -36,7 +36,7 @@ services:
       # happens to hold.
       context: ..
       dockerfile: docker/Dockerfile
-    image: uncommon-agency:0.10.26
+    image: uncommon-agency:0.10.28
     container_name: ua-pilot-gateway
     restart: unless-stopped
     ports:

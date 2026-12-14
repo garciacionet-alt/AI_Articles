@@ -237,7 +237,8 @@ def _print_target_table(mesh: "M.Mesh", local: list[dict]) -> None:
           % (", ".join(_state["targets"]) if _state["targets"] else "none"))
     for _tid, _row in sorted((_kr.get("targets") or {}).items()):
         _models = _row.get("models") or []
-        print("        %-12s %s" % (_tid, ", ".join(_models) or "(none)"))
+        _mode = _row.get("mode") or "convenience"
+        print("        %-12s [%s] %s" % (_tid, _mode, ", ".join(_models) or "(none)"))
         # Every model named, with what the appliance actually says about
         # it. A keep-resident list that cannot restore is a setting that
         # only ever fails, and the doctor is where that has to be
@@ -588,6 +589,79 @@ def _print_refusals(mesh) -> None:
     print("  Forget one with:  uncommon-agency doctor --clear-refusal TARGET/MODEL")
 
 
+def _manifest_report(mesh) -> dict:
+    """The manifest, resolved against the live estate, and what drifted.
+
+    Three things an operator needs and cannot otherwise get:
+
+    - **the manifest version**, so they know what curation they have;
+    - **live models no class claims**, so they can categorise them or
+      leave them alone knowingly;
+    - **manifest models missing from all targets**, so a curated model
+      that is not here does not look like a mistake in the manifest
+      rather than a gap in the estate.
+    """
+    try:
+        from . import manifest_resolver as MR
+        from . import manifest_overrides as MO
+    except Exception as exc:
+        return {"error": "the manifest modules are not available: %s" % exc}
+    try:
+        rows = mesh.catalogue()
+    except Exception as exc:
+        return {"error": "the catalogue could not be read: %s" % exc}
+    by_target = {}
+    for row in rows or ():
+        by_target.setdefault(row.get("target"), []).append(row)
+    try:
+        overrides = MO.load()
+    except Exception:
+        overrides = {}
+    try:
+        resolved = MR.resolve(by_target, overrides)
+    except Exception as exc:
+        return {"error": "the manifest could not be resolved: %s" % exc}
+    report = MR.doctor_report(resolved, by_target)
+    report["categories"] = sorted(resolved.get("categories") or {})
+    return report
+
+
+def _print_manifest(report: dict) -> bool:
+    """Print the manifest's version and what has drifted from it."""
+    if report.get("error"):
+        print()
+        print("THE MANIFEST")
+        print()
+        print("  %s" % report["error"])
+        return False
+    print()
+    print("THE CURATED MODEL MANIFEST")
+    print()
+    print("  version:     %s" % report.get("version"))
+    print("  source date: %s" % report.get("source_date"))
+    if report.get("overrides_applied"):
+        print("  your own curation is applied (manifest_overrides.json)")
+    print("  classes:     %s" % ", ".join(report.get("categories") or []))
+    unknown = report.get("unknown_live_models") or []
+    if unknown:
+        print()
+        print("  LIVE MODELS NO CLASS CLAIMS (%d):" % len(unknown))
+        print("    These are on a device but belong to no job class. They are")
+        print("    still served - the catalogue is the authority on what a")
+        print("    device can serve - but nothing guessed them into a class.")
+        for model in unknown:
+            print("    - %s" % model)
+    missing = report.get("manifest_models_missing_from_all_targets") or []
+    if missing:
+        print()
+        print("  CURATED BUT ON NO TARGET (%d):" % len(missing))
+        for item in missing:
+            print("    - %s (%s): %s"
+                  % (item.get("model"), item.get("category"),
+                     item.get("reason")))
+    return True
+
+
 def _print_runnable(rows: list[dict]) -> bool:
     """Print what each appliance can run, and what the config gets wrong."""
     if not rows:
@@ -792,6 +866,7 @@ def main(argv=None) -> int:
     _print_target_table(mesh, local)
     ok = _print_capabilities(report)
     runnable_ok = _print_runnable(runnable)
+    manifest_ok = _print_manifest(_manifest_report(mesh))
     _print_refusals(mesh)
 
     print()
@@ -811,7 +886,7 @@ def main(argv=None) -> int:
                   + ", ".join(missing))
             print("  add one with:  uncommon-agency doctor --add "
                   + missing[0] + " --write")
-    return 0 if (ok and runnable_ok) else 1
+    return 0 if (ok and runnable_ok and manifest_ok) else 1
 
 
 def _save(path: Path, doc: dict) -> dict:

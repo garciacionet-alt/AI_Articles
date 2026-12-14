@@ -68,6 +68,23 @@ actions unless the operator explicitly authorises them for this task.
    "where should this run?", and they are not the same answer** — so if you are getting a `409`
    from a busy box and you did not name that box, you are in the second case and your key does not
    carry the scope that would move you. Report that; do not work around it by naming a box.
+   **A candidate may name a cloud target.** The set says where the work may run, and you are the
+   one who knows whether the operator has paid for a cloud model — so `{"target": "openrouter",
+   "model": "..."}` is a legal candidate, first or last. First makes it the primary; last makes it
+   the fallback you chose for when the local boxes are busy. The gateway walks the list in order
+   and **does not reach for a provider the set does not name** — so a placement request never
+   falls to `policy.chat.secondary` on its own. Naming a cloud candidate is how you consent to
+   one, and it is the only way.
+   **Where the set comes from: `GET /mesh/manifest`.** The gateway ships a dated, versioned
+   curation of which models serve which class of work — `research`, `index`, `code`, `browser`,
+   `draft`, `general`, `vision`, plus descriptive capability categories for the full downloadable catalogue (never chat intent sets) — and resolves it against the live estate, so each candidate carries that
+   target's actual state. Ask for one class with `?category=code`, or ask for the set alone with
+   `?category=code&intent=1`, which returns a wrapper whose `candidates` is the `[{"target","model"}, …]` list this
+   request needs. **Do not carry your own table of models and job classes** — the manifest is the
+   shared knowledge, and it is resolved against the devices as they are now rather than as they
+   were when the table was written. Two things it will not do for you: it never guesses a live
+   model into a class (an unclaimed model comes back `uncategorized`), and it never overrides a
+   device (a model the box cannot run is not a candidate there).
 5. **No lifecycle surprises.** Do not download, start, stop, or remove models, change gateway
    settings, or force-release a reservation without explicit operator authorisation. Chat to a
    downloaded non-resident Tiiny model can make the gateway load then unload it; prefer resident,
@@ -115,6 +132,9 @@ Canonical reads, always with the Bearer key. Scope: `public*` = public on loopba
 | `GET /mesh/targets` | public* | Per-target `id`, `kind`, `health` (`up`/`down`), probe detail. |
 | `GET /mesh/activity` | public* | `idle`/`busy`/`offline`/`unknown`, utilisation, `active_requests`. |
 | `GET /mesh/catalogue` | public* | Models grouped by target, with status/capabilities/`routable`/`runnable`. |
+| `GET /mesh/manifest` | public* | Our curated model manifest, resolved against the live estate: job classes and their ordered candidates. |
+| `GET /mesh/manifest?category=code` | public* | One class: its candidates with each target's actual state, plus `intent_candidates` in the intent contract's own shape. |
+| `GET /mesh/manifest?category=code&intent=1` | public* | Wrapper carrying `version`, `category`, and `candidates` list (`[{"target","model"}, …]`) ready to unwrap and send in placement intent. |
 | `GET /mesh/policy` | public* | `{policy, resolved, capabilities}`; check `policy.chat.secondary`. |
 | `GET /mesh/availability` | `read` | Tiiny reservation/busy state plus your `agent` identity. |
 | `GET /mesh/reservations` | `read` | Live reservations and controller locks, plus `agent`. |

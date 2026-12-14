@@ -211,13 +211,13 @@ def test_the_gateway_exposes_both_halves():
     assert "set_keep_resident(" in text
 
 
-def test_the_write_is_master_scoped():
-    """The list decides what the gateway loads onto an appliance - NPU
-    memory somebody else may be using."""
+def test_the_write_is_panel_scoped():
+    """Per the author's 2026-12-14 directive, panel editing uses scoped admin/panel auth,
+    not the master break-glass key in the browser."""
     src = Path(__file__).resolve().parent / "gateway.py"
     text = src.read_text()
-    master = text.split("_MASTER_SCOPE_PATHS = frozenset({", 1)[1].split("})", 1)[0]
-    assert '"/mesh/config/keep_resident"' in master
+    panel = text.split("_PANEL_SCOPE_PATHS = frozenset({", 1)[1].split("})", 1)[0]
+    assert '"/mesh/config/keep_resident"' in panel
 
 
 def test_the_panel_shows_the_switch_and_the_lists_together():

@@ -94,6 +94,10 @@ def config_home() -> Path:
     gets it by creating the new directory.
     """
     current, legacy = current_dir(), legacy_dir()
+    if (current / "config.json").exists():
+        return current
+    if (legacy / "config.json").exists():
+        return legacy
     if current.exists():
         return current
     if legacy.exists():

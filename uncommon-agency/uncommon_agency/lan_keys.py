@@ -43,7 +43,8 @@ from . import config_paths
 #: The scopes a device key may hold. The empty tuple means a key that
 #: can do nothing, which is a legitimate thing to want: a device you
 #: have issued a key to before you have decided what it may do.
-SCOPES = ("read", "route")
+#: Admin scope allows user panel editing and curation without the master key.
+SCOPES = ("read", "route", "admin")
 
 #: What a device key may NOT do, however it is issued: the actions
 #: that change the mesh itself. The master key keeps them.

@@ -133,6 +133,13 @@ TIER_CHOICES: dict[str, tuple[tuple[str, int, int], ...]] = {
         # This is why the list is not "the same model everywhere": the
         # two job classes overlap, so two agents can spread across the
         # boxes, and each box answers with the model it is holding.
+        #
+        # **This is not a policy about WHICH model to keep resident.**
+        # That is an operator's choice, expressed per target in
+        # `keep_resident` - and it belongs to the estate, not to the
+        # product. The table's order is a routing order: which of the
+        # models a box can already serve comes first. The table says
+        # nothing about what an operator should keep loaded.
         ("Qwen/Qwen4-35B-A3B", 48, 262144),
         ("Qwen/Qwen3.6-35B-A3B", 47, 262144),
         ("deepreinforce-ai/Ornith-1.0-35B", 50, 131072),
@@ -308,6 +315,121 @@ def tier_cost(tier: str) -> tuple[int, int]:
     """Return the (NPU share, context window) of a tier's default model."""
     model, npu, ctx = TIER_CHOICES[tier][0]
     return npu, ctx
+
+
+#: The NPU headroom a load must leave free. The same figure the capacity
+#: floor uses: the NPU holds the weights AND the prompt and KV caches,
+#: so two large models is a poor pairing.
+HEADROOM = 20
+
+
+def tier_failover(tier: str) -> tuple[str | None, str]:
+    """The tier's failover model from the TABLE alone, and the reason.
+
+    The table knows the candidates and their NPU shares; it does not
+    know where anything lives. So this answers the question the table
+    can answer: is there a candidate that could run BESIDE the default
+    on one box?
+
+    For the fleet's answer - a fallback on another box - use
+    ``failover_for_box``, which needs the device's catalogue.
+    """
+    choices = TIER_CHOICES.get(tier)
+    if not choices:
+        return None, "Unknown tier '%s'." % tier
+    if len(choices) == 1:
+        return None, ("No failover model configured - '%s' is the only "
+                      "candidate for this tier." % choices[0][0])
+    default_model, default_npu, default_ctx = choices[0]
+    for model, npu, ctx in choices[1:]:
+        if default_npu + npu + HEADROOM <= 100:
+            return model, ("'%s' can run beside '%s' (%d%% + %d%% + %d%% "
+                           "headroom)."
+                           % (model, default_model, default_npu, npu,
+                              HEADROOM))
+    other_model, other_npu = choices[1][0], choices[1][1]
+    return None, ("No failover model available - '%s' (%d%%) and '%s' (%d%%) "
+                  "cannot run on the same box (%d%% + %d%% = %d%%, and %d%% "
+                  "headroom exceeds 100%%)."
+                  % (default_model, default_npu, other_model, other_npu,
+                     default_npu, other_npu, default_npu + other_npu,
+                     HEADROOM))
+
+
+def failover_for_box(tier: str, box: str,
+                     boxes_of: dict[str, list[str]] | None = None,
+                     resident: dict[str, set[str]] | None = None,
+                     ) -> tuple[str | None, str]:
+    """The tier's failover as the FLEET can actually provide it.
+
+    ``boxes_of`` maps a model id to every box it is downloaded on.
+    ``resident`` maps a box id to the models RUNNING on it.
+
+    **A failover that cannot run is not a failover.** Two rules, in
+    order:
+
+    1. The fallback fits beside the default on one box - their NPU
+       shares plus the headroom stay under 100.
+    2. The fallback is on a box where the default is NOT resident, so
+       the fleet covers the tier when the default's box is busy.
+
+    If neither holds, the tier has one place to run, and the answer
+    says so in the agreed words.
+
+    **The context caveat is part of the answer.** A fallback whose
+    context window is SMALLER than the default's does not cover the
+    case where the default failed on its context limit - which is
+    exactly how a delegated child died. So the reason says that too,
+    rather than letting a failover name imply coverage it lacks.
+    """
+    choices = TIER_CHOICES.get(tier)
+    if not choices:
+        return None, "Unknown tier '%s'." % tier
+    default_model, default_npu, default_ctx = choices[0]
+    boxes_of = boxes_of or {}
+    resident = resident or {}
+
+    def _note(model: str, npu: int, ctx: int, where: str) -> str:
+        """The reason, plus the context caveat when it applies."""
+        text = "'%s' %s" % (model, where)
+        if ctx < default_ctx:
+            text += (" - note its context (%d) is SMALLER than '%s' (%d), so "
+                     "it does not cover the default's limit"
+                     % (ctx, default_model, default_ctx))
+        return text
+
+    for model, npu, ctx in choices[1:]:
+        homes = boxes_of.get(model) or []
+        if default_npu + npu + HEADROOM <= 100:
+            if not boxes_of or homes:
+                return model, _note(
+                    model, npu, ctx,
+                    "can run beside '%s' (%d%% + %d%% + %d%% headroom)."
+                    % (default_model, default_npu, npu, HEADROOM))
+        if homes:
+            # Rule 2: a box with the fallback where the default is not
+            # resident. The default may be resident on some other box;
+            # that is what makes this a failover rather than a
+            # duplicate.
+            elsewhere = [
+                b for b in homes
+                if default_model not in (resident.get(b) or set())
+            ]
+            if elsewhere:
+                return model, _note(
+                    model, npu, ctx,
+                    "%s, where '%s' is not resident" % (", ".join(elsewhere),
+                                                        default_model))
+    if len(choices) == 1:
+        return None, ("No failover model configured - '%s' is the only "
+                      "candidate for this tier." % default_model)
+    other_model, other_npu = choices[1][0], choices[1][1]
+    return None, ("No failover model available - '%s' (%d%%) and '%s' (%d%%) "
+                  "cannot run on the same box (%d%% + %d%% = %d%%, and %d%% "
+                  "headroom exceeds 100%%)."
+                  % (default_model, default_npu, other_model, other_npu,
+                     default_npu, other_npu, default_npu + other_npu,
+                     HEADROOM))
 
 
 def model_npu(model: str) -> int | None:

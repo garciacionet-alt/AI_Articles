@@ -43,6 +43,8 @@ from . import ledger  # noqa: E402
 from . import lan_keys  # noqa: E402
 from . import agent_registry  # noqa: E402
 from . import intent as intent_mod  # noqa: E402
+from . import manifest_resolver as manifest_resolver_mod  # noqa: E402
+from . import manifest_overrides as manifest_overrides_mod  # noqa: E402
 
 #: The live activity monitor. One per gateway process; the sampler
 #: thread fills it and the read routes serve from it. Created below,
@@ -536,6 +538,8 @@ _PUBLIC_READS = {"/", "/ui", "/mesh/ui", "/ui/data", "/ui/background",
                  "/mesh/minimax/quota", "/mesh/minimax", "/mesh/pools", "/pools",
                  "/mesh/activity", "/activity", "/mesh/find", "/find",
                  "/mesh/storage", "/storage",
+                 "/mesh/manifest", "/manifest",
+                 "/mesh/manifest/overrides", "/manifest/overrides",
                  "/mesh/config/auto_restore",
                  "/mesh/config/keep_resident"}
 
@@ -624,7 +628,7 @@ def _openai_error(message: str, detail: str | None = None,
         "detail": detail or "",
     }
 
-def _inference_error(self, payload, status: int = 500,
+def _inference_error(payload, status: int = 500,
                      borrow: dict | None = None) -> dict:
     """An error body for an OpenAI-compatible inference route.
 
@@ -666,17 +670,27 @@ def _inference_error(self, payload, status: int = 500,
                 body[key] = borrow[key]
     return body
 
-def _send_inf(self, st, payload, borrow: dict | None = None) -> None:
+def _send_inf(self, st, payload, borrow: dict | None = None,
+              headers: dict | None = None) -> None:
     """Send an inference response, normalising any error body.
 
     One helper for every `/v1/*` route, so no route can drift into
     the flat shape on its own.
+
+    `headers` are the response headers the route needs - a
+    `Retry-After` on a refusal that is worth retrying, for instance.
+    They used to have nowhere to go: the chat route passed one and
+    the helper had no parameter for it, so the call raised a
+    TypeError and the client was told the GATEWAY was broken
+    (HTTP 500) when the truth was that the model was still loading
+    and would be there in twenty seconds.
     """
     code = st or 502
     if code >= 400:
-        self._send(code, self._inference_error(payload, code, borrow))
+        self._send(code, _inference_error(payload, code, borrow),
+                   headers=headers)
         return
-    self._send(code, payload)
+    self._send(code, payload, headers=headers)
 
 def _borrow_status(borrow: dict | None) -> int:
     """The HTTP status for a borrow that did not produce a call.
@@ -791,6 +805,456 @@ def _post_raw(url: str, bearer: str, body: bytes, ctype: str, timeout: int = 60)
         except Exception:
             return status, raw.decode("utf-8", "replace"), {}
     return status, raw, {}
+
+# --------------------------------------------------------------------------
+# OpenAI streaming - server-sent events
+#
+# A streaming client - OpenCode, the OpenAI SDK, anything that sends
+# `stream: true` - expects SSE: `data: {json}` frames separated by a
+# blank line, a `text/event-stream` content type, and a last frame of
+# `data: [DONE]`.
+#
+# **The buffered path cannot serve that.** It reads the whole upstream
+# body in one go and hands it back as JSON, so an event stream comes
+# back as a JSON STRING - which no client can read - the upstream's
+# own response headers are thrown away (and the content type is in
+# them), and the token counts in the final chunk are never seen by the
+# ledger.
+#
+# So the streaming path does its own upstream call. It opens the
+# connection, keeps the response HEADERS, and copies the body across
+# while it is still arriving: **a stream that is read to the end
+# before the first byte goes out is not a stream.**
+#
+# The rules that protect the boxes are the same ones the buffered path
+# obeys. The claim on a box's session cache is taken before the
+# upstream is called and given back when the stream ends, and a second
+# request for a box that is already serving the model is refused with
+# the mesh's own retryable 409 - quickly, not queued behind the first
+# stream and not dropped.
+# --------------------------------------------------------------------------
+
+#: The content type an OpenAI client expects for a stream.
+SSE_CONTENT_TYPE = "text/event-stream"
+
+#: How much of the upstream's stream is read at a time. Small enough
+#: that the first token reaches the client promptly, large enough
+#: that a long answer is not a syscall per byte.
+STREAM_CHUNK_BYTES = 4096
+
+
+def _wants_stream(handler, body) -> bool:
+    """Does this request want a server-sent-event stream?
+
+    **`stream: true` in the body is the usual way to ask.**
+    `Accept: text/event-stream` is the other way, and a client that
+    sends only that wants a stream too - so the header counts.
+
+    **An explicit `stream: false` in the body wins.** A body that
+    says the client does NOT want a stream is not overruled by a
+    header.
+    """
+    if isinstance(body, dict) and "stream" in body:
+        return bool(body.get("stream"))
+    accept = (handler.headers.get("Accept") or "").lower()
+    return SSE_CONTENT_TYPE in accept
+
+
+def _refusal_body(result: dict) -> tuple[int, dict]:
+    """The mesh's standard error body for a failed chat request.
+
+    **One shape for every failure**, and the same shape the buffered
+    path uses: `{"error": {...}}` with the message in `error.message`,
+    the reason in `error.detail`, and `retryable` when the failure is
+    worth another attempt.
+
+    The structured fields ride along too - the box that refused, the
+    model, the seconds to wait - because they are the REASON, not
+    decoration: a refusal that says only "no" is a wall.
+
+    The difference that matters: a refusal is retryable and a broken
+    gateway is not. An agent that is told "no, ask again" comes back;
+    one that is told "502" gives up.
+    """
+    status = _borrow_status(result)
+    payload = result.get("payload")
+    if payload is None:
+        payload = _inference_error(
+            {"message": result.get("error", "request failed"),
+             "detail": result.get("detail")}, status, result)
+    return status, payload
+
+
+def _upstream_open(url: str, bearer: str, payload: dict, timeout: int) -> dict:
+    """Open an upstream chat request and hand back the LIVE response.
+
+    Returns a dict with four keys:
+
+      * ``status`` - the upstream's HTTP status, or None when the
+        upstream could not be reached at all;
+      * ``headers`` - **the upstream's own response headers**, which is
+        where the content type lives. The buffered path threw these
+        away, and a stream cannot be framed without them;
+      * ``response`` - the open response, to be read as it arrives;
+      * ``error`` - what went wrong, when something did.
+
+    **The body is NOT read here.** Reading it here is what made the
+    old path a buffered path.
+    """
+    data = json.dumps(payload).encode()
+    headers = {
+        "Content-Type": "application/json",
+        # The upstream is asked for a stream, and told that a whole
+        # body is acceptable if that is all it can do.
+        "Accept": "%s, application/json" % SSE_CONTENT_TYPE,
+    }
+    if bearer:
+        headers["Authorization"] = "Bearer " + bearer
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        if url.startswith("https") and M._SSL is not None:
+            resp = urllib.request.urlopen(req, timeout=timeout, context=M._SSL)
+        else:
+            resp = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        # **A refusal is still an answer**, and it has headers and a
+        # body: the upstream's own error, handed back to the client.
+        try:
+            got = dict(exc.headers.items())
+        except Exception:
+            got = {}
+        return {"status": exc.code, "headers": got, "response": exc,
+                "error": "upstream answered HTTP %s" % exc.code}
+    except Exception as exc:
+        return {"status": None, "headers": {}, "response": None,
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+    try:
+        return {"status": resp.status, "headers": dict(resp.headers.items()),
+                "response": resp, "error": None}
+    except Exception as exc:
+        return {"status": None, "headers": {}, "response": None,
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
+class _SSEScanner:
+    """Reads the frames of an event stream and watches for the usage.
+
+    **The bytes go to the client untouched.** This reads a copy of
+    them, to find out what they say: the usage block in the final
+    chunk, and the model that served the request.
+
+    The frame format is the one the OpenAI contract specifies - lines
+    of `data: {json}`, a blank line between frames, and a last frame
+    of `data: [DONE]`.
+    """
+
+    def __init__(self) -> None:
+        self._buffer = ""
+        self.usage: dict | None = None
+        self.model = ""
+        self.frames = 0
+        self.done = False
+
+    def feed(self, text: str) -> None:
+        """Take the next slice of the stream."""
+        if not text:
+            return
+        self._buffer += text.replace("\r\n", "\n")
+        while "\n\n" in self._buffer:
+            frame, self._buffer = self._buffer.split("\n\n", 1)
+            self._frame(frame)
+
+    def _frame(self, frame: str) -> None:
+        for line in frame.splitlines():
+            if not line.startswith("data:"):
+                continue
+            data = line[len("data:"):].strip()
+            if not data:
+                continue
+            if data == "[DONE]":
+                self.done = True
+                return
+            try:
+                chunk = json.loads(data)
+            except Exception:
+                continue
+            if not isinstance(chunk, dict):
+                continue
+            self.frames += 1
+            if not self.model and chunk.get("model"):
+                self.model = str(chunk["model"])
+            usage = chunk.get("usage")
+            if isinstance(usage, dict) and usage:
+                self.usage = usage
+
+
+def _pump_stream(handler, response, scanner) -> int:
+    """Copy the upstream's stream to the client, as it arrives.
+
+    Returns the number of bytes copied. **The bytes are copied
+    VERBATIM**: the client's stream is the upstream's stream, not a
+    reconstruction of it - a chunk stays a chunk, and it is never
+    relabelled as a whole message.
+    """
+    import codecs
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    copied = 0
+    while True:
+        try:
+            chunk = response.read(STREAM_CHUNK_BYTES)
+        except Exception:
+            break
+        if not chunk:
+            break
+        if isinstance(chunk, str):
+            chunk = chunk.encode("utf-8", "replace")
+        handler._stream_write(chunk)
+        copied += len(chunk)
+        scanner.feed(decoder.decode(chunk))
+    return copied
+
+
+def _stream_candidates(m, want, intent):
+    """The (target, upstream) pairs a streaming request may use.
+
+    **The same rules the buffered path uses**, so a streaming client
+    and a buffered one are routed identically: the same candidates,
+    the same order, the same refusals.
+
+    Returns (candidates, refusal). `refusal` is None when there is
+    something to try.
+    """
+    if intent:
+        cands, why = m._intent_candidates(intent)
+        if not cands:
+            return [], {"status": 409,
+                        "error": "no candidate in the intent is eligible",
+                        "detail": why}
+        return list(cands), None
+    # A box that cannot run the model is refused before any download,
+    # and the refusal names the boxes that CAN run it.
+    if "/" in want:
+        tid, upstream = want.split("/", 1)
+        target = m.by_id.get(tid)
+        if target is not None and upstream in (target.unsupported_models or []):
+            elsewhere = sorted(
+                t2.id for t2 in m.by_id.values()
+                if t2.kind == "tiiny"
+                and upstream not in (t2.unsupported_models or []))
+            return [], {"status": 400,
+                        "error": "%s cannot run on %s: this appliance's "
+                                 "operating system does not support it"
+                                 % (upstream, tid),
+                        "detail": ("it can run on: " + ", ".join(elsewhere))
+                                  if elsewhere else
+                                  "no configured appliance can run it",
+                        "target": tid, "model": upstream}
+    cands = m.candidates_for(want)
+    if not cands:
+        # A reservation is the usual reason there is no candidate, and
+        # it says so. **The status is the buffered path's status** -
+        # a client must not be told one thing for a stream and another
+        # for a whole body.
+        try:
+            blocked = m._blocked_by_reservation(want)
+        except Exception:
+            blocked = None
+        if blocked:
+            return [], {"error": blocked.get("error") or "the box is reserved",
+                        "detail": blocked.get("detail")}
+        return [], {"status": 502,
+                    "error": "no target serves model " + repr(want)}
+    return list(cands), None
+
+
+def _stream_once(handler, target, upstream, payload, timeout, state,
+                 record=None) -> dict:
+    """Open the upstream and copy its stream to the client.
+
+    Returns a dict:
+
+      * ``ok`` - the upstream answered;
+      * ``sent`` - **the client already has a response**, so nothing
+        more may be sent to it (a second response on the same
+        connection is a protocol error, not an answer);
+      * ``status`` - the upstream's status;
+      * ``result`` - the mesh's own record of the request, for the
+        ledger.
+
+    **Nothing is sent to the client until the upstream has answered**,
+    so a refusal (429, 500, a box that is busy) can still be turned
+    into the mesh's own error shape - or into a second attempt at
+    another target.
+
+    `record` is the ledger write, and it happens BEFORE the stream is
+    closed: the client is told the answer is over when the last chunk
+    goes out, and by then the tokens are accounted for.
+    """
+    opened = _upstream_open(target.chat_url(), target.key(), payload, timeout)
+    status = opened.get("status")
+    response = opened.get("response")
+    headers = opened.get("headers") or {}
+    if status is None or response is None:
+        return {"ok": False, "sent": False, "status": None,
+                "error": "target %s is unreachable" % target.id,
+                "detail": opened.get("error") or ""}
+    ctype = ""
+    for name, value in headers.items():
+        if name.lower() == "content-type":
+            ctype = value or ""
+            break
+    if status >= 400:
+        # **The upstream refused.** Its body is small, and it is read
+        # here, because there is no stream to copy.
+        detail = ""
+        try:
+            detail = response.read().decode("utf-8", "replace")[:400]
+        except Exception:
+            pass
+        return {"ok": False, "sent": False, "status": status,
+                "error": "target %s returned HTTP %s" % (target.id, status),
+                "detail": detail}
+    if SSE_CONTENT_TYPE not in (ctype or "").lower():
+        # **The upstream answered with a whole body rather than a
+        # stream.** It is passed through with ITS OWN content type: the
+        # client gets what the upstream said, not a relabelled version
+        # of it.
+        raw = b""
+        try:
+            raw = response.read()
+        except Exception:
+            pass
+        text = raw.decode("utf-8", "replace")
+        whole = text
+        if "json" in (ctype or "").lower():
+            try:
+                whole = json.loads(text)
+            except Exception:
+                whole = text
+        usage = whole.get("usage") if isinstance(whole, dict) else None
+        result = {"status": status, "target": target.id,
+                  "payload": {"model": upstream,
+                              "usage": usage if isinstance(usage, dict)
+                              else None}}
+        if record is not None:
+            record(result)
+        handler._send(status, whole, ctype or "application/json")
+        return {"ok": True, "sent": True, "status": status, "result": result}
+    # **The stream.** The upstream's content type is kept - it is what
+    # tells the client that what follows is SSE - and the body is
+    # copied across while it is still arriving.
+    state["started"] = True
+    scanner = _SSEScanner()
+    handler._begin_stream(SSE_CONTENT_TYPE, {"X-Mesh-Target": target.id})
+    try:
+        _pump_stream(handler, response, scanner)
+        result = {"status": status, "target": target.id,
+                  "payload": {"model": scanner.model or upstream,
+                              "usage": scanner.usage}}
+        # **The accounting happens BEFORE the stream is closed.** The
+        # client is told the answer is over when the last chunk goes
+        # out, and by then the tokens are on the ledger - the same
+        # fact the buffered path records out of the body.
+        if record is not None:
+            record(result)
+    finally:
+        handler._end_stream()
+    return {"ok": True, "sent": True, "status": status, "result": result}
+
+
+def _stream_chat(handler, m, agent, want, body, intent=None,
+                 timeout: int = 300) -> None:
+    """Serve a streaming chat request: the upstream's SSE, passed through.
+
+    **The upstream's headers are kept** - the content type above all,
+    because `text/event-stream` is what tells the client that what
+    follows is an event stream and not a JSON body.
+
+    **The body is copied as it arrives**, and the frames are the
+    upstream's own: a chunk stays a chunk, with `choices[0].delta`,
+    and it is never relabelled as a whole message.
+
+    **The admission limit still applies.** The claim on the box's
+    session cache is taken before the upstream is called and given back
+    when the stream ends, and a second request for a box that is
+    already serving the model is refused with the mesh's own retryable
+    409 - quickly, rather than queued behind the first stream or
+    dropped.
+    """
+    cands, refusal = _stream_candidates(m, want, intent)
+    if refusal is not None:
+        status, payload = _refusal_body(refusal)
+        handler._send(status, payload)
+        return
+
+    tried: list[str] = []
+    queue = list(cands)
+    last = {"ok": False, "error": "no target serves model " + repr(want)}
+    while queue:
+        target, upstream = queue.pop(0)
+        tried.append(target.id)
+        body_up = dict(body)
+        body_up["model"] = upstream
+        # **The upstream is asked to STREAM.** The client asked for a
+        # stream, so the body the upstream sees says so - including
+        # when the client said it only with `Accept`.
+        body_up["stream"] = True
+        # The target's own extra body (chat_template_kwargs and the
+        # like) is merged in, the same way the buffered path does it.
+        for key, value in (target.extra_body or {}).items():
+            body_up.setdefault(key, value)
+
+        state: dict = {}
+
+        def _record(result):
+            """The ledger write, the same one the buffered path makes."""
+            _record_usage(m, agent, want, result)
+
+        def _fn():
+            return _stream_once(handler, target, upstream, body_up,
+                                timeout, state, _record)
+
+        try:
+            out, borrow = m.call_with_borrow(target, upstream, _fn)
+        except Exception as exc:  # noqa: BLE001
+            out, borrow = None, {"error": "%s: %s" % (type(exc).__name__, exc),
+                                 "status": 502}
+        if out is not None and out.get("ok"):
+            # **The stream is done**, and the usage the upstream
+            # reported in its final chunk is already on the ledger.
+            return
+        if state.get("started"):
+            # **The response is already on the wire.** A second
+            # response on the same connection is a protocol error, so
+            # the stream is ended and nothing else is sent.
+            handler._end_stream()
+            return
+        if out is None:
+            # **The box refused** - the admission limit, or a load the
+            # mesh would not make. The refusal is the mesh's own, and
+            # it is retryable.
+            last = dict(borrow or {})
+            last.setdefault("status", 502)
+            continue
+        last = {"ok": False, "status": out.get("status") or 502,
+                "error": out.get("error") or "the target did not answer",
+                "detail": out.get("detail")}
+        if out.get("status") == 429:
+            # **A 429 may fall over to the operator's configured
+            # secondary** - the same rule the buffered path uses. A
+            # PIN (the caller naming a box AND a model) may not: it is
+            # refused with the upstream's own 429, so the caller can
+            # choose another box or wait for this one.
+            head, sep, _rest = want.partition("/")
+            pinned = bool(sep) and head in m.by_id
+            sec_entry = (m.policy.get("chat") or {}).get("secondary")
+            if sec_entry and not pinned and not intent:
+                sec_target, sec_upstream = m._resolve_entry(sec_entry, "chat")
+                if sec_target is not None and sec_target.id not in tried:
+                    queue.append((sec_target, sec_upstream))
+    status, payload = _refusal_body(last)
+    handler._send(status, payload)
+
 
 # --------------------------------------------------------------------------
 # Reservations — who has which Tiiny
@@ -1530,6 +1994,17 @@ _READ_SCOPE_POST_PATHS = frozenset({
 #: handled in do_DELETE, where ownership (not just scope) decides it.
 _RESERVE_SCOPE_PATHS = frozenset({"/mesh/reservations", "/reservations"})
 
+#: Routes requiring `panel`: panel curation, manifest overrides, and
+#: keep-resident/auto-restore configuration (scoped admin auth for panel
+#: editing, the author ratified 2026-12-14). Scoped panel credentials or master
+#: break-glass may mutate these paths; generic agent keys (admin, reserve,
+#: read, route) are forbidden (403).
+_PANEL_SCOPE_PATHS = frozenset({
+    "/mesh/config/keep_resident",
+    "/mesh/config/auto_restore",
+    "/mesh/manifest/overrides",
+})
+
 #: Routes requiring `admin`: they change what is loaded, downloaded or
 #: running on an appliance.
 _ADMIN_SCOPE_PATHS = frozenset({
@@ -1546,14 +2021,6 @@ _ADMIN_SCOPE_PREFIXES = ("/mesh/vault/unload/cancel/", "/mesh/vault/unload/resum
 _MASTER_SCOPE_PATHS = frozenset({
     "/mesh/policy", "/mesh/config", "/mesh/config/policy",
     "/mesh/config/policy/targets", "/mesh/fallback",
-    # Turning the restore on makes the gateway load models onto an
-    # appliance - which spends NPU memory that somebody else may be using.
-    # It is a master-level change for the same reason the fallback is.
-    "/mesh/config/auto_restore",
-    # The keep-resident list decides what the gateway loads onto an
-    # appliance - NPU memory somebody else may be using. Master scope, for
-    # the same reason the restore switch is.
-    "/mesh/config/keep_resident",
     "/ui/background", "/mesh/background",
 })
 
@@ -1594,6 +2061,8 @@ def _required_post_scope(path: str, body: dict | None) -> str:
         return "read"          # status only; no mutation happens here.
     if path == "/mesh/vault/refresh":
         return "admin" if bool((body or {}).get("apply")) else "read"
+    if path in _PANEL_SCOPE_PATHS or path == "/manifest/overrides":
+        return "panel"
     if path in _RESERVE_SCOPE_PATHS:
         return "reserve"
     if path in _ADMIN_SCOPE_PATHS or path.startswith(_ADMIN_SCOPE_PREFIXES):
@@ -1618,6 +2087,8 @@ def _required_delete_scope(path: str, force: bool) -> str:
     """
     if path in ("/ui/background", "/mesh/background"):
         return "master"
+    if path == "/mesh/manifest/overrides" or path == "/manifest/overrides":
+        return "panel"
     if path.startswith("/mesh/reservations/") or path.startswith("/reservations/"):
         return "admin" if force else "reserve"
     return "master"
@@ -1677,6 +2148,52 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+
+    def _begin_stream(self, ctype="text/event-stream", headers=None):
+        """Start a streaming response.
+
+        **Chunked, because the body has no length.** A response that
+        announced a Content-Length would have to be read to the end
+        before the first byte could be sent - which is the one thing a
+        stream must not do. The chunked framing says "the body goes on
+        until I say so", and the client reads it as it arrives.
+        """
+        self._stream_ended = False
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def _stream_write(self, data: bytes) -> None:
+        """One chunk of a chunked body."""
+        if not data:
+            return
+        try:
+            self.wfile.write(b"%X\r\n" % len(data))
+            self.wfile.write(data)
+            self.wfile.write(b"\r\n")
+            self.wfile.flush()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _end_stream(self) -> None:
+        """The last chunk of a chunked body: an empty one.
+
+        **Once only.** A second terminating chunk on the same body is
+        a protocol error, and the stream may be ended from either side
+        of an error - so the flag is the guard.
+        """
+        if getattr(self, "_stream_ended", False):
+            return
+        self._stream_ended = True
+        try:
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _drain_body(self):
         """Read and discard the request body.
@@ -1849,16 +2366,17 @@ class Handler(BaseHTTPRequestHandler):
                 "scopes": who.get("scopes") or [],
                 "master": bool(who.get("master"))}
 
-
-
+    def _auth(self) -> dict:
+        """The caller's verified auth identity, scopes, and master status."""
+        return self._identity()
 
     def _authorised(self, scope: str = "read") -> bool:
         """May this request happen, and may this device do it?
 
-        `scope` is one of "read", "route", "reserve", "admin", or
+        `scope` is one of "read", "route", "reserve", "admin", "panel", or
         "master". Master is implicit for every scope: a master
         identity is not a holder of the "read"/"route"/"reserve"/
-        "admin" scopes individually, so a check that required one of
+        "admin"/"panel" scopes individually, so a check that required one of
         those by name used to fail master too. Master means all of
         them.
         """
@@ -2376,6 +2894,74 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
+        if path in ("/mesh/manifest/overrides", "/manifest/overrides"):
+            self._send(200, {
+                "ok": True,
+                "overrides": manifest_overrides_mod.load(),
+            })
+            return
+
+        if path in ("/mesh/manifest", "/manifest"):
+            # **The manifest, resolved against the live estate.**
+            #
+            # This is the shared model knowledge, so every harness gets
+            # the same set from the same place instead of carrying its
+            # own table. The shape is harness-neutral: categories, their
+            # ordered candidates, and each candidate's ACTUAL state on
+            # the target that offers it.
+            #
+            # `?category=code` narrows it to one class AND returns that
+            # class's candidates in the exact shape the intent
+            # contract wants - a list of {"target", "model"} pairs - so
+            # a caller can send the set straight to /v1/chat/completions
+            # as a placement request without translating anything.
+            #
+            # `?intent=1` returns a wrapper with version, category, and
+            # the candidate list in `candidates`, ready for a caller to
+            # unwrap and send in an intent placement request.
+            rows = m.catalogue()
+            by_target = {}
+            for r in rows:
+                by_target.setdefault(r["target"], []).append(r)
+            try:
+                resolved = manifest_resolver_mod.resolve(
+                    by_target, manifest_overrides_mod.load())
+            except Exception as exc:
+                self._send(500, {"error": "could not resolve the manifest: %s"
+                                 % exc})
+                return
+            q = self._query()
+            category = (q.get("category") or "").strip()
+            if category:
+                if category not in (resolved.get("categories") or {}):
+                    self._send(404, {
+                        "error": "no such category: %s" % category,
+                        "categories": sorted(resolved.get("categories") or {}),
+                    })
+                    return
+                entry = resolved["categories"][category]
+                if q.get("intent"):
+                    self._send(200, {
+                        "version": resolved.get("version"),
+                        "category": category,
+                        "candidates": manifest_resolver_mod.candidate_set(
+                            resolved, category),
+                    })
+                    return
+                self._send(200, {
+                    "version": resolved.get("version"),
+                    "source_date": resolved.get("source_date"),
+                    "provenance": resolved.get("provenance"),
+                    "category": category,
+                    "candidates": entry.get("candidates") or [],
+                    "unavailable": entry.get("unavailable") or [],
+                    "intent_candidates": manifest_resolver_mod.candidate_set(
+                        resolved, category),
+                })
+                return
+            self._send(200, resolved)
+            return
+
         if path in ("/mesh/storage", "/storage"):
             self._send(200, m.storage())
             return
@@ -2608,7 +3194,10 @@ class Handler(BaseHTTPRequestHandler):
         required = _required_post_scope(path, body)
         if not self._authorised(required):
             self._drain_body()
-            self._send(401, {"error": "unauthorised"})
+            if (path in _PANEL_SCOPE_PATHS or path == "/manifest/overrides") and self._identity().get("ok"):
+                self._send(403, {"error": "forbidden"})
+            else:
+                self._send(401, {"error": "unauthorised"})
             return
         m = _load_mesh()
         # Who is asking - see do_GET. The agent header decides whether a
@@ -2773,10 +3362,14 @@ class Handler(BaseHTTPRequestHandler):
             if "target" not in b:
                 self._send(400, {"error": "target is required"})
                 return
-            if "models" not in b:
+            mode = b.get("mode")
+            models = b.get("models")
+            if mode == "none" and models is None:
+                models = []
+            elif not isinstance(models, list):
                 self._send(400, {"error": "models is required (a list, possibly empty)"})
                 return
-            result = m.set_keep_resident(str(b.get("target") or ""), b.get("models"))
+            result = m.set_keep_resident(str(b.get("target") or ""), models, mode=mode)
             self._send(200 if result.get("ok") else 400, result)
             return
 
@@ -2790,6 +3383,50 @@ class Handler(BaseHTTPRequestHandler):
             # refuses anything that is not a real boolean.
             result = m.set_auto_restore(b.get("enabled"))
             self._send(200 if result.get("ok") else 400, result)
+            return
+
+        if path in ("/mesh/manifest/overrides", "/manifest/overrides"):
+            b = self._body()
+            action = b.get("action") or "save"
+            if action == "reset":
+                category = b.get("category")
+                if category:
+                    data = manifest_overrides_mod.reset_category(str(category).strip())
+                else:
+                    manifest_overrides_mod.clear()
+                    data = {}
+                self._send(200, {"ok": True, "action": "reset", "overrides": data})
+                return
+            if action == "add_model":
+                category = str(b.get("category") or "").strip()
+                model = str(b.get("model") or "").strip()
+                if not category or not model:
+                    self._send(400, {"error": "category and model are required"})
+                    return
+                data = manifest_overrides_mod.add_model_to_category(category, model)
+                self._send(200, {"ok": True, "action": "add_model", "overrides": data})
+                return
+            if action == "remove_model":
+                category = str(b.get("category") or "").strip()
+                model = str(b.get("model") or "").strip()
+                if not category or not model:
+                    self._send(400, {"error": "category and model are required"})
+                    return
+                data = manifest_overrides_mod.remove_model_from_category(category, model)
+                self._send(200, {"ok": True, "action": "remove_model", "overrides": data})
+                return
+            if action == "set_category":
+                category = str(b.get("category") or "").strip()
+                models = b.get("models")
+                if not category or not isinstance(models, list):
+                    self._send(400, {"error": "category and models (list) are required"})
+                    return
+                data = manifest_overrides_mod.set_category_models(category, models)
+                self._send(200, {"ok": True, "action": "set_category", "overrides": data})
+                return
+            save_data = b.get("overrides") if isinstance(b.get("overrides"), dict) else b
+            manifest_overrides_mod.save(save_data)
+            self._send(200, {"ok": True, "action": "save", "overrides": manifest_overrides_mod.load()})
             return
 
         if path in ("/mesh/policy", "/mesh/config/policy"):
@@ -3041,12 +3678,26 @@ class Handler(BaseHTTPRequestHandler):
             if action not in ("download", "start", "stop"):
                 self._send(400, {"error": f"unknown action {action}"})
                 return
+            consent = False
+            if action == "stop":
+                who = self._auth() if hasattr(self, "_auth") else self._identity()
+                caller_scopes = who.get("scopes", [])
+                is_panel_or_master = bool(who.get("master") or "panel" in caller_scopes)
+                tgt = m.by_id.get(target)
+                is_strict_keep = bool(tgt and tgt.effective_keep_resident_mode == "strict"
+                                      and model in tgt.keep_resident)
+                if is_strict_keep and b.get("consent") and not is_panel_or_master:
+                    # Agent admin cannot supply user consent!
+                    self._send(403, {"ok": False, "error": "stopping a Strict keep-resident model requires user consent via panel or master credential; agent tokens cannot consent"})
+                    return
+                consent = bool(b.get("consent")) and is_panel_or_master
             # A direct start is an OPERATOR action: there is no request
             # afterwards to clean up after it, so it refuses a headroom
             # violation and says what would have to stop. `evict: true`
             # is the operator saying "yes, stop those".
             result = m.lifecycle(target, model, action,
-                                 evict=bool(b.get("evict")))
+                                 evict=bool(b.get("evict")),
+                                 consent=consent)
             self._send(200 if result.get("ok") else 409, result)
             return
 
@@ -3114,6 +3765,13 @@ class Handler(BaseHTTPRequestHandler):
             if intent is not None and isinstance(b, dict):
                 b = {k: v for k, v in b.items()
                      if k != intent_mod.INTENT_BODY_FIELD}
+            if _wants_stream(self, b):
+                # **A STREAMING CLIENT GETS A STREAM.** The upstream's
+                # event stream is copied across as it arrives, under
+                # the content type that says so - and the buffered
+                # path below is untouched for everyone else.
+                _stream_chat(self, m, agent, want, b, intent=intent)
+                return
             result = m.chat(want, b, timeout=300, intent=intent)
             _record_usage(m, agent, want, result)
             # **A refusal is a STATUS, not the mesh's `ok` flag.**
@@ -3594,11 +4252,18 @@ class Handler(BaseHTTPRequestHandler):
         required = _required_delete_scope(path, force)
         if not self._authorised(required):
             self._drain_body()
-            self._send(401, {"error": "unauthorised"})
+            if (path in _PANEL_SCOPE_PATHS or path == "/manifest/overrides") and self._identity().get("ok"):
+                self._send(403, {"error": "forbidden"})
+            else:
+                self._send(401, {"error": "unauthorised"})
             return
         m = _load_mesh()
         if path in ("/ui/background", "/mesh/background"):
             self._send(200, m.clear_background())
+            return
+        if path in ("/mesh/manifest/overrides", "/manifest/overrides"):
+            manifest_overrides_mod.clear()
+            self._send(200, {"ok": True, "action": "clear", "overrides": {}})
             return
         if path.startswith("/mesh/reservations/") or path.startswith("/reservations/"):
             rid = path.rsplit("/", 1)[-1]

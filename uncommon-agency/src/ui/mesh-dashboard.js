@@ -324,6 +324,49 @@
   var targetCards = new Map();
   var kindByTarget = {};
 
+  var MANIFEST_CLASS_ORDER = [
+    "general",
+    "code",
+    "research",
+    "vision",
+    "browser",
+    "draft",
+    "index",
+    "text_generation",
+    "vision_language",
+    "image_gen",
+    "ocr",
+    "embedding",
+    "rerank",
+    "classification",
+    "asr",
+    "tts",
+    "video_gen",
+    "music_gen",
+    "three_d"
+  ];
+  var MANIFEST_CLASS_LABEL = {
+    general: "General",
+    code: "Code",
+    research: "Research",
+    vision: "Vision",
+    browser: "Browser",
+    draft: "Draft",
+    index: "Index",
+    text_generation: "Text Generation",
+    vision_language: "Vision-Language",
+    image_gen: "Image Generation",
+    ocr: "OCR",
+    embedding: "Embedding",
+    rerank: "Reranking",
+    classification: "Classification",
+    asr: "Speech Recognition (ASR)",
+    tts: "Text-to-Speech (TTS)",
+    video_gen: "Video Generation",
+    music_gen: "Music Generation",
+    three_d: "3D Generation"
+  };
+
   // What the editor needs to know about the estate: the targets by id and
   // the models each target offers for each capability.
   var targetInfo = {};
@@ -2573,9 +2616,21 @@ var STORAGE = {};
     ids.forEach(function (tid) {
       var row = targets[tid] || {};
       var models = row.models || [];
+      var mode = row.mode || "convenience";
       var available = (state.available || {})[tid] || [];
       html += '<div class="kr-box" data-target="' + tid + '">';
-      html += '<span class="kr-box-name">' + tid + '</span>';
+      html += '<div class="kr-box-top">';
+      html += '  <span class="kr-box-name">' + tid + '</span>';
+      html += '  <span class="kr-mode-wrap">';
+      html += '    <label class="kr-mode-label" for="kr-mode-' + tid + '">Policy mode:</label>';
+      html += '    <select class="kr-mode-select" id="kr-mode-' + tid + '" data-mode-for="' + tid + '">';
+      html += '      <option value="convenience"' + (mode === "convenience" ? ' selected' : '') + '>Convenience (evictable on demand)</option>';
+      html += '      <option value="strict"' + (mode === "strict" ? ' selected' : '') + '>Strict (never evict without user consent)</option>';
+      html += '      <option value="none"' + (mode === "none" ? ' selected' : '') + '>None (unmanaged)</option>';
+      html += '    </select>';
+      html += '  </span>';
+      html += '</div>';
+      html += '<div class="kr-box-models">';
       if (!models.length) {
         html += '<span class="kr-note">nothing kept resident</span>';
       }
@@ -2585,7 +2640,7 @@ var STORAGE = {};
                 '" title="Stop keeping this model resident" aria-label="Remove ' + mid + '">&times;</button></span>';
       });
       var choices = available.filter(function (a) { return models.indexOf(a.model_id) < 0; });
-      if (choices.length) {
+      if (choices.length && mode !== "none") {
         html += '<span class="kr-add"><select data-pick="' + tid + '">';
         choices.forEach(function (a) {
           html += '<option value="' + a.model_id + '">' + a.model_id +
@@ -2593,6 +2648,7 @@ var STORAGE = {};
         });
         html += '</select><button type="button" class="kr-btn" data-add="' + tid + '">Keep</button></span>';
       }
+      html += '</div>';
       html += '</div>';
     });
     list.innerHTML = html;
@@ -2618,7 +2674,9 @@ var STORAGE = {};
         if (!add && !rem) return;
         var tid = add || t.getAttribute("data-target");
         var current = (krState && krState.targets) || {};
-        var models = (current[tid] || {}).models || [];
+        var row = current[tid] || {};
+        var models = row.models || [];
+        var mode = row.mode || "convenience";
         if (add) {
           var sel = list.querySelector('select[data-pick="' + tid + '"]');
           if (!sel || !sel.value) return;
@@ -2626,13 +2684,26 @@ var STORAGE = {};
         } else {
           models = models.filter(function (m) { return m !== rem; });
         }
-        saveKeepResident(tid, models);
+        saveKeepResident(tid, models, mode);
+      });
+      list.addEventListener("change", function (ev) {
+        var t = ev.target;
+        var tid = t.getAttribute && t.getAttribute("data-mode-for");
+        if (!tid) return;
+        var current = (krState && krState.targets) || {};
+        var row = current[tid] || {};
+        var models = row.models || [];
+        var newMode = t.value;
+        saveKeepResident(tid, models, newMode);
       });
     }
   }
 
-  function saveKeepResident(tid, models) {
-    apiWrite("/mesh/config/keep_resident", { target: tid, models: models })
+  function saveKeepResident(tid, models, mode) {
+    var current = (krState && krState.targets) || {};
+    var row = current[tid] || {};
+    var chosenMode = (mode !== undefined && mode !== null) ? mode : (row.mode || "convenience");
+    apiWrite("/mesh/config/keep_resident", { target: tid, models: models, mode: chosenMode })
       .then(function (res) {
         if (!res || !res.ok) {
           var d = $("#kr-desc");
@@ -2643,6 +2714,7 @@ var STORAGE = {};
         var st = payload.state || {};
         showKeepWarnings(payload, tid);
         renderKeepResident(st);
+        renderModelBrowser();
         fetchMesh();
       }).catch(function (err) {
         var d = $("#kr-desc");
@@ -2775,12 +2847,14 @@ var STORAGE = {};
   // question you have when you are standing in front of a box wondering
   // what to load on it. For a cloud target the two are very different:
   // OpenRouter serves 439 models and the allow-list names one.
-  var modelBrowser = { target: null, data: null, q: "", type: "" };
+  var modelBrowser = { target: null, data: null, q: "", type: "", status: "" };
 
   function loadModels(targetId) {
     modelBrowser.target = targetId;
     modelBrowser.data = null;
     modelBrowser.type = "";
+    modelBrowser.status = "";
+    if (!krState) loadKeepResident();
     renderModelBrowser();
     fetch(API_BASE + "/mesh/models?target=" + encodeURIComponent(targetId), {
       cache: "no-store",
@@ -2802,12 +2876,44 @@ var STORAGE = {};
 
   function wireModelBrowser() {
     var q = $("#mb-q");
-    if (!q || q.getAttribute("data-wired")) return;
-    q.setAttribute("data-wired", "1");
-    q.addEventListener("input", function () {
-      modelBrowser.q = q.value || "";
-      renderModelBrowser();
-    });
+    if (q && !q.getAttribute("data-wired")) {
+      q.setAttribute("data-wired", "1");
+      q.addEventListener("input", function () {
+        modelBrowser.q = q.value || "";
+        renderModelBrowser();
+      });
+    }
+    var main = $(".mb-main");
+    if (main && !main.getAttribute("data-kr-wired")) {
+      main.setAttribute("data-kr-wired", "1");
+      main.addEventListener("change", function (ev) {
+        var t = ev.target;
+        if (!t || !t.classList.contains("mb-kr-select")) return;
+        var tid = t.getAttribute("data-mb-kr-target");
+        var newMode = t.value;
+        var current = (krState && krState.targets && krState.targets[tid]) || {};
+        var curModels = current.models || [];
+        saveKeepResident(tid, curModels, newMode);
+      });
+      main.addEventListener("click", function (ev) {
+        var btn = ev.target;
+        if (!btn || !btn.getAttribute) return;
+        var toggleMid = btn.getAttribute("data-mb-toggle-kr");
+        if (!toggleMid) return;
+        var tid = modelBrowser.target;
+        if (!tid) return;
+        var current = (krState && krState.targets && krState.targets[tid]) || {};
+        var curModels = (current.models || []).slice();
+        var curMode = current.mode || "convenience";
+        var idx = curModels.indexOf(toggleMid);
+        if (idx >= 0) {
+          curModels.splice(idx, 1);
+        } else {
+          curModels = [toggleMid];
+        }
+        saveKeepResident(tid, curModels, curMode);
+      });
+    }
   }
 
   function renderModelBrowser() {
@@ -2858,27 +2964,74 @@ var STORAGE = {};
     var models = Array.isArray(data.models) ? data.models : [];
     var routing = {};
     (data.routing || []).forEach(function (m) { routing[m] = true; });
-    setText(head, data.target + " \u2014 " + fmtInt(models.length) + " models" +
+    head.textContent = "";
+    var headTitle = make("div", "mb-head-title", data.target + " \u2014 " + fmtInt(models.length) + " models" +
       (data.source === "provider" ? " \u00b7 the provider's own list" : ""));
+    head.appendChild(headTitle);
 
-    // the type filter
+    var krTarget = (krState && krState.targets && krState.targets[data.target]);
+    if (krTarget) {
+      var krMode = krTarget.mode || "convenience";
+      var krModels = krTarget.models || [];
+      var krBar = make("div", "mb-kr-policy-bar");
+      var selHtml = '<select class="mb-kr-select" data-mb-kr-target="' + data.target + '">' +
+        '  <option value="convenience"' + (krMode === "convenience" ? ' selected' : '') + '>Convenience (evictable on demand)</option>' +
+        '  <option value="strict"' + (krMode === "strict" ? ' selected' : '') + '>Strict (never evict without user consent)</option>' +
+        '  <option value="none"' + (krMode === "none" ? ' selected' : '') + '>None (unmanaged)</option>' +
+        '</select>';
+      var modelsText = krModels.length
+        ? 'Resident: <strong>' + krModels.join(", ") + '</strong>'
+        : '<em>no model designated</em>';
+      krBar.innerHTML = '<span class="mb-kr-label">Keep-resident policy:</span> ' + selHtml +
+        ' <span class="mb-kr-models-info">' + modelsText + '</span>';
+      head.appendChild(krBar);
+    }
+
+    // the type and status filters
     typesBox.textContent = "";
+
+    // Status filter flags for Tiiny appliances
+    var hasTiinyStatus = models.some(function (m) {
+      return m.status === "running" || m.status === "downloaded" || m.status === "not_downloaded";
+    });
+    if (hasTiinyStatus) {
+      var stGroup = make("div", "mb-status-filters");
+      var stPills = [
+        { id: "", label: "all status" },
+        { id: "running", label: "Running" },
+        { id: "downloaded", label: "On Disk" },
+        { id: "not_downloaded", label: "Not Downloaded" }
+      ];
+      stPills.forEach(function (p) {
+        var b = make("button", "mb-type mb-st-btn" + (modelBrowser.status === p.id ? " on" : ""), p.label);
+        b.type = "button";
+        b.addEventListener("click", function () {
+          modelBrowser.status = modelBrowser.status === p.id ? "" : p.id;
+          renderModelBrowser();
+        });
+        stGroup.appendChild(b);
+      });
+      typesBox.appendChild(stGroup);
+    }
+
     var seen = {};
     models.forEach(function (m) { seen[m.type || "unspecified"] = true; });
     var types = Object.keys(seen).sort();
-    var all = make("button", "mb-type" + (modelBrowser.type ? "" : " on"), "all");
-    all.type = "button";
-    all.addEventListener("click", function () { modelBrowser.type = ""; renderModelBrowser(); });
-    typesBox.appendChild(all);
-    types.forEach(function (ty) {
-      var b = make("button", "mb-type" + (modelBrowser.type === ty ? " on" : ""), ty);
-      b.type = "button";
-      b.addEventListener("click", function () {
-        modelBrowser.type = modelBrowser.type === ty ? "" : ty;
-        renderModelBrowser();
+    if (types.length > 1) {
+      var all = make("button", "mb-type" + (modelBrowser.type ? "" : " on"), "all types");
+      all.type = "button";
+      all.addEventListener("click", function () { modelBrowser.type = ""; renderModelBrowser(); });
+      typesBox.appendChild(all);
+      types.forEach(function (ty) {
+        var b = make("button", "mb-type" + (modelBrowser.type === ty ? " on" : ""), ty);
+        b.type = "button";
+        b.addEventListener("click", function () {
+          modelBrowser.type = modelBrowser.type === ty ? "" : ty;
+          renderModelBrowser();
+        });
+        typesBox.appendChild(b);
       });
-      typesBox.appendChild(b);
-    });
+    }
 
     // the rows
     list.textContent = "";
@@ -2887,6 +3040,12 @@ var STORAGE = {};
     models.forEach(function (m) {
       var id = m.model_id || "";
       if (modelBrowser.type && (m.type || "unspecified") !== modelBrowser.type) return;
+      var st = (m.status || "").toLowerCase();
+      if (modelBrowser.status) {
+        if (modelBrowser.status === "running" && st !== "running") return;
+        if (modelBrowser.status === "downloaded" && st !== "downloaded") return;
+        if (modelBrowser.status === "not_downloaded" && st !== "not_downloaded") return;
+      }
       if (q && id.toLowerCase().indexOf(q) === -1) return;
       shown++;
       var row = make("div", "mb-row");
@@ -2902,9 +3061,46 @@ var STORAGE = {};
       } else if (m.routable) {
         top.appendChild(make("span", "mb-badge in", "chat"));
       }
+      var cat = m.category || "";
+      if (cat) {
+        var catLabel = MANIFEST_CLASS_LABEL[cat] || cat;
+        top.appendChild(make("span", "mb-badge cat", catLabel));
+      }
       var ty = m.type || "";
       if (ty) top.appendChild(make("span", "mb-badge ty", ty));
-      if (m.status) top.appendChild(make("span", "mb-badge st " + m.status, m.status));
+      if (m.status) {
+        var stLabel = m.status;
+        var stClass = m.status;
+        if (m.status === "running") {
+          stLabel = "Running";
+          stClass = "running";
+        } else if (m.status === "downloaded") {
+          stLabel = "On Disk";
+          stClass = "ondisk";
+        } else if (m.status === "not_downloaded") {
+          stLabel = "Not Downloaded";
+          stClass = "notdownloaded";
+        }
+        top.appendChild(make("span", "mb-badge st " + stClass, stLabel));
+      }
+      if (krTarget) {
+        var isKeep = (krTarget.models || []).indexOf(id) >= 0;
+        var curMode = krTarget.mode || "convenience";
+        if (isKeep) {
+          top.appendChild(make("span", "mb-badge kr " + curMode, "★ Keep Resident (" + curMode + ")"));
+          var remBtn = make("button", "mb-kr-btn active", "Remove resident");
+          remBtn.type = "button";
+          remBtn.setAttribute("data-mb-toggle-kr", id);
+          remBtn.title = "Remove " + id + " from keep-resident";
+          top.appendChild(remBtn);
+        } else if (krTarget.mode !== "none") {
+          var addBtn = make("button", "mb-kr-btn", "Set resident");
+          addBtn.type = "button";
+          addBtn.setAttribute("data-mb-toggle-kr", id);
+          addBtn.title = "Set " + id + " as keep-resident on " + data.target;
+          top.appendChild(addBtn);
+        }
+      }
       row.appendChild(top);
       var meta = [];
       if (m.params) meta.push(m.params);

@@ -160,18 +160,34 @@ process, not a broken config.
 
 ### The tiers
 
-| Tier | Model | NPU | Context | Reasoning | In the catalogue? |
-|---|---|---|---|---|---|
-| `research` | `InternScience/Sage-A1.5-Turbo` | 48% | 262144 | switch | on disk |
-| `research` (alt) | `endless-frontier/BigBang-v1-Turbo` | 54% | 131072 | switch | on disk |
-| `index` | `openai/gpt-oss-20b` | 27% | 131072 | **levels only** | **running** |
-| `code` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **running** |
-| `code` (alt) | `deepreinforce-ai/Ornith-1.0-35B` | 50% | 131072 | switch | on disk |
-| `code` (alt) | `Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo` | 55% | 65536 | none | on disk |
-| `code` (heavy) | `Qwen/Qwen3-Coder-Next` | 94% | 131072 | none | absent |
-| `browser` | `Qwen/Qwen3.8-27B` | 52% | 262144 | switch | on disk |
-| `draft` | `Qwen/Qwen3.5-9B` | 29% | 131072 | switch | on disk |
-| `general` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **running** |
+| Tier | Model | NPU | Context | Reasoning | In the catalogue? | Failover |
+|---|---|---|---|---|---|---|
+| `research` | `InternScience/Sage-A1.5-Turbo` | 48% | 262144 | switch | on disk | BigBang on the other box (context 131K < 262K caveat) — see below |
+| `research` (alt) | `endless-frontier/BigBang-v1-Turbo` | 54% | 131072 | switch | on disk | cannot run beside Sage (48 + 54 = 102%) |
+| `index` | `openai/gpt-oss-20b` | 27% | 131072 | **levels only** | **running** | none configured |
+| `code` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **running** | Qwen3.6 on the other box |
+| `code` (alt) | `deepreinforce-ai/Ornith-1.0-35B` | 50% | 131072 | switch | on disk | cannot run beside Qwen4 (48 + 50 = 98%) |
+| `code` (alt) | `Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo` | 55% | 65536 | none | on disk | cannot run beside Qwen4 (48 + 55 = 103%) |
+| `code` (heavy) | `Qwen/Qwen3-Coder-Next` | 94% | 131072 | none | absent | none configured |
+| `browser` | `Qwen/Qwen3.8-27B` | 52% | 262144 | switch | on disk | none configured |
+| `draft` | `Qwen/Qwen3.5-9B` | 29% | 131072 | switch | on disk | none configured |
+| `general` | `Qwen/Qwen4-35B-A3B` | 48% | 262144 | switch | **running** | Qwen3.6 on the other box |
+
+**The Failover column is the honest answer, not the hopeful one.** A
+tier's failover only counts if it can actually run when the default
+cannot: either it fits beside the default on one box, or it lives on a
+**different** box so the fleet covers it. The research tier's two
+candidates are 48% and 54%, so 48 + 54 = 102 — they cannot share one
+box. BigBang is on `tiiny-a` (where Sage is not resident), providing
+fleet coverage when Sage's box is busy, but **BigBang's context window
+(131072) is SMALLER than Sage's (262144)**, so it does not cover the
+case where Sage failed on its context limit.
+
+The route label reports this caveat explicitly:
+`research→Sage ('endless-frontier/BigBang-v1-Turbo' tiiny-a, where 'InternScience/Sage-A1.5-Turbo' is not resident - note its context (131072) is SMALLER than 'InternScience/Sage-A1.5-Turbo' (262144), so it does not cover the default's limit)`.
+
+That is a fact about the tier, not a bug in it. The alternative to
+stating it is a tier that looks healthy until the day it is not.
 
 The Reasoning column is a snapshot of what the device reported on 2026-11-09.
 **The device is the authority** — the router reads the capability at route
@@ -931,6 +947,8 @@ hand the human a script for it (see the pitfall below).
 
 ## Pitfalls
 
+- **Convenience vs Strict vs None keep_resident modes govern eviction.** A model configured as Strict Keep Resident (`strict`) cannot be evicted without explicit user consent; the gateway's capacity planner refuses sizing with `strict_keep_resident`. Convenience models (`convenience`) may be evicted to make room for failover workloads or capacity if idle and unreserved. Targets without a baseline should use `none`. Migration default: existing model lists default to `convenience`; empty lists default to `none`. Never silently default to `strict`.
+- **A failover is only valid if it can actually run.** A model listed as an alternative is not a failover if its NPU share plus the resident model exceeds the capacity floor (100% minus 20% cache headroom). If the fallback box is already resident with a model that cannot coexist, failover requires either a different box or an evictable `convenience` model. Furthermore, if the fallback model's context window is smaller than the primary's, it cannot cover context-exhaustion failures.
 - **A load is a swap.** Loading a model evicts the resident one; the evicted
   model's endpoint then returns `404`, which means *not resident*, not a bad
   model id. Restore the required set when the work is done.

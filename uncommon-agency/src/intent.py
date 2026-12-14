@@ -23,12 +23,25 @@ X-UA-Intent: {"v":1, "class":"code",
 - `class` — the JOB CLASS. The role, not the model. Two boxes serving
   the same class are interchangeable; the class is what says so.
 - `candidates` — **the equivalence set**, in preference order. The mesh
-  **never substitutes outside it** and never falls to cloud for an
-  intent request. The candidate list is the whole permission.
+  **never substitutes outside it**. The candidate list is the whole
+  permission: the mesh does not add a target the caller did not name,
+  and does not reach for one that is not there.
 - `min_context` — a hard eligibility filter. A candidate whose model
   cannot hold this many tokens is not eligible, so a child that has
   outgrown one model is placed where it fits **or refused before it
   starts**, rather than dying mid-compression.
+
+**A candidate may name a cloud target.** The set says where the work
+may run, and the caller is the one who knows whether they have paid
+for a cloud model. So `{"target": "openrouter", "model": "..."}` is a
+legal candidate, and it may be the primary or the fallback — the
+order in the list is the preference order, and the mesh walks it.
+
+What the mesh will NOT do is *invent* a cloud candidate: an intent
+request never falls back to the configured `policy.chat.secondary` on
+its own, because the caller's set is the permission. A caller that
+wants a cloud fallback says so by naming one, and then the consent is
+the caller's act of naming it.
 
 **Trust is not in this module.** The header is a claim; the mesh only
 honours it from a credential whose verified identity holds the

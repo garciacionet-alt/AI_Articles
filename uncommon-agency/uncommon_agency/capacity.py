@@ -94,6 +94,7 @@ BLOCK_IN_FLIGHT = "in_flight"
 BLOCK_HELD = "held_by_another_agent"
 BLOCK_OVERSIZED = "oversized"
 BLOCK_UNSIZED = "unsized"
+BLOCK_STRICT_KEEP = "strict_keep_resident"
 
 
 @dataclass
@@ -204,6 +205,7 @@ def plan(target: str,
          wanted,
          rows: dict,
          keep=(),
+         strict_keep=(),
          active=(),
          reserved=(),
          headroom_pct: float = DEFAULT_HEADROOM_PCT,
@@ -219,6 +221,8 @@ def plan(target: str,
     :param keep: the target's ``keep_resident`` list. A keep-resident
         model is the **baseline to restore when idle**, not an absolute
         pin — so it is evicted only when nothing else can make room.
+    :param strict_keep: models configured as Strict Keep Resident.
+        These are NEVER evicted without explicit user consent.
     :param active: model ids with work in flight on the appliance. These
         are NEVER evicted: an appliance-internal task (a vault summary)
         is nobody's child and does not belong to us at all.
@@ -233,6 +237,7 @@ def plan(target: str,
         appliance, carried alongside the arithmetic one.
     """
     keep = set(keep or ())
+    strict_keep = set(strict_keep or ())
     active = set(active or ())
     reserved = set(reserved or ())
     rows = rows or {}
@@ -344,6 +349,13 @@ def plan(target: str,
                 "model": mid,
                 "reason": BLOCK_HELD,
                 "detail": "another agent holds it",
+            })
+            continue
+        if mid in strict_keep:
+            result.blocked.append({
+                "model": mid,
+                "reason": BLOCK_STRICT_KEEP,
+                "detail": "it is configured as Strict Keep Resident and cannot be evicted without user consent",
             })
             continue
         evictable.append(mid)

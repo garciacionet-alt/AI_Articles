@@ -178,13 +178,13 @@ def test_the_gateway_exposes_the_setting_and_its_description():
     assert 'path == "/mesh/config/auto_restore"' in text
 
 
-def test_the_gateway_route_is_a_master_scoped_write():
-    """Turning the restore on spends NPU memory on an appliance. That is a
-    master-level change, for the same reason the cloud fallback is."""
+def test_the_gateway_route_is_a_panel_scoped_write():
+    """Per the author's 2026-12-14 directive, panel editing uses scoped admin/panel auth,
+    not the master break-glass key in the browser."""
     src = Path(__file__).resolve().parent / "gateway.py"
     text = src.read_text()
-    master = text.split("_MASTER_SCOPE_PATHS = frozenset({", 1)[1].split("})", 1)[0]
-    assert '"/mesh/config/auto_restore"' in master
+    panel = text.split("_PANEL_SCOPE_PATHS = frozenset({", 1)[1].split("})", 1)[0]
+    assert '"/mesh/config/auto_restore"' in panel
 
 
 def test_the_panel_shows_the_switch():

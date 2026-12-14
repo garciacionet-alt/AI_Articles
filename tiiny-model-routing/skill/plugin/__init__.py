@@ -404,6 +404,47 @@ def _pick_box(tier: str) -> str:
     return eligible[0]
 
 
+def _tier_failover(tier: str, box: str) -> tuple[str | None, str]:
+    """The tier's failover model, and the reason when there is none.
+
+    **The fleet is part of the answer.** Two candidates that cannot
+    share one box are still a failover if they live on different
+    boxes - that is the code tier's shape, and it is the shape that
+    survives a busy box. So every box's catalogue is consulted for
+    where each candidate lives.
+
+    **A model can live on more than one box.** Qwen4 is on both, and
+    Qwen3.6 is on both, so "the fallback is somewhere else" needs the
+    full set of boxes per model, not the first one found.
+
+    **When the catalogue cannot be read, the honest answer is the
+    local one**: no failover is claimed rather than a hopeful one. The
+    gateway being down is already a visible failure; adding a
+    confident "it has a failover" to that would be worse.
+    """
+    boxes_of: dict[str, list[str]] = {}
+    resident: dict[str, set[str]] = {}
+    for candidate_box in tiers.BOXES:
+        rows = catalogue_models(candidate_box)
+        if not rows:
+            continue
+        for model_id, row in rows.items():
+            # A model that is only on disk (never started) is still
+            # somewhere: the gateway can load it, and the capacity
+            # floor is what says whether it may.
+            if row.get("runnable") is not False:
+                boxes_of.setdefault(model_id, []).append(candidate_box)
+            # Residency is what makes a box's OTHER models available
+            # as a failover: a fallback on a box where the default is
+            # not running is a real second place to go.
+            if row.get("status") == "running":
+                resident.setdefault(candidate_box, set()).add(model_id)
+    if not boxes_of:
+        return tiers.tier_failover(tier)
+    return tiers.failover_for_box(tier, box, boxes_of=boxes_of,
+                                  resident=resident)
+
+
 def choose_model(tier: str, goal: str = "", box: str = tiers.DEFAULT_BOX) -> tuple[str, str]:
     """Pick the model for a task and say how it was picked.
 
@@ -631,6 +672,25 @@ class TiinyRouterDelegationProvider(DelegationProvider):
 
         box = requested_box or _pick_box(tier)
         model, label = choose_model(tier, goal, box)
+
+        # **Say whether this tier has a failover.**
+        #
+        # A tier whose candidates cannot coexist - the research tier's
+        # Sage (48%) and BigBang (54%) - has ONE place to run. When
+        # that place is busy the job has nowhere to go, and the failure
+        # is a dead child, not a slower answer. That is a fact the
+        # operator needs BEFORE the busy day, not after it.
+        #
+        # So the route label carries it: "research→Sage (no failover
+        # model available)". The label is what the operator reads when
+        # a route surprises them, and a label that only names the
+        # winner cannot say "and there was nothing else".
+        #
+        # The fleet is checked too: a fallback on a DIFFERENT box is a
+        # real failover even when the two cannot share one box.
+        _failover, _why = _tier_failover(tier, box)
+        if _failover is None or "note its context" in _why or "SMALLER" in _why:
+            label = "%s (%s)" % (label, _why)
 
         # No direct start: the request goes through Uncommon Agency,
         # whose borrow loads a downloaded model and refuses what will

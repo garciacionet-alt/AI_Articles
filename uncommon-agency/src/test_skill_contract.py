@@ -100,6 +100,7 @@ _ALLOWED_ROUTES = {
     "/mesh/targets": "/mesh/targets",
     "/mesh/activity": "/mesh/activity",
     "/mesh/catalogue": "/mesh/catalogue",
+    "/mesh/manifest": "/mesh/manifest",
     "/mesh/policy": "/mesh/policy",
     "/mesh/availability": "/mesh/availability",
     "/mesh/reservations": "/mesh/reservations",

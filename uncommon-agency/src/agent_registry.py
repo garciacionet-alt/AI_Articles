@@ -34,7 +34,7 @@ import config_paths
 #: The scopes an agent key may hold. Each is independent — ``route``
 #: does not imply ``read``, ``read`` does not imply ``reserve``, and
 #: nothing implies ``admin``.
-SCOPES = ("route", "read", "reserve", "admin")
+SCOPES = ("route", "read", "reserve", "admin", "panel")
 
 
 class StoreCorrupt(Exception):

@@ -63,6 +63,8 @@ def _mesh(tmp_path, rows, active=None, reserved=None, targets=None):
         m.by_id[t.id] = t
     m._active_models = lambda target: set(active or ())
     m._reserved_models = lambda target: set(reserved or ())
+    m._target_is_available = lambda tid: True
+    m._reserved_targets = lambda: set()
     m.wait_resident = lambda target_id, model, wait_s=90: "running"
     return m, ant, octo
 
