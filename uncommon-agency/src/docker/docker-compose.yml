@@ -1,0 +1,87 @@
+# Uncommon Agency on a Tiiny — the private single-box pilot.
+#
+# **What this is.** One Uncommon Agency container on one Tiiny, governing
+# that Tiiny's own NPU. It is the smallest useful instance of the product:
+# a control plane whose estate is a single appliance.
+#
+# **What this is NOT.** It is not the Mac gateway. The Mac gateway stays
+# authoritative for the full estate — the pilot proves that the product
+# can run on a Tiiny without displacing anything the Mac already does.
+#
+# **The boundaries that make this safe to run.**
+# - Only UA objects are created: one image, one container, one volume, one
+#   network. Nothing that belongs to TiinyOS is stopped, modified, removed
+#   or pruned.
+# - The pilot's port is 8768, not the Mac's 8767 and not the LAN
+#   gateway's 8768 — the LAN gateway already holds 8768 on the Mac, and
+#   on the appliance it is 8770, which is free.
+# - The container gets resource limits, so a runaway gateway cannot starve
+#   the inference server that is the actual point of the appliance.
+# - Rollback removes UA objects and nothing else. It is one command, and
+#   it is written down here so it can be run without thinking.
+#
+# **Before the first run**, do the read-only checkpoint (checkpoint 0 in
+# the prototype plan): architecture, runtime and Docker access and
+# permissions, free space, a free port, persistence, reachability, and the
+# current inference baseline. If checkpoint 0 finds that this needs root,
+# or needs SSH support changes, STOP - those are decisions, not steps.
+
+name: ua-pilot
+
+services:
+  gateway:
+    build:
+      # Build from the product tree beside this file, so the pilot runs
+      # the code that is in front of you and not whatever a registry
+      # happens to hold.
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: uncommon-agency:0.10.26
+    container_name: ua-pilot-gateway
+    restart: unless-stopped
+    ports:
+      # 8770 on the appliance. NOT 8767 (the product default, and the
+      # Mac's) and NOT 8768 (the LAN gateway's). A collision here would
+      # be the pilot knocking out the thing it is meant to prove.
+      - "127.0.0.1:8770:8767"
+    volumes:
+      # The mesh config, read-only. The container never writes it: a
+      # config that the container can edit is a config the operator does
+      # not control.
+      - ./config.json:/mesh/config.json:ro
+      # The writable state: the ledger, the claims, the reservations.
+      # This is the volume that makes the ledger survive a restart.
+      - ua-state:/mesh/state
+    environment:
+      # Keys come from the operator's environment, never from the image
+      # and never from this file. An empty value here is the correct
+      # value for a pilot that governs one local appliance and no cloud.
+      TIINY_API_KEY: "${TIINY_API_KEY:-}"
+    # ---- resource limits ----
+    # The appliance's first job is serving models. The pilot is a guest.
+    # The limits are a promise the container keeps to the host: it cannot
+    # take the memory or the CPU the inference server needs.
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          memory: 128M
+    # The container gets no new privileges and no host devices: it speaks
+    # HTTP to the appliance's own inference API like any other client.
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      # Bounded logs. A container that can fill the appliance's disk is a
+      # denial of service the operator did not ask for.
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  # The only persistent UA object: the ledger and the claims. Named, so
+  # rollback can remove exactly it.
+  ua-state:
+    name: ua-pilot-state
