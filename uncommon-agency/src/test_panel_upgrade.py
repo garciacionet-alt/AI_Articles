@@ -7,6 +7,7 @@ scoped keys from agent_registry.
 
 from __future__ import annotations
 
+import importlib
 import json
 import sys
 import threading
@@ -47,9 +48,33 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(reservations, "RESERVATIONS_FILE", tmp_path / "reservations.json")
     monkeypatch.setattr(reservations, "TIINY_LOCKS_DIR", tmp_path / "locks")
 
-    # Ensure no ambient in-flight slots leak into busy checks.
+    # The upgrade module resolves the PACKAGE reservations module
+    # (``from . import reservations``), so patching the flat-tree module alone
+    # left the busy-check reading this machine's LIVE reservation store. The
+    # upgrade endpoint then refused with 409 whenever any cron reservation was
+    # unexpired — the suite failed on a busy box and passed on an idle one.
+    # Patch the package module too, so the rig is hermetic.
+    for mod_name in ("uncommon_agency.reservations",):
+        try:
+            pkg_res = importlib.import_module(mod_name)
+        except Exception:  # noqa: BLE001
+            pkg_res = None
+        if pkg_res is not None:
+            monkeypatch.setattr(pkg_res, "RESERVATIONS_DIR", tmp_path)
+            monkeypatch.setattr(pkg_res, "RESERVATIONS_FILE", tmp_path / "reservations.json")
+            monkeypatch.setattr(pkg_res, "TIINY_LOCKS_DIR", tmp_path / "locks")
+
+    # Ensure no ambient in-flight slots leak into busy checks. The check reads
+    # BOTH the flat-tree module and the package module, so both are cleared.
     with M._INFLIGHT_GUARD:
         M._INFLIGHT.clear()
+    try:
+        pkg_mesh = importlib.import_module("uncommon_agency.mesh")
+    except Exception:  # noqa: BLE001
+        pkg_mesh = None
+    if pkg_mesh is not None:
+        with pkg_mesh._INFLIGHT_GUARD:
+            pkg_mesh._INFLIGHT.clear()
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), gateway.Handler)
     port = server.server_address[1]

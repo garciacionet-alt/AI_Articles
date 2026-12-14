@@ -39,8 +39,13 @@ def _example_path() -> Path:
     return Path(__file__).resolve().parent / "config.example.json"
 
 def _is_zipapp() -> bool:
-    """True when running from inside a standalone .pyz archive."""
-    return ".pyz" in str(Path(__file__).resolve())
+    """True when running from inside a standalone zipapp archive (with or without .pyz suffix)."""
+    import zipfile
+
+    for parent in Path(__file__).resolve().parents:
+        if parent.is_file() and zipfile.is_zipfile(parent):
+            return True
+    return False
 
 
 def _is_tiiny_host(timeout: float = 1.0) -> bool:
@@ -867,17 +872,16 @@ def _read_shipped_skill_files() -> dict[str, bytes]:
                     out[rel] = p.read_bytes()
             return out
 
-    # 2. ZipApp (.pyz) or zipped egg/wheel layout
+    # 2. ZipApp (with or without .pyz suffix, e.g. ~/.local/bin/uncommon-agency)
     archive_path: Path | None = None
     for parent in here.parents:
-        if parent.suffix == ".pyz" and parent.is_file():
+        if parent.is_file() and zipfile.is_zipfile(parent):
             archive_path = parent
             break
     if archive_path is None:
-        # Check sys.path entries for a .pyz containing uncommon_agency/skill/
         for entry in sys.path:
             p = Path(entry)
-            if p.suffix == ".pyz" and p.is_file():
+            if p.is_file() and zipfile.is_zipfile(p):
                 archive_path = p
                 break
     if archive_path is not None:
@@ -930,8 +934,19 @@ def _run_skill(args) -> int:
             else ["uncommon-agency/SKILL.md"]
         )
 
+        # Nest companion docs cleanly inside <dest>/uncommon-agency/ so the
+        # caller's skills directory stays tidy.
+        dest_map = {
+            rel: (
+                dest_root / rel
+                if rel.startswith("uncommon-agency/")
+                else dest_root / "uncommon-agency" / rel
+            )
+            for rel in to_write
+        }
+
         # Refuse to clobber any existing target file unless --force was given.
-        existing = [dest_root / rel for rel in to_write if (dest_root / rel).exists()]
+        existing = [target for target in dest_map.values() if target.exists()]
         if existing and not force:
             print("uncommon-agency: refusing to overwrite existing skill file(s):", file=sys.stderr)
             for p in existing:
@@ -940,8 +955,7 @@ def _run_skill(args) -> int:
             return 1
 
         written: list[Path] = []
-        for rel in to_write:
-            target = dest_root / rel
+        for rel, target in dest_map.items():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(shipped[rel])
             written.append(target)

@@ -9,8 +9,8 @@
 # ==============================================================================
 set -euo pipefail
 
-UA_VERSION="0.10.30"
-UA_PYZ_SHA256="a80dc51a124a2b85e3069d9513c029a571001ab2eb65f06f6f71d4e8883630d2"
+UA_VERSION="0.10.31"
+UA_PYZ_SHA256="bfe9937c17b4a41f5d4f370878711fc386e8d2ca585492463a05d3dbb34bb215"
 UA_PYZ_URL="https://github.com/garciacionet-alt/AI_Articles/releases/download/uncommon-agency-v${UA_VERSION}/uncommon-agency-${UA_VERSION}.pyz"
 
 PORT="${UA_PORT:-8770}"

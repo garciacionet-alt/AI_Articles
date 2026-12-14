@@ -64,7 +64,8 @@ def _build_temp_pyz(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
 
-    pyz_path = tmp_path / "uncommon-agency.pyz"
+    # Name without .pyz suffix to match ~/.local/bin/uncommon-agency installed by install-tiiny.sh
+    pyz_path = tmp_path / "uncommon-agency"
     zipapp.create_archive(stage, target=pyz_path, interpreter="/usr/bin/env python3", compressed=True)
     return pyz_path
 
@@ -99,7 +100,7 @@ def test_skill_export_from_built_pyz_and_no_clobber(tmp_path):
     assert "refusing to overwrite" in p2.stderr
     assert skill_md.read_text(encoding="utf-8") == sentinel
 
-    # 3. Export with --all --force overwrites and writes companion docs
+    # 3. Export with --all --force overwrites and nests companion docs under uncommon-agency/
     p3 = subprocess.run(
         [sys.executable, str(pyz), "skill", "export", str(dest), "--all", "--force"],
         cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=30,
@@ -107,7 +108,8 @@ def test_skill_export_from_built_pyz_and_no_clobber(tmp_path):
     assert p3.returncode == 0, p3.stderr
     assert skill_md.read_text(encoding="utf-8") != sentinel
     for doc in ("AGENT-GUIDE.md", "ADAPTERS.md", "CONFIGURING-OTHER-AGENTS.md"):
-        assert (dest / doc).is_file(), f"missing exported companion doc {doc}"
+        assert (dest / "uncommon-agency" / doc).is_file(), f"missing nested companion doc {doc}"
+        assert not (dest / doc).exists(), f"companion doc {doc} must be nested under uncommon-agency/, not loose at root"
 
     # 4. `skill path` from .pyz explains export cleanly
     p4 = subprocess.run(

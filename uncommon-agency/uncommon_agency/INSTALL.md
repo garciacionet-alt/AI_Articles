@@ -36,7 +36,7 @@ uncommon-agency --version
 
 ### Tiiny Appliances & Linux (Zero-Root Standalone)
 
-For Tiiny owners without root or sudo access, Uncommon Agency runs natively in 100% user space as a hash-verified single-file executable (`uncommon-agency-0.10.30.pyz`) with zero external dependencies:
+For Tiiny owners without root or sudo access, Uncommon Agency runs natively in 100% user space as a hash-verified single-file executable (`uncommon-agency-0.10.31.pyz`) with zero external dependencies:
 
 ```sh
 # One-line user install (downloads pinned release, verifies SHA-256 & version, configures systemd --user):
@@ -47,7 +47,7 @@ Or manually (pinning the release asset and verifying its SHA-256):
 ```sh
 mkdir -p ~/.local/bin
 curl -fsSL -o ~/.local/bin/uncommon-agency \
-  https://github.com/garciacionet-alt/AI_Articles/releases/download/uncommon-agency-v0.10.30/uncommon-agency-0.10.30.pyz
+  https://github.com/garciacionet-alt/AI_Articles/releases/download/uncommon-agency-v0.10.31/uncommon-agency-0.10.31.pyz
 chmod +x ~/.local/bin/uncommon-agency
 ~/.local/bin/uncommon-agency --version
 ~/.local/bin/uncommon-agency --port 8770
