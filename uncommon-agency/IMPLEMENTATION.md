@@ -43,7 +43,7 @@ uncommon-agency/
 │   ├── test_activity.py         # Activity monitor offline test (states, history, busy streaks)
 │   ├── test_amc.py              # AMC health probe offline test
 │   ├── test_mdrender.py         # Markdown renderer & XSS escaping test
-│   ├── test_failover.py         # Transparent 429 failover test suite
+│   ├── test_failover.py         # Explicit opt-in 429 failover test suite
 │   ├── test_openrouter.py       # OpenRouter target & catalogue resolution test
 │   ├── test_openrouter_credits.py # Credits client & caching offline test
 │   ├── test_devices.py          # Per-device registry test
@@ -266,10 +266,10 @@ Performs credit balance and limit monitoring with atomic file caching:
 - If a management key is missing or returns `403 Forbidden`, falls back to `GET https://openrouter.ai/api/v1/key` using `OPENROUTER_API_KEY` to report `limit_remaining` and `usage`.
 - Utilizes `mesh._ssl_context()` to guarantee certificate chain resolution across macOS Python runtimes.
 
-### 3.4 MiniMax Quota Monitoring & Transparent Failover (`minimax_quota.py` & `mesh.py`)
+### 3.4 MiniMax Quota Monitoring & Explicit Opt-In Failover (`minimax_quota.py` & `mesh.py`)
 - **Quota Client:** Queries `GET https://api.minimax.io/v1/token_plan/remains` every 5 minutes to track 5-hour rolling and weekly remaining quota percentages and reset countdowns.
-- **Auto-Switch:** Automatically flips the secondary fallback to OpenRouter when weekly quota hits 0% (status 2), and automatically re-engages MiniMax when the reset window elapses.
-- **Transparent 429 Failover:** The chat path catches upstream HTTP 429 rate-limit responses, intercepts the error, and immediately re-executes the completion through the secondary cloud fallback target (`openrouter/google/gemini-3.8-flash`) without surfacing an error to the caller.
+- **Advisory Only (No Auto-Switch):** When quota is exhausted, the worker logs a recommendation and surfaces status in the panel — it never silently mutates `policy.chat.secondary` without explicit operator consent.
+- **Opt-In 429 Failover:** `policy.chat.secondary` defaults to empty (`none` / strictly local). Only when an operator explicitly opts into a cloud secondary will unpinned bare chat requests fail over on upstream HTTP `429` (disclosed with `failover_from`, `failover_to`, and `failover_reason` in `mesh_route` and the request ledger). Exact pins (`<target>/<model>`), intent placements, and local-only/private requests never fall back to cloud.
 
 ### 3.5 AMC Health Witnessing (`mesh_amc.py`)
 Queries host-side memory subsystems and outputs status:

@@ -21,9 +21,9 @@ Standard library only. Python 3.9+.
 | **OpenRouter Target & Credits** | Exposes OpenRouter models (`openrouter/<slug>`). Polls account credit balances (`/api/v1/credits` via management key) with automatic fallback to per-key cap/usage monitoring (`/api/v1/key`). |
 | **RAG — the Vault** | A knowledge base that runs on the appliance: corpora (OWASP cheat sheets, DevDocs, OSV), typed loads, retrieval, and subject→source attribution. The source registry records who put each document there and who may remove it. |
 | **AMC Health Witnessing** | Probes host-side Agent Memory Commons subsystems (Engraphis SQLite memory, Obsidian vault indexing, and iDrive sandbox storage) without consuming appliance NPU cycles. |
-| **MiniMax Quota & Auto-Switch** | Polls MiniMax Token Plan quota (`/v1/token_plan/remains` 5h & weekly windows). Proactively auto-switches to OpenRouter when quota is exhausted (<10%), and auto-recovers when the reset timer elapses. |
-| **Transparent 429 Failover** | Intercepts HTTP 429 rate-limit errors and transparently retries completions through the cloud secondary (OpenRouter Gemini) without failing client requests. |
-| **In-Flight Cloud Fallback Toggle** | Switch the gateway's secondary chat fallback and Hermes agent's delegation fallback between MiniMax (M3.1 Flash) and OpenRouter (Gemini 3.8 Flash) with a single click. |
+| **MiniMax Quota Monitoring** | Polls MiniMax Token Plan quota (`/v1/token_plan/remains` 5h & weekly windows) and surfaces remaining quota and reset timers in the panel. Advisory only — never auto-switches your fallback policy without explicit consent. |
+| **Explicit Opt-In 429 Failover** | Cloud fallback defaults to **None (Strictly Local)** so prompts never leave local hardware by accident. When you explicitly opt into a cloud secondary, unpinned chat requests can fail over on upstream HTTP `429` (disclosed via `failover_from` in `mesh_route` and the ledger); exact pins, intent placements, and local-only requests never fall back to cloud. |
+| **Cloud Fallback Selector** | Choose **None (Strictly Local)**, **OpenRouter**, or **MiniMax** in the Settings tab's **Cloud Fallback** card or via `POST /mesh/fallback`. |
 | **Live Activity Telemetry** | Samples each appliance's own NPU status and reports idle / busy / offline, live compute load, active request count, and the reservation holding the box — kept separate from the NPU *memory* meter, which says what is resident rather than what is computing. |
 | **Disk Capacity Awareness** | Reads the appliance's own storage breakdown to report total, used, and remaining bytes per target, plus the model-store and agent-app share. Disk is the second half of the capacity constraint, after NPU headroom, and it is often the binding one. |
 | **Model Discovery & Placement** | `GET /mesh/find?q=` searches the complete store catalogue, scores models against the words of a request, then prices each placement — ready, load, un-reside (naming the model that must go), or download — with NPU headroom and disk free per target. |
@@ -178,32 +178,45 @@ shipped for reference rather than as a standalone check.
 
 ## Install
 
+### macOS & Python (PyPI)
+
 ```bash
-pip install "git+https://github.com/garciacionet-alt/AI_Articles#subdirectory=uncommon-agency"
+pip install uncommon-agency
+uncommon-agency --setup
+uncommon-agency
 ```
 
 That installs three commands:
 
 | command | what it does |
 |---|---|
-| `uncommon-agency` | run the gateway, or `uncommon-agency --check` to validate the config |
+| `uncommon-agency` | run the gateway, `--setup` wizard, `--check`, `skill export`, `agent`, `hermes` |
 | `uncommon-agency-doctor` | report what this machine can actually reach |
 | `uncommon-agency-reserve` | see and take reservations on the appliances |
 
-The gateway looks for its config in `~/.hermes/agent-commons/config.json`. An
-existing deployment that still has `~/.hermes/mesh/` keeps working: the resolver
-prefers the new directory when it exists, reads the old one when it does not,
-and never moves or deletes either. To start from the example:
+### Tiiny Appliances & Linux (Zero-Root Standalone)
+
+No root, no sudo, and no Docker required — installs the hash-verified single-file ZipApp (`uncommon-agency`) plus `uncommon-agency-doctor` and `uncommon-agency-reserve` shims under `~/.local/bin/`, supervised by `systemctl --user`:
 
 ```bash
-mkdir -p ~/.hermes/agent-commons
-python3 -c "import uncommon_agency, pathlib; \
-  pathlib.Path('~/.hermes/agent-commons/config.json').expanduser().write_text(
-      pathlib.Path(uncommon_agency.__file__).parent.joinpath('config.example.json').read_text())"
-$EDITOR ~/.hermes/agent-commons/config.json
-uncommon-agency --check
-uncommon-agency
+curl -fsSL https://raw.githubusercontent.com/garciacionet-alt/AI_Articles/main/uncommon-agency/src/scripts/install-tiiny.sh | bash
 ```
+
+### Connect Your Agent
+
+```bash
+# Export the shipped generic skill (add --all to nest AGENT-GUIDE.md, ADAPTERS.md,
+# and CONFIGURING-OTHER-AGENTS.md inside <skills-dir>/uncommon-agency/):
+uncommon-agency skill export <skills-dir>
+
+# Issue each agent its own scoped key (never share the master gateway key):
+uncommon-agency agent issue my-agent --scope route --scope read
+
+# Hermes Agent users can wire the custom provider automatically:
+uncommon-agency hermes setup
+```
+
+The gateway looks for its config in `~/.hermes/agent-commons/config.json` (falling back to legacy `~/.hermes/mesh/config.json`, or `~/.config/uncommon-agency/config.json` on zero-root Linux/Tiiny installs). Nothing is ever moved or deleted automatically.
 
 ## Quick Start
 
@@ -274,33 +287,35 @@ remembered and the name survives the machine's address changing.
 
 ### Check who you are talking to
 
-The certificate is self-signed, so it has no chain to validate. **Your
-gateway prints its own fingerprint on every start** — the value below is
-the live instance's, not yours; yours will differ, because you generate
-your own certificate:
+The certificate is self-signed, so it has no CA chain to validate. **Your
+gateway prints its own SHA-256 fingerprint on every startup** — each
+installation generates its own certificate and fingerprint.
 
-```
-  certificate fingerprint (SHA-256): 1C:CA:74:88:8D:42:62:30:53:6A:D1:40:E0:F4:69:8A:74:12:2F:41:3F:AF:E5:B3:D9:C9:0F:D0:60:A4
-```
-
-Check it by hand against the certificate on disk:
+Verify your local certificate on disk at any time:
 
 ```bash
+uncommon-agency --fingerprint ~/.hermes/mesh/tls/server-cert.pem
+# or with OpenSSL:
 openssl x509 -in ~/.hermes/mesh/tls/server-cert.pem -noout -fingerprint -sha256
 ```
 
-**What pinning buys, and what it does not.** A client that can compare
-fingerprints gets certainty: it is talking to *this* gateway and not to
-something else on the wire. A browser cannot do that — it has no way to
-check a fingerprint and no place to put one — so it will warn that the
-certificate is not trusted, and you click through. What the certificate
-still gives you, in the browser, is that the bearer key and the panel
-data are **not readable by anyone sniffing the network**, which on a
-shared network they otherwise would be. That is the whole trade, stated
-plainly: the browser cannot verify you, but the wire is still encrypted.
+And compare it against what your LAN listener presents over TLS:
 
-The key itself is never printed, never published, and never in a
-handoff. It lives at `~/.hermes/agent-commons/gateway_key`, mode `0600`.
+```bash
+openssl s_client -connect uncommonagency.local:8768 \
+  -showcerts </dev/null 2>/dev/null \
+  | openssl x509 -noout -fingerprint -sha256
+```
+
+**What pinning buys, and what it does not.** A client that compares
+fingerprints gets certainty: it is talking to *your* gateway and not to
+something else on the wire. A browser cannot pin a fingerprint directly — so it
+will warn that the self-signed certificate is untrusted, and you click through.
+What the certificate still gives you in the browser is that the bearer key and
+panel data are **not readable by anyone sniffing the network**.
+
+The key itself is never printed, never published, and never in a handoff. It
+lives at `~/.hermes/agent-commons/gateway_key`, mode `0600`.
 
 ### Every read on the network needs the key
 
@@ -308,24 +323,6 @@ There is no public read on a network bind. The loopback gateway keeps
 its public set for the panel's convenience; on the network, every read
 — including `/mesh/ui` — needs the key, because that set carries the
 reservation view and the ledger history, which name who holds what.
-
-### The live installation
-
-This repository's own running instance — the one the screenshots and
-the demo come from — serves its panel at:
-
-```
-https://uncommonagency.local:8768/
-```
-
-and its certificate fingerprint is the one printed above. A visitor on
-the same network can confirm it is the same gateway:
-
-```bash
-openssl s_client -connect uncommonagency.local:8768 \
-  -showcerts </dev/null 2>/dev/null \
-  | openssl x509 -noout -fingerprint -sha256
-```
 
 ---
 
@@ -386,7 +383,7 @@ GET  /mesh/openrouter/credits  OpenRouter credit balance and key limits
 GET  /mesh/minimax/quota       MiniMax token plan quota & reset countdown
 GET  /mesh/amc                 Agent Memory Commons health matrix
 GET  /mesh/fallback            current cloud fallback status
-POST /mesh/fallback            toggle fallback between openrouter and minimax
+POST /mesh/fallback            set fallback to none (local only), openrouter, or minimax
 GET  /mesh/readme              styled HTML view of documentation
 
 # RAG — the Vault
