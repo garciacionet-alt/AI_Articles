@@ -1,6 +1,83 @@
 # 08 — Sizing and deployment tiers
 
-## 1. Size by workload, not headcount
+## 1. Sizing methodology: every tier configurable
+
+**This solution is designed to be implemented by GSIs and VARs, and its
+sizing methodology reflects that: there is no single configuration to
+buy, because there is no single workload to serve.** *[proposed]* The
+reference architecture is flexible in each dimension independently —
+persistent storage, KV-cache pool, GPU count, host servers, semantic
+memory, indexed memory — and that flexibility is a strength of the
+solution, not an absence of prescription. It is what lets a customer
+buy only what it needs, lets an integrator differentiate at the swap
+points (§03), and lets the same architecture serve a twelve-person
+research group and a thousand-person engineering department without
+either paying for the other's shape.
+
+**The dimensions scale independently because the layers consume
+independently.** Section 6 shows the asymmetry in capacity and
+processing: shares, tree, and semantic memory are quiet layers bounded
+by counts, metadata, and gigabytes, while the KV pool and the GPUs
+carry the terabytes and the bandwidth. A sizing methodology that
+bundled them into fixed appliance sizes would force every customer to
+over-buy the quiet layers to get the loud ones, or under-buy inference
+to afford retention. Instead, each dimension has its own knob, its
+own demand variable, and its own section in this chapter:
+
+| Dimension | Independent scaling knob | Demand variable that sets it | Sized in |
+|---|---|---|---|
+| Persistent file storage (Layer 3) | Drive population, quotas, snapshot retention, object tiering | Agent census, project artifact volume, churn | Sections 5–6 |
+| KV-cache pool (Layer 4) | Pool allocation and retention window | Unique cached tokens retained; context lengths; hit-rate target | Section 6 |
+| GPUs (Layer 5) | GPU count, model mix, quantization | Concurrent decoding sessions, tok/s per session at SLO, prefill volume | Section 7 |
+| Model storage (Layer 5) | Library breadth, versions retained | Models in production, rollback policy | Section 7 |
+| Host servers (Layers 1–2) | EPYC host size and count, project sharding | Claim/document census, query concurrency | Section 6 |
+| Semantic memory (Layer 1) | Claims retained, shard count, embedding model | Corpus size, ingestion rate, retrieval scope | Sections 6, §06 |
+| Indexed memory (Layer 2) | Tree volume, index hosts | Document census, authoring/search rate | Sections 6, §07 |
+
+**Swappability is part of the methodology, not separate from it.** The
+memory elements — semantic database, memory tree, embedding model,
+agent harness, identity provider — are swappable by customer
+preference and need, under the conformance profile (§11) and the
+governance invariants (§03). A customer with an incumbent knowledge
+platform keeps it and sizes around it; a customer starting fresh takes
+the worked example. Either way the sizing conversation is the same:
+measure the demand variables, turn each knob to the measured value,
+and state headroom explicitly rather than hiding it in a bundle.
+
+**Same headcount, different solution.** Three illustrative profiles,
+each 60 employees, show why the knobs must move independently
+*[illustrative; mixes, not configurations]*:
+
+| Profile | Shape of work | Where the budget goes | What stays small |
+|---|---|---|---|
+| **Small team, long-running projects** — e.g. a research or legal group whose agents accumulate years of project material | Few concurrent sessions, deep corpus, long retention, modest latency needs | Persistent file storage, snapshot retention, semantic/tree volume; object tiering for cold project history | GPU count (1–2), KV pool (short retention suffices — contexts are re-read from the corpus, not held hot) |
+| **Many members, demanding projects** — e.g. a product engineering department running agent fleets against live codebases | High concurrency, long contexts, latency-sensitive interactive work | KV-cache pool with long retention, GPU count, fabric bandwidth | Per-agent durable shares (work is transient; scratch and cache dominate) |
+| **Ingestion-heavy, query-light** — e.g. a compliance or support organisation embedding large document estates for retrieval | Periodic bulk corpus ingestion, steady modest query load | Embedding throughput on ingestion days (borrowed GPU, section 6), semantic shards, model library breadth | Interactive GPU capacity, KV retention |
+
+A fixed-configuration product would sell all three the same box. The
+reference architecture sells each the dimensions it uses — which is
+also the integrator's margin story: assessment, measurement, and
+configuration are the service, and the hardware follows the findings.
+
+**What this chapter describes is the approach; turning it into
+specific recommendations is development work, and it is §11's.**
+The methodology — demand variables, independent knobs, formulas with
+arithmetic shown, headroom stated — is complete enough for a GSI or
+VAR to run today. The constants inside it (per-GPU sustained
+throughput at SLO, embedding tokens/second, metadata rates for
+agent-shaped file patterns, KV hit rates under real prefix sharing)
+are planning bands awaiting measurement on the worked-example stack.
+The validation programme (§11) exists to replace those bands with
+measured numbers and publish reference configurations — named,
+tested combinations of the knobs above for named workload profiles —
+so that "configurable in every dimension" matures into "recommended
+in these dimensions, for these reasons, measured this way." Until
+then, the honest deliverable is the methodology, and this chapter
+labels every number accordingly.
+
+---
+
+## 2. Size by workload, not headcount
 
 **"Departmental" invites sizing by seats, and seats are the wrong unit.**
 Twenty people with a fleet of agents each, long contexts, and a shared
@@ -32,7 +109,7 @@ performance it may claim there.
 
 ---
 
-## 2. Published minimums, in their own units
+## 3. Published minimums, in their own units
 
 **The candidates' floors are stated in incommensurable units** — servers,
 storage boxes, cloud instances, compute nodes — and a table that ranks
@@ -101,7 +178,7 @@ Three readings of the table matter for tier design:
 
 ---
 
-## 3. Deployment tiers
+## 4. Deployment tiers
 
 The same commons software and data model deploy at three footprints
 (REQ-SIZ-02). Deployment tiers differ in where the data plane runs and how tenancy is
@@ -224,7 +301,7 @@ this architecture.
 
 ---
 
-## 4. Workspace-layer sizing: agent shares
+## 5. Workspace-layer sizing: agent shares
 
 **Agent shares are the part of the corpus that grows while nobody is
 watching.** Every registered agent accumulates working files, artifacts,
@@ -301,7 +378,7 @@ and the table above is total usable workspace across tiers.
 
 > **Worth knowing:** these figures size capacity, not performance.
 > Protocol-services overhead — the 100 GB `.config_fs`, 14.9 GiB of RAM
-> per server, dedicated protocol cores — is carried in section 3, and
+> per server, dedicated protocol cores — is carried in section 4, and
 > metadata-heavy agent workloads (many small files, frequent directory
 > scans) stress a data plane differently from the large-file traffic
 > storage benchmarks usually report. Performance sizing for share
@@ -311,10 +388,10 @@ and the table above is total usable workspace across tiers.
 ---
 
 
-## 5. Storage bounds and layer allocation
+## 6. Storage bounds and layer allocation
 
 **The floor cluster is already large, and the layers consume it very
-unevenly.** Given the published minimums (section 2), three questions
+unevenly.** Given the published minimums (section 3), three questions
 decide whether a commons fits: how much storage is configurable for
 file shares, between what bounds; how much of it the semantic database
 needs; and how much must be allocated to the KV-cache pool. The
@@ -359,7 +436,7 @@ older Lenovo reference design on the same building block published
 *[vendor-documented]* (retrieved 2026-12-23). The practical reading:
 **a reference-populated minimum cluster offers roughly half a
 petabyte usable before the first share is created**, against a
-workgroup workspace requirement of about 1.5 TB (section 4). File
+workgroup workspace requirement of about 1.5 TB (section 5). File
 shares are not capacity-constrained at the floor; they are
 constrained by quota policy, snapshot retention, and metadata, in
 that order. Any floor-capacity figure must name its drive population
@@ -392,7 +469,7 @@ and this architecture does not invent one. For a departmental commons
 the binding maximums are therefore counts, not capacity: 1,024
 filesystems (a filesystem per project exhausts it at a thousand
 projects — beyond that, projects share filesystems under directory
-quotas), 1,024 SMB shares, and the 256-tenant maximum (section 3).
+quotas), 1,024 SMB shares, and the 256-tenant maximum (section 4).
 
 > **Worth knowing:** because the floor is so far above the workspace
 > requirement, the interesting allocation question inverts. The
@@ -512,7 +589,7 @@ dominates both budgets.** *[proposed]*
 
 | Layer | Steady-state CPU / memory | What actually binds |
 |---|---|---|
-| File shares (SMB/CIFS, NFS, S3) | Low. The documented protocol overhead — 14.9 GiB of RAM per server and dedicated protocol cores (section 3) *[vendor-documented]* — is a fixed cost of running the protocol services, not a per-share cost; the marginal share costs metadata, not processing | Share count (1,024 SMB shares, section 5) and metadata operations: many small files, directory scans, ACL checks. Throughput-bound only if humans move large artifacts through the shares |
+| File shares (SMB/CIFS, NFS, S3) | Low. The documented protocol overhead — 14.9 GiB of RAM per server and dedicated protocol cores (section 4) *[vendor-documented]* — is a fixed cost of running the protocol services, not a per-share cost; the marginal share costs metadata, not processing | Share count (1,024 SMB shares, section 6) and metadata operations: many small files, directory scans, ACL checks. Throughput-bound only if humans move large artifacts through the shares |
 | Indexed memory tree (Layer 2) | Low transaction. Text writes at human and agent authoring rates; search reads against a derived index | Index rebuild cost after bulk import — a batch job, scheduled, not steady-state load. The text is the truth and the index is rebuildable (§07), so the expensive operation is always deferrable |
 | Semantic memory (Layer 1) | Low steady-state: claim writes and scoped retrieval at agent decision rates, gigabytes of storage (above) | The exception is bulk corpus ingestion for RAG: embedding compute for every chunk plus write throughput into a single-writer store. That is a burst, and it is managed as one — scheduled, rate-limited, sharded by project (§06) — not provisioned as steady-state capacity |
 | KV-cache pool (Layer 4) | Dominant. The pool is the cluster's capacity consumer (above) and its bandwidth consumer: every cache hit or fill moves gigabytes of computed context over the RDMA fabric at NVMe bandwidth, GPU-direct where the stack supports it (§03, §05) | Fabric bandwidth, NVMe read/write bandwidth, and retention policy. This is the layer the hardware is bought for |
@@ -557,7 +634,7 @@ figures are the conservative plan. Query concurrency is the second
 term: scoped retrieval (§03 section 4) searches a project's candidate
 set, not the whole corpus, so per-query cost stays in single-digit
 milliseconds of CPU at departmental scale, and vCPU sizing follows
-peak concurrent agent sessions (section 4) at roughly one vCPU per
+peak concurrent agent sessions (section 5) at roughly one vCPU per
 10–20 concurrent sessions for retrieval, plus headroom for claim
 writes, conflict detection, and audit. Write throughput is bounded by
 the single-writer-per-database property noted above: the scaling unit
@@ -601,7 +678,7 @@ active/passive pair across two EPYC hosts (active/active read
 replicas where the worked example supports them), with the
 authoritative data on the WEKA namespace and local NVMe holding only
 rebuildable cache and write-ahead state. The MCP endpoint (§06
-section 5) and the tree index service (§07 section 5) fail over
+section 6) and the tree index service (§07 section 5) fail over
 between pair members; the tree text itself needs no failover, living
 on the redundant namespace. Failover costs an index reload from
 local cache or namespace, measured in minutes at enterprise scale,
@@ -640,7 +717,7 @@ context is expensive, and the bill of materials should say so.
 
 > **Worth knowing:** because these hosts are compute clients of the
 > namespace rather than WEKA backends, the backend constraints in
-> section 3 — Mellanox NICs for network spaces, the documented EPYC
+> section 4 — Mellanox NICs for network spaces, the documented EPYC
 > Rome-through-Turin backend support list — do not bind them directly.
 > What binds them is client support: native POSIX client and protocol
 > access from current-generation EPYC hosts, which is a §11 validation
@@ -649,7 +726,7 @@ context is expensive, and the bill of materials should say so.
 ---
 
 
-## 6. Model storage and GPU sizing: the inference bill of materials
+## 7. Model storage and GPU sizing: the inference bill of materials
 
 **Two reservations remain: the models themselves, and the accelerators
 that run them.** Neither is large next to the KV pool in capacity terms,
@@ -696,7 +773,7 @@ a re-download, not a rollback. Worked reservations *[illustrative]*:
 | Enterprise | 10–20 models incl. 405B-class and large MoE, multiple quantizations, 3 versions each | ≈5–15 TB; reserve **10–20 TB** |
 
 Even the enterprise reservation is small against the floor cluster
-(section 5) — model storage, like the semantic database, rides along.
+(section 6) — model storage, like the semantic database, rides along.
 What matters is placement. **The authoritative library lives on the
 WEKA namespace** *[proposed]*: governed like any other commons
 material, project-scoped where a fine-tune encodes project data,
@@ -731,7 +808,7 @@ methodology]*
   divides this term — it is where the commons pays for itself in
   GPUs not bought.
 - **Context length** distribution, which sets resident KV per
-  session (section 5 formula) and therefore HBM pressure.
+  session (section 6 formula) and therefore HBM pressure.
 - **Model mix**: which model classes serve which session classes,
   at which quantization. A router that sends routine work to an 8B
   and hard work to a 70B changes the GPU count more than any
@@ -763,15 +840,15 @@ GPUs required  = max(decode, prefill, HBM), rounded to host/rack units, + N+1
 ```
 
 Headroom covers peak-to-mean ratio, a host out of service, and
-ingestion-day borrowing (§08 section 5) — stated as a factor, not
+ingestion-day borrowing (§08 section 6) — stated as a factor, not
 hidden in the throughput band.
 
-**Worked examples** *[illustrative; session counts match section 4]*:
+**Worked examples** *[illustrative; session counts match section 5]*:
 
 | Tier | Peak concurrent decoding | Demand | Illustrative GPU count |
 |---|---|---|---|
 | Workgroup | 10 sessions × 20 tok/s | 200 tok/s decode, mostly 8B/32B FP8 | **1–2 GPUs** (MI350P-class); HBM, not throughput, sets the floor — a 32B FP8 plus 10×32k KV (≈40 GiB, 8B-class KV) wants the 144 GB card |
-| Departmental | 60 sessions × 25 tok/s | 1,500 tok/s, mixed 32B/70B FP8 | **4–8 GPUs** (MI350X-class); fits the Helion enterprise configuration's up-to-16 MI350P envelope (section 3) with room for the embedding borrow |
+| Departmental | 60 sessions × 25 tok/s | 1,500 tok/s, mixed 32B/70B FP8 | **4–8 GPUs** (MI350X-class); fits the Helion enterprise configuration's up-to-16 MI350P envelope (section 4) with room for the embedding borrow |
 | Enterprise | 600 sessions × 25 tok/s | 15,000 tok/s, routed model mix | **32–72 GPUs**; one Helios-class rack (72× MI455X) is the ceiling unit, not the starting point |
 
 Three readings. First, **batching is the efficiency**: aggregate
@@ -786,7 +863,7 @@ the department's tasks is an evaluation question (§11), answered per
 model, not assumed. Third, **the KV pool and the GPU count trade
 against each other**: every point of prefix-cache hit rate removes
 prefill demand and TTFT pressure, so Layer 4 retention policy
-(section 5) belongs in the GPU business case, quantified as GPUs
+(section 6) belongs in the GPU business case, quantified as GPUs
 avoided at measured hit rates.
 
 **A note on NPUs.** Client and edge NPUs (laptop/SoC neural
@@ -812,7 +889,7 @@ inference in NPU TOPS is answering a different question.
 3. **Choose model mix and quantization by evaluation**, on the
    customer's tasks, before counting GPUs.
 4. **Measure per-GPU sustained throughput** at those SLOs on the
-   target stack (vLLM/SGLang on ROCm, §08 section 3) — or take §11
+   target stack (vLLM/SGLang on ROCm, §08 section 4) — or take §11
    measured bands with their conditions stated.
 5. **Apply the three-constraint formula**, round to host/rack units,
    add N+1 and stated headroom.
@@ -833,7 +910,7 @@ inference in NPU TOPS is answering a different question.
 
 ---
 
-## 7. Growth path
+## 8. Growth path
 
 Land at the deployment tier the workload justifies; expand by adding nodes, hosts, or
 departments without changing the data model or governance invariants
@@ -848,7 +925,7 @@ conformance profile (§11) — a designed migration, not a re-platforming.
 
 ---
 
-## 8. Limits of the sizing guidance
+## 9. Limits of the sizing guidance
 
 Beyond the published minimums and overheads above, no capacities or
 performance figures are asserted here. Departmental sizing numbers must come from the

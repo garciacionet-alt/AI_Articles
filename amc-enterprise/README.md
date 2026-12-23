@@ -147,6 +147,18 @@ departmental, and enterprise tiers (§08). Departmental is a footprint of the
 solution, not its identity; the same architecture and governance model apply
 at every tier.
 
+**Every tier is configurable in every dimension.** The solution is
+designed for GSI and VAR implementation, and its sizing methodology
+(§08) treats persistent storage, KV-cache pool, GPU count, host
+servers, semantic memory, and indexed memory as independent knobs,
+each set by its own measured demand variable. A small team with
+long-running projects buys retention and corpus volume; a large team
+with demanding projects buys KV cache and GPUs; neither buys the
+other's shape. Memory elements are swappable by customer preference
+under the conformance profile, so customers buy only what they need.
+The approach is described in full; §11's validation programme turns
+its planning bands into measured reference configurations.
+
 ---
 
 ## 5. Document roadmap
@@ -161,7 +173,7 @@ at every tier.
 | [05 — Selection: data/memory plane](docs/05-selection-data-plane.md) | WEKA worked example weighed against VAST Data and DDN; AIC backend status |
 | [06 — Selection: semantic memory](docs/06-selection-semantic-memory.md) | Engraphis worked example; attribution as the load-bearing criterion |
 | [07 — Selection: indexed memory tree](docs/07-selection-memory-tree.md) | Obsidian worked example with named alternatives |
-| [08 — Sizing and deployment tiers](docs/08-sizing-and-tiers.md) | Workload-based sizing; published minimums; agent-share sizing model; resource profile by layer; model-storage reservation and GPU sizing methodology; growth path |
+| [08 — Sizing and deployment tiers](docs/08-sizing-and-tiers.md) | Sizing methodology (every tier configurable); workload-based sizing; published minimums; agent-share sizing model; resource profile by layer; model-storage reservation and GPU sizing methodology; growth path |
 | [09 — Enterprise delta](docs/09-enterprise-delta.md) | Identity, tenancy, audit, retention, and keys at enterprise scale |
 | [10 — Observability](docs/10-observability.md) | Elements that exist, the layer that does not, and candidate seams |
 | [11 — Validation plan](docs/11-validation-plan.md) | Validation programme, conformance profile, vendor questions |

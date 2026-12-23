@@ -149,7 +149,7 @@ filesystem because they must remain inspectable without one.
 
 **Redundancy comes from the namespace, not from a tree server.**
 The text lives on the redundant data plane; the index service runs
-paired across EPYC hosts (§08 section 5) and can be rebuilt from
+paired across EPYC hosts (§08 section 6) and can be rebuilt from
 text after any failure. No single host owns a project's tree, and
 the failure of every index host still leaves the record readable —
 the inspectable layer degrades to files, never to absence.

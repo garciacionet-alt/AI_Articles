@@ -195,7 +195,7 @@ sole agent-facing surface.
 
 **The service is shared across redundant servers.** Each project
 shard runs active/passive across paired EPYC hosts (§03 section 2,
-§08 section 5): one writer at a time, the standby holding rebuildable
+§08 section 6): one writer at a time, the standby holding rebuildable
 index cache and write-ahead state, the MCP endpoint failing over
 between them. No single host owns a project's claims; a host failure
 moves the endpoint and costs an index reload, not the memory. Where

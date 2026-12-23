@@ -188,7 +188,7 @@ against them in chapters 05–07.
   maximum usable capacity for file shares at the published server
   floors and at scale-out, with protection overhead shown — and
   allocates that capacity across the layers that consume it:
-  workspace shares (§08 section 4), the semantic database (sized by
+  workspace shares (§08 section 5), the semantic database (sized by
   claim count, vector dimension, and governance overhead), and the
   KV-cache pool (sized by bytes per token, unique cached tokens, and
   retention). Vendor-documented bounds and illustrative arithmetic are

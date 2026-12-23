@@ -89,7 +89,7 @@ versions are cited per deployment. Model weights are a governed
 library on the namespace with a resident-set cache on each inference
 host, and GPU count is sized from measured session demand —
 concurrency, tokens per second, latency SLOs — by the methodology in
-§08 section 6. Answers REQ-INF-01.
+§08 section 7. Answers REQ-INF-01.
 
 ---
 
@@ -129,7 +129,7 @@ exception: embedding generation during bulk corpus ingestion is
 accelerator-shaped work, and the embedding service may borrow Instinct
 capacity as a scheduled batch tenant (§08) — borrowing, not residency,
 so inference keeps priority and the memory services keep their own hosts.
-Host sizing by tier is in §08 section 5.
+Host sizing by tier is in §08 section 6.
 
 ### How agents reach Layers 1 and 2 — MCP for claims, filesystem for text
 
@@ -164,7 +164,7 @@ same paired pattern, since a lost index is a rebuild, not a loss.
 Failover is therefore an endpoint moving between hosts, measured in
 an index reload, not a recovery operation; and a host failure degrades
 one shard's write path briefly rather than taking a project's memory
-with it. Sizing and pairing by tier are in §08 section 5.
+with it. Sizing and pairing by tier are in §08 section 6.
 
 > **Worth knowing:** the asymmetry is the security model. An agent
 > with filesystem access to the tree can read everything its project

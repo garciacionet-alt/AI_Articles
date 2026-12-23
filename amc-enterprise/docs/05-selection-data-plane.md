@@ -6,7 +6,7 @@
 inference KV-cache layer, departmental data lake, RAG corpus store, and host
 for governed agent memory (Layers 2–4 of §03) — plus a fifth, quieter
 role: authoritative model library, from which inference hosts load
-weights over the hot door (§08 section 6). We value, in order:
+weights over the hot door (§08 section 7). We value, in order:
 
 1. **Single-namespace multi-protocol access** — POSIX, SMB, NFS, and S3
    addressing the same data without copies (REQ-ACC-01).
