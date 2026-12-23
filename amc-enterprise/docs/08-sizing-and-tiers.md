@@ -224,7 +224,93 @@ this architecture.
 
 ---
 
-## 4. Growth path
+## 4. Workspace-layer sizing: agent shares
+
+**Agent shares are the part of the corpus that grows while nobody is
+watching.** Every registered agent accumulates working files, artifacts,
+and logs whether or not anyone promotes them, so the workspace layer
+needs its own sizing model (REQ-SIZ-03) rather than a line inside
+"corpus size." The model has five terms:
+
+```
+durable workspace = Σ over agent classes (agents × home-share quota)
+                  + project shares
+                  + snapshot retention (daily churn × retention days)
+                  + headroom
+scratch pool      = concurrent sessions × scratch per session   (ephemeral)
+```
+
+- **Per-agent home share** is working set plus retained artifacts plus
+  retained logs. It is a quota by agent class, not a measurement of what
+  agents happen to have written: the quota is the sizing commitment, and
+  soft-warning telemetry (§03) is how a deployment learns a class quota
+  is wrong before agents start failing writes.
+- **Project shares** scale with active projects and their artifact
+  volume, and are usually the largest single term once humans join the
+  shares.
+- **Snapshot retention** costs roughly daily churn multiplied by
+  retention days, as an upper bound when changed blocks are unique each
+  day; a share churning 2% of its volume daily under 14-day retention
+  carries about 28% snapshot overhead. Retention is therefore a capacity
+  decision with a price tag, stated in days and percent, not "snapshots
+  on."
+- **Scratch** is sized by concurrency, not population: concurrent
+  sessions times scratch per session, with a time-to-live doing the
+  garbage collection. It is excluded from snapshots and tiering (§03),
+  so it buys performance, not retention.
+- **Growth and churn** enter twice: agent population growth adds home
+  shares linearly, and churn sets both snapshot cost and tiering rate —
+  cold artifacts moving to object storage (§05) are what keep the flash
+  tier sized to the working set rather than the archive.
+
+Quota tiers by agent class, as a starting policy *[proposed]*:
+
+| Agent class | Home-share quota | Scratch per session | Snapshot retention |
+|---|---|---|---|
+| Interactive assistant | 10 GB | 5 GB | 7 days |
+| Research / coding agent | 50 GB | 20 GB | 14 days |
+| Batch / pipeline agent | 200 GB | 100 GB | 14 days |
+
+**Worked example, clearly illustrative** — the arithmetic is the
+deliverable, not the numbers, which a deployment replaces with its own
+agent census and measured churn:
+
+| Term | Workgroup | Departmental | Enterprise |
+|---|---|---|---|
+| Agents (interactive / research / batch) | 15 / 5 / 0 | 150 / 40 / 10 | 1,500 / 400 / 100 |
+| Home shares at quota | 0.4 TB | 5.5 TB | 55 TB |
+| Project shares | 0.5 TB | 5 TB | 50 TB |
+| Durable subtotal | 0.9 TB | 10.5 TB | 105 TB |
+| Snapshots (2% daily churn, 14 days ≈ +28%) | 0.3 TB | 2.9 TB | 29 TB |
+| Headroom (+30%) | 0.4 TB | 4.0 TB | 40 TB |
+| **Usable durable workspace** | **≈1.5 TB** | **≈17 TB** | **≈175 TB** |
+| Scratch pool (concurrent sessions × per-session) | 10 × 20 GB = 0.2 TB | 60 × 20 GB = 1.2 TB | 600 × 20 GB = 12 TB |
+
+Three readings matter. First, **the workspace layer is small next to a
+KV working set or a training corpus, and that is not a reason to leave
+it unsized** — it is the layer whose failure mode is a full namespace
+stopping every agent at once, which quotas (§03) convert into one agent
+stopping. Second, **snapshot retention is the swing term**: moving from
+7 to 30 days at 2% churn moves overhead from about 14% to about 60% of
+durable volume, a larger capacity decision than most quota-tier
+arguments. Third, **tiering changes which tier the capacity sits on,
+not whether it exists**: cold project artifacts and archived home shares
+of retired agents belong on object storage under the same namespace
+(§05), so flash is sized to active shares plus snapshot working set,
+and the table above is total usable workspace across tiers.
+
+> **Worth knowing:** these figures size capacity, not performance.
+> Protocol-services overhead — the 100 GB `.config_fs`, 14.9 GiB of RAM
+> per server, dedicated protocol cores — is carried in section 3, and
+> metadata-heavy agent workloads (many small files, frequent directory
+> scans) stress a data plane differently from the large-file traffic
+> storage benchmarks usually report. Performance sizing for share
+> workloads belongs to the validation programme (§11), measured with
+> agent-shaped file patterns, not extrapolated from throughput figures.
+
+---
+
+## 5. Growth path
 
 Land at the deployment tier the workload justifies; expand by adding nodes, hosts, or
 departments without changing the data model or governance invariants
@@ -239,7 +325,7 @@ conformance profile (§11) — a designed migration, not a re-platforming.
 
 ---
 
-## 5. Limits of the sizing guidance
+## 6. Limits of the sizing guidance
 
 Beyond the published minimums and overheads above, no capacities or
 performance figures are asserted here. Departmental sizing numbers must come from the

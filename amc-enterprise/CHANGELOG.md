@@ -13,7 +13,10 @@ architecture, data model, criteria-first selection chapters (WEKA, Engraphis,
 and Obsidian as worked examples), sizing and deployment tiers, enterprise
 delta, observability, validation plan and conformance profile, and open
 problems — with diagrams, architecture-level schemas, and references to
-public sources.
+public sources. Revised the same day to specify the workspace layer in
+full: agent file shares and protocol options (§03), shares as a
+data-plane selection criterion (§05), and a workspace-layer sizing model
+(§08), with requirements REQ-ACC-05…08 and REQ-SIZ-03 (§02).
 
 ### Open items
 

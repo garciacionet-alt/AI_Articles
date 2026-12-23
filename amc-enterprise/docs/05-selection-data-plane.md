@@ -138,7 +138,95 @@ on commons-level governance.
 
 ---
 
-## 3. Caveats, stated plainly
+## 3. Agent file shares as a selection criterion
+
+**The workspace layer is where a data plane earns or loses the commons
+daily.** KV-cache numbers are episodic; agent home shares, project
+shares, quotas, and snapshots (§03) are touched by every agent session
+and every human collaborator. Weighed on that workload, the criteria of
+section 1 sharpen into four share-specific questions: does one namespace
+serve the agent door (POSIX) and the human doors (SMB/NFS) and the
+pipeline door (S3) on the same data; are quotas and QoS enforceable per
+tenant, filesystem, or share; are snapshots and object tiering native;
+and what do cross-protocol locking and ACL semantics actually promise?
+
+**The worked example answers the first three well.** NeuralMesh serves
+POSIX, NFS, SMB, and S3 in a single namespace [1][2], so an agent's home
+share written over POSIX/RDMA is the same data a knowledge worker opens
+over SMB and a pipeline reads over S3 — no copy step in the promotion
+path. Capacity quotas and QoS caps are documented per tenant under
+native multi-tenancy *[vendor-documented]*
+([WEKA native multi-tenancy management](https://docs.weka.io/operation-guide/weka-native-multi-tenancy-management),
+retrieved 2026-12-23), with filesystem preferred QoS beside them
+(section 2) — the enforcement machinery REQ-ACC-07 needs, at tenant and
+filesystem grain. Local snapshots are included in the XPS and XCL core
+licenses, XCL adds local Snap-To-Object, and the DPO add-on adds tiering
+and local/remote Snap-To-Object *[vendor-documented]* (licensing
+overview, section 2; [14]) — so snapshot retention and cold tiering of
+share contents are licensed features of the worked example, not a second
+product. Object tiering extends the same namespace onto S3-compatible
+object storage rather than forking it *[vendor-documented]*
+([WEKA managing object stores](https://docs.weka.io/weka-filesystems-and-object-stores/managing-object-stores),
+retrieved 2026-12-23). On the fourth question the worked example is
+weaker, and section 4 states it plainly: SMB/NFS cross-protocol locking
+is documented as not honoured across doors, and POSIX versus SMB/AD ACL
+semantics differ. The architecture's one-writing-door contract (§03)
+exists because of that documented limit, not in ignorance of it.
+
+**VAST is credited with the strongest documented share semantics of the
+three.** DataStore serves the same data over NFS, SMB, and S3
+simultaneously — a file written over NFS is an object in the bucket —
+with a view exposing one path to several protocols at once
+*[vendor-documented]*
+([VAST DataStore overview](https://docs.vastdata.com/develop/docs/dev-datastore-overview),
+retrieved 2026-12-23) [5]. VAST claims distributed file locking across
+NFS, SMB, and S3 and one permission model enforced consistently across
+the three *[vendor-documented]*
+([VAST DataStore](https://www.vastdata.com/platform/datastore),
+retrieved 2026-12-23) — precisely the cross-protocol guarantees the
+worked example documents as absent, and a reader weighting share
+semantics first should weigh that heavily. Per-tenant quotas and QoS,
+per-view/per-user QoS caps across NFS/SMB/S3, and snapshots are likewise
+documented *[vendor-documented]*
+([VAST multi-tenancy considerations](https://docs.vastdata.com/docs/1-multi-tenancy-considerations);
+[VAST DataStore concepts](https://docs.vastdata.com/develop/docs/dev-datastore-concepts-index),
+retrieved 2026-12-23). Two qualifications stand: buckets with object
+locking or versioning are S3-only and cannot also be used over NFS or
+SMB *[vendor-documented]* (DataStore overview, above), so versioned
+artifact buckets leave the shared namespace; and VAST offers no native
+parallel POSIX door of the kind criterion 1 values for the agent side —
+its agent-facing path is NFS, including NFS over RDMA, where it is
+strong (section 5). The share-semantics lead is real; it is bought
+inside the closed platform criterion 3 weighs against.
+
+**DDN answers the share questions across its two-engine seam.** On the
+EXAScaler side, POSIX is native and NFS/SMB and S3 arrive as data
+services (NSDS and S3DS) exporting the filesystem *[vendor-documented]*
+([DDN EXAScaler support subscription](https://www.ddn.com/resources/brochures-and-datasheets/exascaler-sw-support-subscription/),
+retrieved 2026-12-23) [6], with per-tenant quota enforcement in its
+multi-tenancy offering *[vendor-documented]*
+([DDN multi-tenant AI factories](https://www.ddn.com/press-releases/ddn-accelerates-inference-and-lowers-cost-per-token-while-expanding-multi-tenant-training-for-ai-factories/),
+retrieved 2026-12-23). On the Infinia side, native POSIX and S3 with
+production-grade multi-tenancy and fine-grained access control are
+documented in 2.4 *[vendor-documented]* [7] — but the human SMB/NFS
+doors are not part of Infinia's documented protocol set in the public
+material reviewed, so a commons whose agents live on Infinia still
+needs EXAScaler, or another system, for its human shares. That is the
+seam of section 5 felt at share level: each engine answers some of the
+four questions, neither answers all four on one namespace.
+
+The share-level reading therefore matches the chapter's: WEKA's
+conjunction — one namespace, all four doors, quotas, snapshots, and
+tiering as licensed features, on open hardware, without a competing
+commons layer — is the fit against these criteria, with cross-protocol
+locking and ACL semantics as its documented weakness and VAST's
+documented strength. A deployment whose dominant risk is simultaneous
+cross-protocol writes, rather than composability, has a defensible
+selection in VAST on this criterion alone, and the text says so.
+
+---
+
+## 4. Caveats, stated plainly
 
 > **A note on this section.** The caveats below are part of the selection
 > argument, not footnotes to it — each one is a cost, a limit, or a
@@ -208,7 +296,7 @@ on commons-level governance.
 
 ---
 
-## 4. Alternatives, credited
+## 5. Alternatives, credited
 
 **VAST Data** is one of the vendors AMD names as supporting AIC's initial
 NFS-over-RDMA backend *[vendor-documented]* [12] — a named supporter of
@@ -272,7 +360,7 @@ scale.
 
 ---
 
-## 5. Conclusion, conditional
+## 6. Conclusion, conditional
 
 To our knowledge, WEKA is the only one of the three that is simultaneously
 single-namespace multi-protocol, software-defined on open hardware, and not

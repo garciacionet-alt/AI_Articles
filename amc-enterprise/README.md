@@ -81,6 +81,12 @@ for the people and applications that already speak those protocols; and an S3
 door for pipelines and programmatic access. Governance is the authority;
 protocol access controls are its enforcement.
 
+**Agent file shares.** Layer 3 gives every registered agent a durable,
+quota-bounded home share under its own identity — beside shared project
+shares and ephemeral scratch — snapshotted, tiered when cold, and reached
+through the same namespace's POSIX, SMB/NFS, and S3 doors, whose differing
+locking and ACL semantics are stated plainly (§03, §05, §08).
+
 **Promotion path.** Data objects mature across layers with provenance
 preserved at each step:
 
@@ -134,12 +140,12 @@ at every tier.
 | [00 — Positioning and method](docs/00-positioning.md) | What kind of document this is; criteria-first selection method; epistemic rules |
 | [01 — Problem and personas](docs/01-problem-and-personas.md) | The enterprise memory problem and the people the solution serves |
 | [02 — Requirements](docs/02-requirements.md) | Numbered, traceable requirements and explicit non-goals |
-| [03 — Architecture](docs/03-architecture.md) | Five service layers, fixed/swappable contract, three doors, promotion path |
+| [03 — Architecture](docs/03-architecture.md) | Five service layers, agent file shares and protocol options, fixed/swappable contract, three doors, promotion path |
 | [04 — Data model](docs/04-data-model.md) | Entities and relationships: agents, claims, provenance, policies, objects |
 | [05 — Selection: data/memory plane](docs/05-selection-data-plane.md) | WEKA worked example weighed against VAST Data and DDN; AIC backend status |
 | [06 — Selection: semantic memory](docs/06-selection-semantic-memory.md) | Engraphis worked example; attribution as the load-bearing criterion |
 | [07 — Selection: indexed memory tree](docs/07-selection-memory-tree.md) | Obsidian worked example with named alternatives |
-| [08 — Sizing and deployment tiers](docs/08-sizing-and-tiers.md) | Workload-based sizing; published minimums; growth path |
+| [08 — Sizing and deployment tiers](docs/08-sizing-and-tiers.md) | Workload-based sizing; published minimums; agent-share sizing model; growth path |
 | [09 — Enterprise delta](docs/09-enterprise-delta.md) | Identity, tenancy, audit, retention, and keys at enterprise scale |
 | [10 — Observability](docs/10-observability.md) | Elements that exist, the layer that does not, and candidate seams |
 | [11 — Validation plan](docs/11-validation-plan.md) | Validation programme, conformance profile, vendor questions |

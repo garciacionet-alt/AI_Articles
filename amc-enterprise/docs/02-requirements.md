@@ -77,6 +77,34 @@ against them in chapters 05–07.
   memory tree → governed claim → KV cache, with provenance preserved across
   promotions. *[proposed as a specified lifecycle]* *Entities:*
   DataObject, Promotion.
+- **REQ-ACC-05 — Agent file shares.** Every registered agent has a durable
+  home share of its own, distinct from shared project shares and from
+  ephemeral scratch space. An agent's working files, artifacts, and logs
+  have a governed place to live that survives sessions and hosts, rather
+  than accumulating on whichever machine ran the agent last. *[proposed]*
+  *Architecture:* agent file shares, §03. *Entities:* Agent, Workspace,
+  DataObject.
+- **REQ-ACC-06 — Share lifecycle bound to agent identity.** A home share is
+  provisioned when an agent is registered and archived — not silently
+  deleted — when the agent is retired, under retention policy
+  (REQ-ENT-03). Access is bound to the agent's own scoped identity
+  (REQ-ENT-01), never to a shared service account whose writes cannot be
+  attributed. *[proposed]* *Architecture:* §03, §09. *Entities:* Agent,
+  Workspace, Policy, AuditEvent.
+- **REQ-ACC-07 — Quotas, snapshots, and tiering on shares.** Agent and
+  project shares carry capacity quotas (with soft warning before hard
+  refusal), point-in-time snapshots under a stated retention schedule, and
+  a tiering path that moves cold artifacts to object storage without
+  changing their namespace address. One agent filling its share must not
+  starve its neighbours. *[proposed]* *Architecture:* §03, §05, §08.
+  *Entities:* Workspace, Policy, RetentionRule.
+- **REQ-ACC-08 — Protocol choice with stated semantics.** Each share class
+  names the protocol door(s) it is served through — POSIX over RDMA, NFS,
+  SMB, S3 — and the locking, ACL, and consistency semantics that door
+  actually provides. Simultaneous writes to one file through different
+  protocol doors are out of contract unless the data plane documents
+  cross-protocol locking for that combination. *[proposed]*
+  *Architecture:* §03, §05.
 
 ---
 
@@ -110,6 +138,11 @@ against them in chapters 05–07.
 - **REQ-SIZ-02 — Tiered deployment footprints.** The same commons software and data
   model deploy at workgroup (converged), departmental (dedicated), and
   enterprise (federated) footprints. *Architecture:* §08.
+- **REQ-SIZ-03 — Workspace-layer sizing model.** Agent-share capacity is
+  sized from agent count by class, per-agent working set and retained
+  artifacts/logs, project-share volume, snapshot retention cost driven by
+  churn, and scratch sized by concurrent sessions — with the arithmetic
+  shown, not a single capacity figure asserted. *Architecture:* §08.
 
 ---
 
