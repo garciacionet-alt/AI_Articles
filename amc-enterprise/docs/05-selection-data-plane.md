@@ -4,7 +4,9 @@
 
 **A departmental commons asks its data plane to play four roles at once:**
 inference KV-cache layer, departmental data lake, RAG corpus store, and host
-for governed agent memory (Layers 2–4 of §03). We value, in order:
+for governed agent memory (Layers 2–4 of §03) — plus a fifth, quieter
+role: authoritative model library, from which inference hosts load
+weights over the hot door (§08 section 6). We value, in order:
 
 1. **Single-namespace multi-protocol access** — POSIX, SMB, NFS, and S3
    addressing the same data without copies (REQ-ACC-01).
@@ -325,7 +327,7 @@ they are evidence, on AMD silicon, of exactly the Layer 4 path the
 worked example has yet to validate, and a reader weighting demonstrated
 AMD KV offload first has a defensible selection in VAST today.
 
-VAST also unifies the four roles more completely than WEKA: DataStore
+VAST also unifies these roles more completely than WEKA: DataStore
 serves NFS/SMB/S3, InsightEngine provides real-time RAG, a KV-cache service
 exists, and an agent runtime (AgentEngine) is on its roadmap
 *[vendor-documented]* [5]. The trade-off for this architecture is that VAST

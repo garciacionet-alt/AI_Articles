@@ -161,7 +161,7 @@ at every tier.
 | [05 — Selection: data/memory plane](docs/05-selection-data-plane.md) | WEKA worked example weighed against VAST Data and DDN; AIC backend status |
 | [06 — Selection: semantic memory](docs/06-selection-semantic-memory.md) | Engraphis worked example; attribution as the load-bearing criterion |
 | [07 — Selection: indexed memory tree](docs/07-selection-memory-tree.md) | Obsidian worked example with named alternatives |
-| [08 — Sizing and deployment tiers](docs/08-sizing-and-tiers.md) | Workload-based sizing; published minimums; agent-share sizing model; resource profile by layer; growth path |
+| [08 — Sizing and deployment tiers](docs/08-sizing-and-tiers.md) | Workload-based sizing; published minimums; agent-share sizing model; resource profile by layer; model-storage reservation and GPU sizing methodology; growth path |
 | [09 — Enterprise delta](docs/09-enterprise-delta.md) | Identity, tenancy, audit, retention, and keys at enterprise scale |
 | [10 — Observability](docs/10-observability.md) | Elements that exist, the layer that does not, and candidate seams |
 | [11 — Validation plan](docs/11-validation-plan.md) | Validation programme, conformance profile, vendor questions |

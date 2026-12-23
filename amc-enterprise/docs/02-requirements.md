@@ -193,6 +193,19 @@ against them in chapters 05–07.
   KV-cache pool (sized by bytes per token, unique cached tokens, and
   retention). Vendor-documented bounds and illustrative arithmetic are
   labelled as such and never blended. *Architecture:* §08.
+- **REQ-SIZ-05 — Model-storage reservation.** Sizing guidance reserves
+  storage for the model library — weights by model class and
+  quantization, versions retained for rollback, staging copies, and
+  embedding/rerank models — distinct from the resident set in HBM,
+  with placement stated (authoritative library on the namespace,
+  resident-set cache on inference-host NVMe). *Architecture:* §08.
+- **REQ-SIZ-06 — GPU sizing methodology.** Accelerator count is
+  derived from measured demand — peak concurrent decoding sessions,
+  tokens per second per session at a stated latency SLO, uncached
+  prefill volume and KV hit rate, context length, and model mix —
+  against per-GPU sustained throughput and HBM capacity, with
+  headroom and N+1 stated, not from headcount or peak FLOPS.
+  *Architecture:* §08.
 
 ---
 

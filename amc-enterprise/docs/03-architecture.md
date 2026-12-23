@@ -85,7 +85,11 @@ enterprise configuration (up to 16 Instinct MI350P; blueprint, no published
 bill of materials) is the closest departmental-scale AMD rack publicly
 described, and ROCm 10.2's compatibility matrix validates vLLM 0.32 and
 SGLang 0.5.21 (see §08 and references). Specific generations and software
-versions are cited per deployment. Answers REQ-INF-01.
+versions are cited per deployment. Model weights are a governed
+library on the namespace with a resident-set cache on each inference
+host, and GPU count is sized from measured session demand —
+concurrency, tokens per second, latency SLOs — by the methodology in
+§08 section 6. Answers REQ-INF-01.
 
 ---
 

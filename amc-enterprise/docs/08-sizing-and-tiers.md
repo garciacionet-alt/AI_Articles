@@ -648,7 +648,192 @@ context is expensive, and the bill of materials should say so.
 
 ---
 
-## 6. Growth path
+
+## 6. Model storage and GPU sizing: the inference bill of materials
+
+**Two reservations remain: the models themselves, and the accelerators
+that run them.** Neither is large next to the KV pool in capacity terms,
+but the GPU count is usually the largest line in the bill of materials,
+and it must be derived from measured demand — concurrent sessions,
+tokens per second, latency targets — not from headcount (REQ-SIZ-01,
+REQ-SIZ-05, REQ-SIZ-06).
+
+### Reserving storage for LLM models
+
+**Weights are arithmetic: parameters × bytes per parameter.**
+*[arithmetic]*
+
+| Model class | bf16 (2 B/param) | FP8 (1 B/param) | INT4 (0.5 B/param) |
+|---|---|---|---|
+| 8B | 16 GB | 8 GB | 4 GB |
+| 32B | 64 GB | 32 GB | 16 GB |
+| 70B | 140 GB | 70 GB | 35 GB |
+| 405B | 810 GB | 405 GB | ≈200 GB |
+
+Add 10–20% per model for tokenizer, configuration, adapters/LoRAs, and
+quantization scales *[proposed planning allowance]*. Embedding and
+reranking models are sub-billion to few-billion parameter and add
+single-digit gigabytes each.
+
+The reservation is not one copy of one model. It is a **library**,
+distinct from the **resident set** actually loaded in HBM:
+
+```
+model reservation = Σ over library models (weights × versions retained)
+                  + staging copy for the next version (rollback)
+                  + adapters, embedding/rerank models, evaluation sets
+```
+
+Versions are the multiplier: a department that keeps current +
+previous + candidate for every production model triples the naive
+figure, and should — rollback without a retained previous version is
+a re-download, not a rollback. Worked reservations *[illustrative]*:
+
+| Tier | Illustrative library | Reservation |
+|---|---|---|
+| Workgroup | 8B FP8 + 32B FP8 + embedding/rerank, 2 versions each | ≈0.1 TB; reserve **0.25 TB** |
+| Departmental | 70B (bf16 + FP8), 32B, 8B, 2–3 specialists, embedding/rerank, 2–3 versions each | ≈1–2 TB; reserve **2–4 TB** |
+| Enterprise | 10–20 models incl. 405B-class and large MoE, multiple quantizations, 3 versions each | ≈5–15 TB; reserve **10–20 TB** |
+
+Even the enterprise reservation is small against the floor cluster
+(section 5) — model storage, like the semantic database, rides along.
+What matters is placement. **The authoritative library lives on the
+WEKA namespace** *[proposed]*: governed like any other commons
+material, project-scoped where a fine-tune encodes project data,
+snapshotted, and promoted through staging → candidate → production
+with the same attribution discipline as claims. **Local NVMe on each
+inference host caches the resident set** it serves, sized at roughly
+2× its resident weights so a version swap does not evict the running
+model before the new one loads. Load time is weights ÷ read
+bandwidth: a 70 GB FP8 model is ~7 seconds at 10 GB/s from local
+NVMe or a healthy RDMA namespace read, ~70 seconds at 1 GB/s
+*[arithmetic]* — the difference between a rolling upgrade and a
+maintenance window, and the reason the library belongs on the hot
+door (§03), with cold versions tiered to object storage under the
+same namespace.
+
+### Sizing GPUs relative to the workgroup: demand first
+
+**GPU count is a demand calculation with three independent
+constraints — decode throughput, prefill throughput, and HBM
+capacity — and the largest of the three wins.** *[proposed
+methodology]*
+
+**Demand variables** (measure these; do not assume them):
+
+- **Concurrent sessions** at peak, and their duty cycle — an agent
+  thinking, waiting on tools, or waiting on a human is not decoding.
+- **Decode rate per session** the latency SLO requires: time per
+  output token (TPOT) of 50 ms means 20 tokens/second sustained per
+  actively decoding session; 25 ms means 40.
+- **Prefill volume**: new (uncached) input tokens per second, and
+  the time-to-first-token (TTFT) SLO. KV-cache hit rate (Layer 4)
+  divides this term — it is where the commons pays for itself in
+  GPUs not bought.
+- **Context length** distribution, which sets resident KV per
+  session (section 5 formula) and therefore HBM pressure.
+- **Model mix**: which model classes serve which session classes,
+  at which quantization. A router that sends routine work to an 8B
+  and hard work to a 70B changes the GPU count more than any
+  hardware choice.
+
+**Supply** is per-GPU sustained throughput at the SLO, not peak
+FLOPS. Decode is memory-bandwidth-bound: each decode step streams
+the weights (amortized across the batch) plus each session's KV.
+Vendor-documented HBM figures for the worked example: Instinct
+MI350P (PCIe) 144 GB HBM3E at up to 4 TB/s; MI350X/MI355X 288 GB
+HBM3E at 8 TB/s; MI455X 432 GB HBM4 at up to 23.3 TB/s
+*[vendor-documented]*
+([AMD Instinct MI350 series](https://www.amd.com/en/products/accelerators/instinct/mi350.html),
+[AMD Instinct MI400 series](https://www.amd.com/en/products/accelerators/instinct/mi400.html),
+retrieved 2026-12-23). Sustained aggregate decode throughput per GPU
+at departmental batch sizes and TPOT SLOs is a §11 measurement, not
+a datasheet number; planning bands *[illustrative, replace with
+measured]*: 8B FP8 ≈2,000–6,000 tok/s per GPU, 32B FP8
+≈800–2,500 tok/s, 70B FP8 ≈400–1,200 tok/s per GPU-equivalent
+(tensor-parallel across 2 GPUs for HBM headroom at long context).
+
+```
+GPUs (decode)  = peak concurrent decoding sessions × tok/s per session
+                 ÷ per-GPU sustained tok/s at SLO × headroom (1.5–2×)
+GPUs (prefill) = uncached input tok/s ÷ per-GPU prefill tok/s × headroom
+GPUs (HBM)     = (resident weights + resident KV + activations)
+                 ÷ usable HBM per GPU
+GPUs required  = max(decode, prefill, HBM), rounded to host/rack units, + N+1
+```
+
+Headroom covers peak-to-mean ratio, a host out of service, and
+ingestion-day borrowing (§08 section 5) — stated as a factor, not
+hidden in the throughput band.
+
+**Worked examples** *[illustrative; session counts match section 4]*:
+
+| Tier | Peak concurrent decoding | Demand | Illustrative GPU count |
+|---|---|---|---|
+| Workgroup | 10 sessions × 20 tok/s | 200 tok/s decode, mostly 8B/32B FP8 | **1–2 GPUs** (MI350P-class); HBM, not throughput, sets the floor — a 32B FP8 plus 10×32k KV (≈40 GiB, 8B-class KV) wants the 144 GB card |
+| Departmental | 60 sessions × 25 tok/s | 1,500 tok/s, mixed 32B/70B FP8 | **4–8 GPUs** (MI350X-class); fits the Helion enterprise configuration's up-to-16 MI350P envelope (section 3) with room for the embedding borrow |
+| Enterprise | 600 sessions × 25 tok/s | 15,000 tok/s, routed model mix | **32–72 GPUs**; one Helios-class rack (72× MI455X) is the ceiling unit, not the starting point |
+
+Three readings. First, **batching is the efficiency**: aggregate
+tok/s per GPU rises with concurrent sessions until TPOT SLO or HBM
+binds, so a workgroup of agents sharing GPUs is far cheaper per
+token than the same agents each pinned to a card — another reason
+the commons, not the seat, is the sizing unit. Second, **quantization
+is a capacity decision before it is a quality decision**: FP8 halves
+both weight storage and HBM pressure against bf16 and roughly
+doubles bandwidth-bound decode headroom; whether quality holds for
+the department's tasks is an evaluation question (§11), answered per
+model, not assumed. Third, **the KV pool and the GPU count trade
+against each other**: every point of prefix-cache hit rate removes
+prefill demand and TTFT pressure, so Layer 4 retention policy
+(section 5) belongs in the GPU business case, quantified as GPUs
+avoided at measured hit rates.
+
+**A note on NPUs.** Client and edge NPUs (laptop/SoC neural
+processors) are not rack inference accelerators and do not enter
+this calculation: their memory capacity and bandwidth are orders of
+magnitude below the HBM figures above, and they cannot hold
+departmental model classes at departmental context lengths. Where
+NPUs fit the architecture is at the edge of it — on-device
+embedding, classification, redaction, and small-model assistance on
+employee machines, feeding the commons rather than replacing its
+inference layer *[proposed]*. An integrator who sizes departmental
+inference in NPU TOPS is answering a different question.
+
+### The methodology, as a VAR/GSI runs it
+
+1. **Instrument first.** Two to four weeks of gateway logs: sessions,
+   concurrency histogram, input/output tokens, context lengths,
+   model mix, cache hit rate. No logs, no sizing — a pilot
+   workgroup generates them.
+2. **Set SLOs with the customer.** TTFT and TPOT targets per session
+   class; batch/latency-insensitive work (ingestion, evaluation)
+   separated from interactive work.
+3. **Choose model mix and quantization by evaluation**, on the
+   customer's tasks, before counting GPUs.
+4. **Measure per-GPU sustained throughput** at those SLOs on the
+   target stack (vLLM/SGLang on ROCm, §08 section 3) — or take §11
+   measured bands with their conditions stated.
+5. **Apply the three-constraint formula**, round to host/rack units,
+   add N+1 and stated headroom.
+6. **Reserve model storage and KV pool** from the tables above, per
+   project where governance requires.
+7. **Re-run quarterly** against actuals; GPU count follows measured
+   demand growth, and the commons' hit-rate improvement is credited
+   in the same review.
+
+> **Worth knowing:** every number in this section except the HBM
+> capacities is a planning band awaiting §11 measurement on the
+> worked-example stack. That is the honest state of departmental
+> inference sizing generally — per-GPU sustained throughput at a
+> stated SLO, on a stated model and quantization, is a measurement,
+> and any vendor or integrator figure quoted without those
+> conditions should be treated as marketing. The methodology is the
+> deliverable; the bands are placeholders with the arithmetic shown.
+
+---
+
+## 7. Growth path
 
 Land at the deployment tier the workload justifies; expand by adding nodes, hosts, or
 departments without changing the data model or governance invariants
@@ -663,7 +848,7 @@ conformance profile (§11) — a designed migration, not a re-platforming.
 
 ---
 
-## 7. Limits of the sizing guidance
+## 8. Limits of the sizing guidance
 
 Beyond the published minimums and overheads above, no capacities or
 performance figures are asserted here. Departmental sizing numbers must come from the
