@@ -1,8 +1,13 @@
 # Changelog
 
-## v0.1 — 2026-12-23
+**Version history and open items by disposition.** Each release states
+what it contains and what it deliberately leaves open.
 
-Initial publication of the AMC-Enterprise reference architecture: positioning
+---
+
+## 1. v0.1 — 2026-12-23
+
+**Initial publication** of the AMC-Enterprise reference architecture: positioning
 and method, problem and personas, numbered requirements, five-layer
 architecture, data model, criteria-first selection chapters (WEKA, Engraphis,
 and Obsidian as worked examples), sizing and deployment tiers, enterprise
@@ -12,7 +17,7 @@ public sources.
 
 ### Open items
 
-Stated here by disposition; each is treated in the section cited.
+**Stated here by disposition;** each is treated in the section cited.
 
 - **Vendor questions:** Pensando support for WEKA network spaces
   (§05, §08, §11); WEKA EPYC 6th-generation "Venice" host support

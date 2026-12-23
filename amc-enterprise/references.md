@@ -1,21 +1,34 @@
 # References
 
-Public sources for vendor and competitor claims.
-Vendor-documented claims are the vendors' own; citation is not verification.
-Claims that public sources do not support are not asserted; open items
-are recorded in the changelog by disposition.
+**Public sources for vendor and competitor claims.** Vendor-documented
+claims are the vendors' own; citation is not verification. Claims that
+public sources do not support are not asserted; open items are recorded
+in the changelog by disposition.
 
-## Citation convention
+> **A note on how to read these entries.** An undated vendor page is a
+> weaker source class than a dated one, and the entries say so where it
+> applies. Where public material is silent or contradictory, the
+> architecture text states the gap rather than resolving it by assertion.
 
-Each reference records three things: the URL; the page's own date where the
-page carries one; and our retrieval date. Vendor documentation pages
+---
+
+## 1. Citation convention
+
+**Each reference records three things:** the URL; the page's own date where the
+page carries one; and the retrieval date. Vendor documentation pages
 frequently carry no date. An undated vendor page is a **weaker source
 class**: it is flagged as such below and must not be the sole support for a
 claim that can move (product status, validation status, edition
 definitions). Where the page carries no date,
 the entry says so and is treated as undated — weaker class — until the date
 is verified from the page itself. The retrieval date lets a later reader
-tell whether a claim was fresh when we made it.
+tell whether a claim was fresh when it was made.
+
+---
+
+## 2. Sources
+
+**The sources, in citation order.**
 
 [1] WEKA, NeuralMesh reference architecture (multi-protocol: POSIX, NFS,
 SMB, S3; single namespace).
@@ -142,8 +155,8 @@ https://www.vastdata.com/blog/beyond-hbm-limits-accelerating-inference-with-vast
 Page date: not yet recorded — weaker class. Retrieved: 2026-12-23.
 
 [18] DDN — CORE unified data engine; Infinia platform guides (7-instance
-cloud minimums; internal-docs host as filed — public-facing URL wanted
-before publication); EXAScaler cloud.
+cloud minimums; internal-docs host — a public-facing URL is wanted
+for a future edition); EXAScaler cloud.
 https://www.ddn.com/press-releases/ddn-launches-ddn-core-the-unified-data-engine-powering-the-ai-factory-era/
 https://internal-docs.ddn.io/infinia/platforms/google-cloud-platform
 https://wiki.whamcloud.com/display/PUB/EXAScaler+Cloud
@@ -160,8 +173,8 @@ https://docs.langchain.com/langsmith/self-hosted
 https://docs.datadoghq.com/llm_observability/quickstart/terms/
 https://grafana.com/docs/tempo/latest/introduction/architecture/
 https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/
-Page date: none recorded (undated docs — weaker class; re-sample before
-publication, GenAI conventions are moving). Retrieved: 2026-12-23.
+Page date: none recorded (undated docs — weaker class; re-sample for a
+future edition, GenAI conventions are moving). Retrieved: 2026-12-23.
 
 [20] Engraphis — local-first inspectable memory; Apache-2.0 local core,
 bi-temporal history, scoped project knowledge, bounded cited recall.
@@ -201,7 +214,12 @@ https://docs.datadoghq.com/llm_observability/
 Page date: Arize docs updated 2026-12-22; others undated (weaker
 class). Retrieved: 2026-12-23.
 
-## Sources still needed
+---
+
+## 3. Sources still needed
+
+**Worth knowing:** the gaps below are stated plainly rather than papered
+over — each one bounds a claim the architecture does not yet make.
 
 - Exact MCP server file URL before naming any Engraphis conflict-review
   tool as an implemented surface (§06); conflicts.py cited for detection
