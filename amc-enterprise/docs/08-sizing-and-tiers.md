@@ -504,6 +504,31 @@ as policy — per project, like everything else in §03 section 4,
 since cached context inherits its project's restrictions
 (REQ-GOV-09).
 
+### Resource profile by layer: what actually consumes the cluster
+
+**Capacity is only half the allocation; the layers also differ by
+orders of magnitude in steady-state processing, and the same layer
+dominates both budgets.** *[proposed]*
+
+| Layer | Steady-state CPU / memory | What actually binds |
+|---|---|---|
+| File shares (SMB/CIFS, NFS, S3) | Low. The documented protocol overhead — 14.9 GiB of RAM per server and dedicated protocol cores (section 3) *[vendor-documented]* — is a fixed cost of running the protocol services, not a per-share cost; the marginal share costs metadata, not processing | Share count (1,024 SMB shares, section 5) and metadata operations: many small files, directory scans, ACL checks. Throughput-bound only if humans move large artifacts through the shares |
+| Indexed memory tree (Layer 2) | Low transaction. Text writes at human and agent authoring rates; search reads against a derived index | Index rebuild cost after bulk import — a batch job, scheduled, not steady-state load. The text is the truth and the index is rebuildable (§07), so the expensive operation is always deferrable |
+| Semantic memory (Layer 1) | Low steady-state: claim writes and scoped retrieval at agent decision rates, gigabytes of storage (above) | The exception is bulk corpus ingestion for RAG: embedding compute for every chunk plus write throughput into a single-writer store. That is a burst, and it is managed as one — scheduled, rate-limited, sharded by project (§06) — not provisioned as steady-state capacity |
+| KV-cache pool (Layer 4) | Dominant. The pool is the cluster's capacity consumer (above) and its bandwidth consumer: every cache hit or fill moves gigabytes of computed context over the RDMA fabric at NVMe bandwidth, GPU-direct where the stack supports it (§03, §05) | Fabric bandwidth, NVMe read/write bandwidth, and retention policy. This is the layer the hardware is bought for |
+
+> **Worth knowing:** the quiet layers are quiet in different ways.
+> Shares and the memory tree are bounded by counts and metadata;
+> semantic memory is quiet until someone ingests a corpus, at which
+> point the load is embedding compute first and storage second. None
+> of the three justifies sizing the cluster. All three ride along on
+> capacity and bandwidth provisioned for the KV pool — which is the
+> flexibility the worked example is selected for (§05): one namespace
+> whose budget is prioritized to computed context, with governed
+> memory and human file service carried at marginal cost. The
+> exception to plan for is ingestion day, and §11 should measure it
+> as a burst profile, not discover it as an outage.
+
 ---
 
 ## 6. Growth path
