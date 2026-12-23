@@ -96,8 +96,7 @@ vision incorporates. The layer boundary is stated in
 - [12 — Open problems](docs/12-open-problems.md): candidly unsolved items,
   observability first.
 - [References](references.md): public sources for vendor and competitor
-  claims. Claims awaiting source verification are marked `[VERIFY: …]` in
-  the text and collected in the changelog.
+  claims. Open items are collected in the changelog by disposition.
 
 Diagrams live in [`diagrams/`](diagrams/) as Mermaid sources; architecture-
 level entity and interface schemas live in [`schemas/`](schemas/).
@@ -120,5 +119,5 @@ level entity and interface schemas live in [`schemas/`](schemas/).
 
 ## License
 
-License decision pending; see [LICENSE](LICENSE). Until a license is
-recorded there, no reuse rights are granted by this draft.
+Documentation text is licensed CC BY 4.0; schemas and diagram sources
+Apache-2.0. See [LICENSE](LICENSE).
