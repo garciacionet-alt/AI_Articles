@@ -15,7 +15,7 @@ and supersession history, corrected by superseding rather than erasing,
 quarantined when they conflict, and rejected when they contain secrets.
 Worked example: **Engraphis** (see
 [06 — Selection: semantic memory](06-selection-semantic-memory.md)).
-Organized by project — namespace per project, or project attribution enforced at retrieval (section 4; REQ-ACC-10). Answers REQ-GOV-01…05.
+Organized by project — namespace per project, or project attribution enforced at retrieval (section 4; REQ-ACC-10). **Agents reach it through MCP tools, never by opening database files** (section 2). Answers REQ-GOV-01…05.
 
 ### Layer 2 — Indexed memory tree
 
@@ -24,7 +24,7 @@ Searchable, cross-linked, human- and machine-readable text. This is the
 it. Its index is derived and rebuildable; the text is the truth. Worked
 example: **Obsidian** (see
 [07 — Selection: indexed memory tree](07-selection-memory-tree.md)).
-Organized by project — vault or top-level tree per project, or policy-scoped within one tree (section 4; REQ-ACC-10). Answers REQ-ACC-02.
+Organized by project — vault or top-level tree per project, or policy-scoped within one tree (section 4; REQ-ACC-10). **Agents reach it on the filesystem, as plain text** (section 2). Answers REQ-ACC-02.
 
 The division of labor with Layer 1 is deliberate: memory-tree search finds
 *documents a human can read*; semantic retrieval finds *claims an agent can
@@ -106,6 +106,69 @@ Policy is defined once in the commons and enforced at every door; protocol
 ACLs are enforcement mechanisms, not the authority (REQ-GOV-06, REQ-ACC-01).
 Layer 1 may run on the same namespace but is a swappable layer, not a
 property of the storage.
+
+**Hosting placement: Layers 1 and 2 run on AMD EPYC CPU hosts in the
+fixed-core rack — not on GPU nodes, and not on the storage backends.**
+*[proposed]* The semantic database and the indexed-memory application are
+CPU-and-RAM services: vector search, lexical search, and claim governance
+are latency work, not accelerator work, and placing them on Instinct
+nodes would spend GPU capacity and GPU-node power on services that never
+touch a tensor core. Equally, they do not run on WEKA backend servers,
+whose cores and RAM are committed to the data plane and its protocol
+services (§08). The placement is therefore three host classes in one
+rack: EPYC compute hosts for Layers 1 and 2 (plus gateway, identity, and
+policy enforcement), Instinct hosts for Layer 5 inference, and WEKA
+backends for the namespace Layers 2, 3, and 4 share. Data lives on the
+WEKA namespace; the EPYC hosts carry working copies and derived indexes
+on local NVMe cache, rebuildable from the namespace. One deliberate
+exception: embedding generation during bulk corpus ingestion is
+accelerator-shaped work, and the embedding service may borrow Instinct
+capacity as a scheduled batch tenant (§08) — borrowing, not residency,
+so inference keeps priority and the memory services keep their own hosts.
+Host sizing by tier is in §08 section 5.
+
+### How agents reach Layers 1 and 2 — MCP for claims, filesystem for text
+
+**The two memory layers present two different faces to agents, and the
+difference is deliberate.** *[proposed]* Layer 1 is a governed service:
+the semantic database **publishes via MCP** (Model Context Protocol),
+and agents call tools — search, assert, supersede, resolve quarantine —
+rather than opening database files. Layer 2 is inspectable text: agents
+**access indexed memories on the filesystem**, through the same
+POSIX/SMB/NFS doors as every other file, reading and writing plain
+Markdown with wikilinks. No special API is required to read the tree,
+and no filesystem access is permitted to the claims store. Each layer
+is reached the way its governance model demands:
+
+| | Layer 1 — Semantic memory via MCP | Layer 2 — Indexed memory tree via filesystem |
+|---|---|---|
+| **Interface** | MCP tool calls: `search`, `assert`, `supersede`, quarantine resolution; structured arguments and results | Files: read, write, rename plain-text documents; wikilinks are text, search is an index over the files |
+| **Identity** | Authenticated agent identity stamped at the gateway on every call; attribution cannot be self-asserted | Filesystem identity under commons policy; writes attributed by share ACLs and audit, as in Layer 3 |
+| **Governance enforcement point** | Inside the service, before ranking: project scope, provenance, confidence, supersession, secret rejection, quarantine | At the namespace and in the promotion act: project-scoped vaults/exports, membership-derived ACLs; the text itself carries no enforcement |
+| **Failure modes** | Service unavailable means claims unavailable — failover to the redundant host (below); a malformed call is rejected, never partially written | Index unavailable means search degrades, text remains readable; a bad edit is a file version, recoverable by snapshot, visible to any reader |
+| **Why this face** | Claims must be believed, so every read and write passes the governance checkpoint | Documents must be inspectable, so nothing stands between a reader — human or agent — and the text |
+
+**Both services are shared across redundant servers; no single host
+owns a project's memory.** *[proposed]* Layer 1 runs per project shard
+as an active/passive pair (active/active read replicas where the
+worked example supports them): one writer host per shard at a time,
+a standby ready to take the MCP endpoint over, authoritative data on
+the namespace, local NVMe holding only rebuildable index cache and
+write-ahead state. Layer 2's text needs no failover at all — it lives
+on the redundant namespace — and its derived index service runs the
+same paired pattern, since a lost index is a rebuild, not a loss.
+Failover is therefore an endpoint moving between hosts, measured in
+an index reload, not a recovery operation; and a host failure degrades
+one shard's write path briefly rather than taking a project's memory
+with it. Sizing and pairing by tier are in §08 section 5.
+
+> **Worth knowing:** the asymmetry is the security model. An agent
+> with filesystem access to the tree can read everything its project
+> membership allows — that is the point of inspectable text. The same
+> agent has no filesystem path to the claims store at all: the only
+> door is MCP, where identity is stamped, scope is enforced before
+> ranking, and every assertion is audited. Governance that can be
+> bypassed by opening a file is not governance.
 
 ---
 
@@ -333,10 +396,14 @@ is in [04 — Data model](04-data-model.md).
 
 Architecture-level interfaces (schemas in [`../schemas/`](../schemas/)):
 
-- **Memory interface** — assert, supersede, quarantine-resolve, retrieve
-  claims, with authenticated identity on every call (REQ-GOV-01).
-- **Tree interface** — read/write/search cross-linked text; index rebuild
-  from text must always be possible (REQ-ACC-02).
+- **Memory interface** — published via MCP: search, assert, supersede,
+  and quarantine-resolve tools, with authenticated agent identity
+  stamped at the gateway on every call; agents never open database
+  files (REQ-GOV-01).
+- **Tree interface** — the filesystem itself: read/write cross-linked
+  plain text through the POSIX/SMB/NFS doors, search via derived
+  index; index rebuild from text must always be possible
+  (REQ-ACC-02).
 - **Workspace interface** — POSIX/SMB/NFS/S3 file access under commons
   policy (REQ-ACC-01/03).
 - **KV interface** — publish, lookup, evict, and invalidate shared

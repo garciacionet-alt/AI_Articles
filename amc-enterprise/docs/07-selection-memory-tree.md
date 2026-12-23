@@ -121,7 +121,42 @@ governed it has moved on — criterion 1 paying its way.
 
 ---
 
-## 5. Conclusion, conditional
+## 5. Access on the filesystem: plain text, no special API
+
+**Agents access indexed memories on the filesystem.** *[proposed]*
+The tree is plain-text documents with wikilinks on the shared
+namespace, reached through the same doors as Layer 3 shares —
+POSIX over RDMA inside the fabric for agents, SMB/NFS for the people
+collaborating on the same project (§03 sections 2–3). An agent reads
+a memory by opening a file, writes one by writing a file, and follows
+a wikilink by resolving a path. Search runs against the derived
+index, but the index is a convenience: with the index service down,
+every document remains readable, greppable, and diffable, because
+the text is the truth and the index is rebuildable (section 1).
+
+**No special API is required, and that is the design.** Any harness
+that can read files can use the tree; any human with share access can
+inspect exactly what agents read, byte for byte; any tool that
+understands Markdown and links participates without integration work.
+Governance for this layer therefore lives where filesystem governance
+lives — project-scoped vaults and membership-derived exports
+(section 4), snapshot recovery, and the governed promotion act that
+asserts tree material as Layer 1 claims (§03 section 6) — not in an
+API checkpoint. The contrast with Layer 1 is intentional and stated
+in §03 section 2: claims are reached through MCP because they must
+pass a governance checkpoint; documents are reached through the
+filesystem because they must remain inspectable without one.
+
+**Redundancy comes from the namespace, not from a tree server.**
+The text lives on the redundant data plane; the index service runs
+paired across EPYC hosts (§08 section 5) and can be rebuilt from
+text after any failure. No single host owns a project's tree, and
+the failure of every index host still leaves the record readable —
+the inspectable layer degrades to files, never to absence.
+
+---
+
+## 6. Conclusion, conditional
 
 Against these criteria Obsidian fits as the worked example because the AMC
 already operates it and the format properties are exactly the criteria. The

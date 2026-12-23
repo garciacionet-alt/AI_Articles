@@ -529,6 +529,123 @@ dominates both budgets.** *[proposed]*
 > exception to plan for is ingestion day, and §11 should measure it
 > as a burst profile, not discover it as an outage.
 
+### Host servers for Layers 1 and 2: EPYC compute, sized by index and concurrency
+
+**The semantic database and the indexed-memory application run on AMD
+EPYC CPU hosts in the fixed-core rack** (§03 section 2) *[proposed]* —
+separate from the WEKA backends, whose cores and RAM belong to the data
+plane, and separate from the Instinct GPU nodes, whose capacity belongs
+to inference. The question this subsection answers is how large those
+hosts must be. The short answer: small. Both layers are RAM-and-latency
+services whose working sets are gigabytes, in a rack whose other budgets
+are terabytes of KV pool and petabytes of namespace.
+
+**Layer 1 sizes on vector-index RAM first, query concurrency second.**
+The resident working set is the embedding index plus hot metadata:
+
+```
+index RAM ≈ claims × dimensions × bytes/dimension × ANN overhead (×1.3–1.5)
+          + hot text/metadata cache
+```
+
+At 1,024 dimensions in float32 (4,096 bytes per vector, as above):
+100,000 claims ≈ 0.4 GB of vectors, 1,000,000 ≈ 4 GB, 10,000,000
+≈ 40 GB — 0.5 / 6 / 60 GB with ANN overhead and hot cache
+*[illustrative arithmetic]*. Quantized vectors (int8 or binary with
+rescoring) cut this by 4× or more where recall permits; the float32
+figures are the conservative plan. Query concurrency is the second
+term: scoped retrieval (§03 section 4) searches a project's candidate
+set, not the whole corpus, so per-query cost stays in single-digit
+milliseconds of CPU at departmental scale, and vCPU sizing follows
+peak concurrent agent sessions (section 4) at roughly one vCPU per
+10–20 concurrent sessions for retrieval, plus headroom for claim
+writes, conflict detection, and audit. Write throughput is bounded by
+the single-writer-per-database property noted above: the scaling unit
+is the project shard, each with one writer host, not a bigger host.
+
+**Layer 2 sizes on index size and search concurrency, and both are
+small.** The tree's text is authoritative on the WEKA namespace; the
+host carries the derived search index and a text cache on local NVMe.
+Planning figures *[illustrative]*: a departmental tree of 500,000
+documents averaging 4 KB is 2 GB of text and roughly 0.6–1 GB of
+lexical index; even 5,000,000 documents is 20 GB of text with a
+single-digit-GB index. Search is human-and-agent authoring-rate work
+(resource profile, above); a handful of vCPUs serves departmental
+concurrency, and index rebuild after bulk import is a deferrable batch
+job that borrows cores, not a sizing term.
+
+**The embedding service is the one Layer 1/2 component that can want a
+GPU — during ingestion, not at steady state.** Steady-state embedding
+load is claim and document writes at authoring rates: trivially CPU
+work on the EPYC hosts. Bulk corpus ingestion inverts it: every chunk
+of a RAG corpus must be embedded once, and throughput is measured in
+tokens per second. Planning bands *[proposed; to be measured in §11 —
+no vendor figure is cited, because embedding throughput depends on
+model, sequence length, and batching more than on the host]*: a
+sub-billion-parameter embedding model sustains on the order of
+2,000–10,000 tokens/second batched on a modern EPYC socket, and
+20,000–100,000+ tokens/second on one Instinct GPU. The consequence in
+wall-clock terms: a 100-million-token corpus is roughly 3–14 hours of
+CPU embedding, or roughly 20–80 minutes borrowed on one GPU. That is
+why §03 places embedding as a scheduled batch tenant that may borrow
+Instinct capacity: ingestion day is planned against a borrowed GPU or
+an overnight CPU window, and neither justifies resident GPU capacity
+for Layers 1 and 2. Query-time embedding — one short text per
+retrieval — stays on CPU at every tier; its latency budget is
+milliseconds and its volume is the query rate.
+
+**HA is a pairing, not a cluster — the services are shared across
+redundant servers, and no single host owns a project's memory.**
+Each Layer 1 project shard and the Layer 2 index service run as an
+active/passive pair across two EPYC hosts (active/active read
+replicas where the worked example supports them), with the
+authoritative data on the WEKA namespace and local NVMe holding only
+rebuildable cache and write-ahead state. The MCP endpoint (§06
+section 5) and the tree index service (§07 section 5) fail over
+between pair members; the tree text itself needs no failover, living
+on the redundant namespace. Failover costs an index reload from
+local cache or namespace, measured in minutes at enterprise scale,
+not data loss — and the sizing table below is per pair member, so
+redundancy is already in the numbers, not an addition to them. At
+workgroup tier the pair may be two modest hosts or two virtual
+machines on shared EPYC hosts; the pairing is the requirement, the
+iron is not.
+
+Worked host sizing by tier *[proposed; illustrative, replace with
+measured claim/document census and §11 numbers]*:
+
+| Host role | Workgroup | Departmental | Enterprise |
+|---|---|---|---|
+| Assumed scale | 100k claims, 50k documents, 10 concurrent sessions | 1M claims, 500k documents, 60 concurrent sessions | 10M claims, 5M documents, 600 concurrent sessions |
+| Layer 1 semantic DB host (per HA pair member) | 4–8 vCPU, 32 GB RAM, 0.5 TB local NVMe cache | 16–32 vCPU, 64–128 GB RAM, 1–2 TB local NVMe cache | 32–64 vCPU, 256 GB RAM per shard host, 2–4 TB local NVMe cache; shard by project |
+| Layer 2 tree/index host (per HA pair member) | 2–4 vCPU, 16 GB RAM, 0.25 TB local NVMe cache | 8–16 vCPU, 32–64 GB RAM, 0.5–1 TB local NVMe cache | 16–32 vCPU, 128 GB RAM, 1–2 TB local NVMe cache |
+| Embedding service | CPU on Layer 1 host; overnight window for bulk ingest | CPU steady-state; borrow 1 Instinct GPU for ingestion days | Dedicated embedding queue; 1–2 Instinct GPUs borrowed or reserved during ingestion programmes |
+| Combined EPYC footprint | One HA pair of modest hosts (or VMs) carries Layers 1+2, gateway, and policy | One HA pair of mid-range EPYC hosts; headroom for ingest bursts | A small EPYC host pool (4–8 hosts) carrying sharded Layer 1, Layer 2, gateway, and policy |
+
+Three readings. First, **RAM is the Layer 1 sizing term and it is
+bought by the claim census, not by the department**: ten million
+governed claims fit their index in 60 GB, so a single 256 GB host
+carries an enterprise shard with the text cache resident — the
+constraint that forces sharding is write concurrency and blast radius,
+not memory. Second, **local NVMe on these hosts is cache, not
+storage**: authoritative claims, tree text, and shares live on the
+WEKA namespace under its protection scheme; host-local drives hold
+indexes, write-ahead logs, and rebuild scratch, and are sized for
+rebuild time, not retention. Third, **none of this competes with the
+KV budget**: the entire Layers 1+2 host pool at enterprise tier is a
+few EPYC servers beside a KV pool measured in hundreds of terabytes
+and an inference rack measured in GPUs. That asymmetry is the
+architecture working as intended — governance is cheap, computed
+context is expensive, and the bill of materials should say so.
+
+> **Worth knowing:** because these hosts are compute clients of the
+> namespace rather than WEKA backends, the backend constraints in
+> section 3 — Mellanox NICs for network spaces, the documented EPYC
+> Rome-through-Turin backend support list — do not bind them directly.
+> What binds them is client support: native POSIX client and protocol
+> access from current-generation EPYC hosts, which is a §11 validation
+> item, stated here so the distinction is not lost.
+
 ---
 
 ## 6. Growth path

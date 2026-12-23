@@ -96,6 +96,13 @@ including the SMB/CIFS exports people see, is bounded by project; and
 cross-project sharing is a governed, credited act rather than ambient
 readability (§03, §06, §07, §09).
 
+**Two faces for agents.** Semantic memory publishes via MCP — agents
+call search, assert, and supersede tools with identity stamped at the
+gateway, and never open database files — while indexed memories are
+accessed on the filesystem as plain text through the same doors as
+every other file. Both services run shared across redundant servers,
+so no single host owns a project's memory (§03, §06, §07).
+
 **Promotion path.** Data objects mature across layers with provenance
 preserved at each step:
 

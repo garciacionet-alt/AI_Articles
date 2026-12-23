@@ -175,7 +175,44 @@ intact — never a widening of the search scope.
 
 ---
 
-## 5. Conclusion, conditional
+## 5. Publication via MCP: agents call tools, never open files
+
+**The semantic database publishes via MCP for agents; there is no
+filesystem door to Layer 1.** *[proposed]* An agent searches, asserts,
+supersedes, and resolves quarantined conflicts by calling MCP tools
+exposed by the service — structured calls with structured results —
+and never by opening, attaching, or querying the database files
+directly. This is not an integration preference. The gateway stamps
+the agent's authenticated identity on every call (REQ-GOV-01), project
+scope is enforced inside the service before ranking (section 4),
+secret rejection and quarantine run at assertion time, and every act
+lands in the audit record. A file-level path around any of that —
+a copied database, a direct SQL session, a shared service account —
+would silently downgrade every invariant this layer exists to keep,
+so the architecture does not provide one: database files live on the
+namespace under service-only access, and the MCP endpoint is the
+sole agent-facing surface.
+
+**The service is shared across redundant servers.** Each project
+shard runs active/passive across paired EPYC hosts (§03 section 2,
+§08 section 5): one writer at a time, the standby holding rebuildable
+index cache and write-ahead state, the MCP endpoint failing over
+between them. No single host owns a project's claims; a host failure
+moves the endpoint and costs an index reload, not the memory. Where
+the worked example supports read replicas, search scales
+active/active while assertion stays single-writer per shard — the
+scaling unit remains the project, not the host.
+
+> **Worth knowing:** MCP publication is also what makes the layer
+> swappable (§03 section 5). A substitute semantic database must
+> present the same tool surface — search, assert, supersede,
+> quarantine resolution — under the same identity-stamping and
+> scope-enforcement contract. Agents bind to the tools and the
+> governance, not to a vendor's storage format.
+
+---
+
+## 6. Conclusion, conditional
 
 Against these criteria, with attribution weighted first, Engraphis fits
 because workgroup governance is its design center, not an added feature.
