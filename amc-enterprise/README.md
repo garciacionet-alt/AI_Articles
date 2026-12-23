@@ -1,123 +1,159 @@
 # AMC-Enterprise
 
-**A complete solution vision: a reference architecture for the enterprise Agent Memory Commons.**
+**A reference architecture for governed, shared agent memory in the enterprise.**
 
-> **Status: v0.1, published 2026-12-23.** This document set is a reference architecture
-> with a worked selection example. It is not a deployment report, not a
-> product announcement, and not a claim that the complete solution described
-> here has been implemented as described. Where a component runs today in the Agent Memory
-> Commons, the text says so; where a capability is vendor-documented, the text
-> says that; where something is proposed, the text says that too. See
-> [Positioning and method](docs/00-positioning.md) for the epistemic rules
-> that govern every claim in this repository.
+AMC-Enterprise is a complete solution vision for the enterprise Agent Memory
+Commons: five service layers — semantic memory, an indexed memory tree, a
+shared workspace, KV-cache sharing, and inference infrastructure — composed
+under one governance model of authenticated attribution, provenance,
+supersession, access control, and audit. It is a fork of the
+[Agent Memory Commons](https://github.com/garciacionet-alt/AI_Articles),
+extending a working shared-memory environment for agents and people to
+enterprise scale: many users, many agents, formal identity and audit, shared
+computed context, and inference inside the enterprise's own boundary.
 
-Author: Gary Garcia.
+## The problem
 
-## What this is
+Enterprises adopting AI agents accumulate a memory problem before they
+accumulate a model problem. Each agent, harness, and vendor tool keeps its own
+context, in its own format, under its own access rules. Knowledge asserted by
+one agent cannot be found, trusted, or reused by another; computed context is
+discarded and recomputed at full GPU cost; and no one can answer the questions
+an enterprise must answer about its own information: who asserted this, on
+what evidence, who may see it, what replaced it, and what must be forgotten.
 
-AMC-Enterprise is a complete solution vision, stated as a reference
-architecture: five service layers, governance invariants, identity and
-audit, an observability posture, and deployment sizing, composed as one
-system rather than assembled from parts after the fact. It is a fork of the
-**Agent Memory Commons (AMC)** ([garciacionet-alt/AI_Articles](https://github.com/garciacionet-alt/AI_Articles)) — related to and building on that work, but
-separate from it. The AMC is a shared memory environment in which multiple
-agents and people work against common services: a semantic memory, an
-indexed memory tree, and a shared filesystem/workspace *[runs today]*.
-AMC-Enterprise takes that commons as its ancestor and completes the vision
-for the enterprise: many users, many agents, formal identity and audit
-requirements, shared computed context, and inference infrastructure inside
-the enterprise's own boundary rather than in a hyperscale cloud.
+The result is duplicated work, inconsistent answers, ungoverned data exposure,
+and inference spend that grows with context length rather than with value.
+Point solutions address fragments — a vector store here, a cache tier there —
+but the enterprise needs the whole: memory that is shared, governed, and
+reusable across agents, sessions, and departments.
 
-Departmental is a deployment tier of this solution (§08), not its identity.
-The same complete architecture deploys at workgroup, departmental, and
-enterprise footprints; what changes across tiers is scale and tenancy, not
-what the solution is.
+## The solution
 
-The five service layers of the complete solution:
+AMC-Enterprise defines that whole as five service layers under a single
+governance model. Three layers operate today in the Agent Memory Commons; the
+architecture completes the vision with shared computed context and enterprise
+inference.
 
-1. **Layer 1 — Semantic memory** — vector search, light retrieval-augmented generation,
-   and the repository of record for objects that need attribution and
-   observability. Worked example: **Engraphis**.
-2. **Layer 2 — Indexed memory tree** — searchable, cross-linked, human- and
-   machine-readable text. Worked example: **Obsidian**.
-3. **Layer 3 — Shared filesystem / workspace** — project-organized repository for many
-   users.
-4. **Layer 4 — KV-cache sharing** — computed inference context as a shared asset.
-   Worked example: **AMD Infinity Context (AIC)** as the sharing mechanism,
-   over **WEKA** NeuralMesh with Augmented Memory Grid as the data plane
-   (see §05 for the current backend status, stated plainly).
-5. **Layer 5 — Inference infrastructure** — worked example: an **AMD** rack
-   (EPYC processors, Instinct accelerators, Pensando networking).
+| Layer | Function | Worked example |
+|---|---|---|
+| **1 — Semantic memory** | Governed claims with attribution, provenance, confidence, and supersession; vector search and light retrieval-augmented generation | Engraphis |
+| **2 — Indexed memory tree** | Searchable, cross-linked, human- and machine-readable text; the inspectable record | Obsidian |
+| **3 — Shared workspace** | Project-organized filesystem for many users and agents under access control | Multi-protocol namespace |
+| **4 — KV-cache sharing** | Computed inference context as a shared, reusable asset across hosts and sessions | AMD Infinity Context over WEKA |
+| **5 — Inference infrastructure** | Enterprise inference inside the customer's boundary | AMD EPYC + Instinct + Pensando |
 
-In the worked example, the AMD rack and WEKA are the fixed core — against
-the criteria in §05, and subject to the validation programme in §11; the
-combination is not claimed as already validated. The semantic
-database, indexed memory tree, agent harness, embedding model, and identity
-provider are swappable by design, subject to a conformance profile that
-preserves the commons' governance invariants: authenticated attribution,
-provenance, supersession, access control, and audit.
+Governance is not a sixth layer bolted on afterwards. Authenticated
+attribution, provenance, supersession instead of erasure, access control, and
+audit are invariants every layer must preserve — including cached KV, which
+inherits the classification of the material it was computed from and is
+invalidated when its source claims are superseded or revoked.
 
-**AIC makes shared context fast; AMC-Enterprise is the complete governed
-solution that makes shared context trustworthy and reusable** across agents,
-sessions, and departments. AMD Infinity Context is one mechanism within
-that solution — the Layer 4 KV-sharing mechanism in the worked example. It
-moves computed context between inference hosts and shares it. It does not
-govern that context, and does not claim to: attribution, provenance,
-supersession, access control, and audit are properties of the complete
-solution, in Layers 1–3 and the governance invariants. AMC-Enterprise is
-not an add-on to AIC and not a competitor to it; AIC is a component the
-vision incorporates. The layer boundary is stated in
-[00 — Positioning](docs/00-positioning.md).
+## Architecture at a glance
 
-## How to read this
+**Fixed core, swappable periphery.** In the worked example, the AMD rack and
+the WEKA data plane are the fixed core — selected against stated criteria
+(§05) and subject to the validation programme (§11). The semantic database,
+memory tree, agent harness, embedding model, and identity provider are
+swappable by design, provided a substitute meets the conformance profile
+(§11) and preserves the governance invariants. Customization at the swap
+points is where integrators differentiate; the invariants are where the
+architecture does not bend.
 
-- [00 — Positioning and method](docs/00-positioning.md): what kind of
-  document this is, and how technology selections are argued.
-- [01 — Problem and personas](docs/01-problem-and-personas.md)
-- [02 — Requirements](docs/02-requirements.md): numbered requirements and
-  non-goals.
-- [03 — Architecture](docs/03-architecture.md): the five service layers, the
-  fixed/swappable contract, and the data-object promotion path.
-- [04 — Data model](docs/04-data-model.md): entities and relationships.
-- [05 — Selection: data/memory plane](docs/05-selection-data-plane.md):
-  WEKA as worked example, weighed against DDN and VAST Data.
-- [06 — Selection: semantic memory](docs/06-selection-semantic-memory.md):
-  Engraphis as worked example, with named alternatives.
-- [07 — Selection: indexed memory tree](docs/07-selection-memory-tree.md):
-  Obsidian as worked example, with named alternatives.
-- [08 — Sizing and deployment tiers](docs/08-sizing-and-tiers.md): sizing by workload,
-  not headcount.
-- [09 — Enterprise delta](docs/09-enterprise-delta.md): identity, tenancy,
-  audit, retention, keys.
-- [10 — Observability](docs/10-observability.md): elements that exist, the
-  layer that does not, and candidate seams.
-- [11 — Validation plan](docs/11-validation-plan.md): proposed validation
-  program and conformance profile.
-- [12 — Open problems](docs/12-open-problems.md): candidly unsolved items,
-  observability first.
-- [References](references.md): public sources for vendor and competitor
-  claims. Open items are collected in the changelog by disposition.
+**One namespace, three doors.** Layers 2, 3, and 4 share a single data-plane
+namespace, reached through three access paths: a hot POSIX-over-RDMA door for
+agents, GPU servers, and KV traffic inside the inference fabric; SMB/NFS doors
+for the people and applications that already speak those protocols; and an S3
+door for pipelines and programmatic access. Governance is the authority;
+protocol access controls are its enforcement.
 
-Diagrams live in [`diagrams/`](diagrams/) as Mermaid sources; architecture-
-level entity and interface schemas live in [`schemas/`](schemas/).
+**Promotion path.** Data objects mature across layers with provenance
+preserved at each step:
 
-## Conventions
+```
+workspace document ──► memory-tree document ──► governed claim ──► KV cache
+     (Layer 3)              (Layer 2)              (Layer 1)        (Layer 4)
+```
 
-- **Epistemic labels.** *[runs today]* — operating in the Agent Memory
-  Commons. *[vendor-documented]* — claimed in a vendor's public material,
-  cited in [references.md](references.md). *[proposed]* — part of this
-  reference architecture, not known to exist as described.
-- **Conditional verbs.** Selections follow from stated criteria. A reader who
-  weights the criteria differently should reach a different selection; the
-  text tries to make that easy.
-- **Layers and tiers.** Service layers are the five functions (Layer 1
-  semantic memory through Layer 5 inference); deployment tiers are the
-  workgroup/departmental/enterprise footprints of §08. "Tiering" means
-  storage/cache tiering only.
-- **Alternatives are mentioned, not surveyed.** Each swappable layer names one
-  or two alternatives in a clause, as evidence that the swap point is real.
+Working material becomes inspectable record, inspectable record becomes
+attributed claim, and attributed claims become shared computed context — each
+transition governed, audited, and reversible by supersession.
+
+**The AIC boundary.** AMD Infinity Context (AIC) is the Layer 4 mechanism in
+the worked example. AIC makes shared context fast; AMC-Enterprise is the
+complete governed solution that makes shared context trustworthy and
+reusable. AIC moves computed context between inference hosts; it does not
+govern that context, and does not claim to. Attribution, provenance, access
+control, and audit belong to the solution around it. The current backend
+status — including which storage systems are named AIC backends today and
+which are announced — is stated plainly in §05.
+
+## Worked example
+
+The architecture is argued through a worked selection example: an AMD
+inference rack (EPYC processors, Instinct accelerators, Pensando networking)
+with WEKA NeuralMesh and Augmented Memory Grid as the data and memory plane,
+Engraphis as the semantic memory, and Obsidian as the memory tree. Each
+selection chapter states its criteria first, weighs named alternatives against
+them, credits competitors where they are stronger, and reaches conditional
+conclusions: a reader who weights the criteria differently should reach a
+different selection, and the text is written to make that possible.
+
+The combination is proposed, not claimed as validated. Completeness claims
+are conditional on the validation programme in §11, whose first milestone —
+WEKA as an AIC backend with governance hooks demonstrated — is concrete and
+bounded.
+
+Deployment is sized by workload, not headcount, across workgroup,
+departmental, and enterprise tiers (§08). Departmental is a footprint of the
+solution, not its identity; the same architecture and governance model apply
+at every tier.
+
+## Document roadmap
+
+| Document | Purpose |
+|---|---|
+| [00 — Positioning and method](docs/00-positioning.md) | What kind of document this is; criteria-first selection method; epistemic rules |
+| [01 — Problem and personas](docs/01-problem-and-personas.md) | The enterprise memory problem and the people the solution serves |
+| [02 — Requirements](docs/02-requirements.md) | Numbered, traceable requirements and explicit non-goals |
+| [03 — Architecture](docs/03-architecture.md) | Five service layers, fixed/swappable contract, three doors, promotion path |
+| [04 — Data model](docs/04-data-model.md) | Entities and relationships: agents, claims, provenance, policies, objects |
+| [05 — Selection: data/memory plane](docs/05-selection-data-plane.md) | WEKA worked example weighed against VAST Data and DDN; AIC backend status |
+| [06 — Selection: semantic memory](docs/06-selection-semantic-memory.md) | Engraphis worked example; attribution as the load-bearing criterion |
+| [07 — Selection: indexed memory tree](docs/07-selection-memory-tree.md) | Obsidian worked example with named alternatives |
+| [08 — Sizing and deployment tiers](docs/08-sizing-and-tiers.md) | Workload-based sizing; published minimums; growth path |
+| [09 — Enterprise delta](docs/09-enterprise-delta.md) | Identity, tenancy, audit, retention, and keys at enterprise scale |
+| [10 — Observability](docs/10-observability.md) | Elements that exist, the layer that does not, and candidate seams |
+| [11 — Validation plan](docs/11-validation-plan.md) | Validation programme, conformance profile, vendor questions |
+| [12 — Open problems](docs/12-open-problems.md) | Unsolved items stated plainly, observability first |
+| [Diagrams](diagrams/) | Mermaid sources: architecture and entity-relationship model |
+| [Schemas](schemas/) | Architecture-level entity and interface sketches |
+| [References](references.md) | Public sources for vendor and competitor claims, with retrieval dates |
+| [Changelog](CHANGELOG.md) | Version history and open items by disposition |
+
+## Method
+
+Every claim carries an epistemic label. *[runs today]* — operating in the
+Agent Memory Commons. *[vendor-documented]* — claimed in a vendor's public
+material and cited in the references. *[proposed]* — part of this reference
+architecture, not known to exist as described. Vendor and competitor claims
+are traceable to public sources with page and retrieval dates; where public
+material is contradictory or silent, the text says so rather than resolving
+the gap by assertion. Open problems are listed in §12, not smoothed over.
+
+## Status
+
+Version 0.1, published 2026-12-23. This is a reference architecture with a
+worked selection example — not a deployment report and not a product
+announcement.
+
+## Author
+
+Gary Garcia.
 
 ## License
 
-Documentation text is licensed CC BY 4.0; schemas and diagram sources
-Apache-2.0. See [LICENSE](LICENSE).
+Documentation text is licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); schemas and diagram
+sources under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0).
+See [LICENSE](LICENSE).

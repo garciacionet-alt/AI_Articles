@@ -101,7 +101,7 @@ and a soft priority band for interactive agent traffic over bulk ingest —
 not a substitute for commons-level attribution and audit (§03, §09).
 
 The tenant ceiling is contradicted within WEKA's own public material,
-and the contradiction stands unresolved in this draft. The documentation's
+and the contradiction stands unresolved in the public material. The documentation's
 maximums page states 256 tenants per cluster including the root tenant
 (255 user tenants plus root) and 256 network spaces
 *[vendor-documented]*
@@ -191,10 +191,10 @@ on commons-level governance.
 - **No interim NFS-over-RDMA path exists in documented WEKA NFS.**
   WEKA serves NFS, and AIC's shipping backend is NFS-over-RDMA [12], but
   WEKA's documented NFS mount requires `proto=tcp`; no NFS-over-RDMA
-  transport is documented in the public material surveyed
+  transport is documented in the public material reviewed
   *[vendor-documented negative, retrieved 2026-12-23]* [14]. The
   shipping AIC backend therefore cannot reach a WEKA namespace over
-  RDMA before the WekaFS backend arrives, and this draft does not
+  RDMA before the WekaFS backend arrives, and this architecture does not
   design on an undocumented transport. WekaFS-as-AIC-backend (§11) is
   the path, not an interim NFS mount.
 
@@ -203,8 +203,8 @@ on commons-level governance.
 **VAST Data** is one of the vendors AMD names as supporting AIC's initial
 NFS-over-RDMA backend *[vendor-documented]* [12] — a named supporter of
 the shipping path, and a genuine head start on the Layer 4 mechanism,
-credited as such. (Public material surveyed does not establish the
-stronger "launch partner" characterization, and this draft does not use
+credited as such. (Public material reviewed does not establish the
+stronger "launch partner" characterization, and this architecture does not use
 it.) Dell PowerScale, HPE, and NetApp hold the same named-supporter
 credit [12]; none is weighed in full here, because the criteria above,
 not backend incumbency, drive this chapter — but a deployment that must

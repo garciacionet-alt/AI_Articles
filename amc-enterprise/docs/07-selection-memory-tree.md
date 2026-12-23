@@ -52,7 +52,7 @@ replacing the client, not to the client itself.
   categorized observations, and a local SQLite index rebuildable from
   the files, exposed over MCP *[vendor-documented]* [11] — a natural
   substitute where MCP-native access is valued. It is AGPL-3.0 and
-  described by its project as air-gapped friendly *[vendor-documented]*
+  described by its project as suitable for air-gapped deployment *[vendor-documented]*
   [11]; the copyleft licence, not the format, is what an enterprise
   integrator must clear. It should not be confused with the MCP
   reference memory server (`@modelcontextprotocol/server-memory`),

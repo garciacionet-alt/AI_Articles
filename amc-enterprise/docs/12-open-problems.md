@@ -1,8 +1,9 @@
 # 12 — Open problems
 
-Standing section. Items here are candidly unsolved in this draft; listing
-them is part of the architecture's honesty, and several are invitations to
-partners and integrators.
+Items here are unsolved in this architecture. Listing them is part of
+the method: a reference architecture that conceals its open problems
+cannot be evaluated, and several of these are invitations to partners
+and integrators.
 
 ## 1. Observability layer
 
@@ -11,7 +12,7 @@ observability across harness, memory, KV-cache layer, and inference under one
 correlation identity — without leaking restricted content into telemetry —
 is unsolved here. Full treatment in
 [10 — Observability](10-observability.md). REQ-OBS-01/02 stand unmet by
-this draft.
+this architecture.
 
 ## 2. Confidence and validity semantics
 
@@ -46,7 +47,7 @@ invalidation is push (evict on supersession) or pull (version check on
 lookup), and what each costs in hit rate; what "invalidated" means for
 sessions mid-generation; and how invalidation is audited across hosts
 that never saw the source. No layer in the worked example solves this
-today *[proposed requirements; mechanics open]*. It is, candidly, the
+today *[proposed requirements; mechanics open]*. It is, plainly, the
 governance problem that decides whether shared context can be both fast
 and trustworthy.
 

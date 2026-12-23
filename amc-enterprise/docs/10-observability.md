@@ -1,6 +1,6 @@
 # 10 — Observability
 
-**This layer is not solved in this draft.** The AMC has elements of
+**This layer is not solved in this architecture.** The AMC has elements of
 observability and considers observability architecturally, but there is no
 actual observability layer, and this reference architecture does not invent
 one. What follows states the requirement, credits the elements that exist,
@@ -39,7 +39,7 @@ as having built it, and the distinction is load-bearing throughout.
   codebase.
 
 Elements are not a layer. Provenance records, routing and ledger records,
-and handoff files as a human-readable trace of work between agents are
+and work records as a human-readable trace of work between agents are
 elements *[commons-core]*; there is still no unified trace identity spanning
 a request from harness through memory retrieval to inference and back, no
 evaluation of retrieval or answer quality, and no alerting when an agent
@@ -174,5 +174,5 @@ it into a second system with its own retention and access rules. REQ-OBS-02
 requires telemetry to be governed to the standard of the material it
 describes. Solving this — redaction, classification inheritance for traces,
 evaluation without exposure, and attribution that survives delegated
-subagent execution (§09) — is the substance of the open problem, and this
-draft does not claim to have solved it.
+delegated-agent execution (§09) — is the substance of the open problem, and this
+architecture does not claim to have solved it.

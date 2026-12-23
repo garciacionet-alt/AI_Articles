@@ -15,12 +15,13 @@ not isolate a network.
 
 - *[commons-core]* — a design principle of the Agent Memory Commons that
   this architecture carries forward as a conformance requirement. It is
-  not, by itself, a claim about any deployment, and no "runs today" label
-  is used in this section: such a label requires a public source, which is
-  marked `[VERIFY: …]` where it is still owed.
+  not, by itself, a claim about any deployment; this section uses no
+  "runs today" label, reserving that label for capabilities with a public
+  source.
 - *[data-plane-native]* — a capability attributed to the storage data
-  plane in vendor material. Vendor-documented is not verified; precise
-  public citations are marked `[VERIFY: …]` where still owed.
+  plane in vendor material, cited in the references. Vendor-documented
+  is a statement about the vendor's public material, not independent
+  verification.
 - *[enterprise-delta: required]* — new architecture a departmental or
   enterprise deployment must add beyond the commons core.
 - *[open-problem]* — a known gap or trade-off requiring explicit
@@ -69,7 +70,7 @@ discharges the other.
 | Supersession, not erasure | Semantic memory | *[commons-core]* | Corrections supersede prior claims via validity windows or explicit retirement markers, never in-place overwrite (REQ-GOV-03). Conformance caveat: what survives supersession is the hash and provenance in the audit chain; superseded text is removed from active retrieval. A claim of "history preserved" that does not state which of those it means is underspecified. |
 | Door-unified audit | Commons governance | *[enterprise-delta: required]* | Reads, writes, promotions, supersessions, quarantine resolutions, and policy changes are audited across every protocol door (REQ-GOV-06), unified with claim-level provenance. |
 | Audit-log content policy | Dual-layer | *[open-problem]* | Operational metadata (model, tokens, latency, cost, tool calls) is logged comprehensively; raw prompt and retrieved content is excluded by default, because the log is itself an exfiltration surface (REQ-OBS-02). Enterprise compliance may demand content inspection. The default posture proposed here is metadata-only, with opt-in encrypted payload capture under separate access control; the trade-off must be decided as policy, not discovered in review. |
-| Delegated-subagent attribution | Gateway and mesh router | *[open-problem]* | Delegated execution must not bypass the attribution ledger. Where subagents reach inference by a path the gateway does not mediate, routing or router-side reporting must close the gap; a governed-claims layer whose audit misses the delegation path is not a governed-claims layer. |
+| Delegated-agent attribution | Gateway and mesh router | *[open-problem]* | Delegated execution must not bypass the attribution ledger. Where delegated agents reach inference by a path the gateway does not mediate, routing or router-side reporting must close the gap; a governed-claims layer whose audit misses the delegation path is not a governed-claims layer. |
 
 ## Retention, lifecycle, and legal hold
 

@@ -2,7 +2,6 @@
 
 Interface contracts implied by the requirements. Signatures are sketches:
 operations, identity requirements, and invariants — not wire protocols.
-Draft for review.
 
 ## Memory interface (Layer 1)
 
@@ -43,5 +42,5 @@ commons policy governs.
 
 OpenTelemetry-shaped traces with agent and memory-object identity attached
 (REQ-OBS-01), governed to the standard of the material described
-(REQ-OBS-02). **Not specified further in this draft** — see
+(REQ-OBS-02). **Not specified further in this architecture** — see
 [../docs/10-observability.md](../docs/10-observability.md).

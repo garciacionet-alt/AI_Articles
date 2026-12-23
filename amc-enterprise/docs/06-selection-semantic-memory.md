@@ -49,7 +49,7 @@ Public citation: [engraphis.com](https://engraphis.com) and
 [Coding-Dev-Tools/engraphis](https://github.com/Coding-Dev-Tools/engraphis)
 (Apache-2.0 local core, retrieved 2026-12-23) [20]. The public root
 documents scoped local memory, bi-temporal history instead of silent
-overwrite, and bounded cited recall; this draft cites the local core
+overwrite, and bounded cited recall; this architecture cites the local core
 only, and treats the hosted Team layer as a founding pilot, not a
 generally available surface. Secret-rejection and quarantine are implemented in the public local
 core and cited at file level *[implemented, main branch as of
@@ -121,8 +121,7 @@ principal.
   `<app_id>/<project_id>`, separating `users/<user_id>` from
   `agents/<agent_id>`, over derived SQLite/LanceDB indexes with no
   external database required *[vendor-documented]* [10]. Scoping is
-  therefore explicit — an earlier draft of this chapter understated it —
-  but the identifiers are caller-supplied, and consolidation is an
+  therefore explicit, but the identifiers are caller-supplied, and consolidation is an
   offline reflection process that soft-archives replaced entries
   (`deprecated_by`) rather than adjudicating conflict at write time
   *[vendor-documented]* [10]. It reappears in §07 as a memory-tree

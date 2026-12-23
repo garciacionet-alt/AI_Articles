@@ -261,6 +261,6 @@
         }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "Entity sketches for the reference architecture in docs/04-data-model.md. Architecture level only: not a wire format, not an implementation schema. Draft for review.",
+    "description": "Entity sketches for the reference architecture in docs/04-data-model.md. Architecture level only: not a wire format, not an implementation schema.",
     "title": "AMC-Enterprise entities (architecture level)"
 }

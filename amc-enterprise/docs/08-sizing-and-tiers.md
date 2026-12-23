@@ -76,13 +76,13 @@ Three readings of the table matter for tier design:
    large-scale GPU deployments *[vendor-documented]* (Axon overview,
    above). Any sizing story in which a workgroup converges storage onto
    its few inference hosts with Axon is contradicted by the vendor's own
-   minimum, and this draft does not tell it.
+   minimum, and this architecture does not propose it.
 2. **VAST publishes conditional minimums, not one canonical minimum.**
    DBox-HA, EBox, VoC, and per-compute-cluster CNode floors answer
    different configuration questions, and the sources do not fully agree
    with each other: the white paper equates the eight-instance VoC
    minimum with the EBox minimum, while VAST's EBox introduction states
-   an 11-unit minimum. This draft reports both, uses 11 for EBox, and
+   an 11-unit minimum. This architecture reports both, uses 11 for EBox, and
    treats the discrepancy as unresolved vendor documentation rather
    than silently picking the smaller number.
 3. **DDN's seven is a cloud floor.** The Infinia 7-instance production
@@ -126,9 +126,9 @@ role and not, by itself, the human SMB/NFS/S3 doors the complete
 solution requires. A workgroup that lands on Axon alone has bought a
 KV-cache and corpus tier, not a commons; pairing it with protocol
 services on the same namespace is a topology for §11 to validate, not a
-tier this draft asserts. Below 32 inference hosts, "converged" is not
-an available answer in the worked example, and integrators should not
-be sold one.
+tier this architecture asserts. Below 32 inference hosts, "converged" is
+not an available answer in the worked example, and integrators should
+not offer one.
 
 ### Departmental deployment tier — dedicated, tenanted, independently scaled
 
@@ -169,7 +169,7 @@ first systems shipping in the fourth quarter of 2026
 ([AMD Helion announcement](https://newsroom.amd.com/news/open-rack-blueprint-scale-agentic-ai/),
 2026-10-12, retrieved 2026-12-22). Helion is a blueprint, not a bill of
 materials: no published power envelope, cooling specification, or
-departmental BOM was found in the material surveyed, and this draft
+departmental BOM was found in public material, and this architecture
 does not invent one. AMD's Helios rack, at 72 GPUs, is a hyperscale and
 sovereign design and is not a departmental tier, whatever its merits at
 its own scale. The software floor for the tier is better defined than
@@ -211,7 +211,7 @@ stated as absence.
 multi-protocol namespace — licensing documentation establishes
 entitlements, not replication semantics]* Federation semantics — which claims replicate,
 under whose authority — are an open problem (§12), not a solved feature of
-this draft.
+this architecture.
 
 ## Growth path
 
@@ -226,7 +226,7 @@ a §11 validation question, not an assumed property. Because the periphery is sw
 a semantic database or memory tree that fits the larger scale, under the
 conformance profile (§11) — a designed migration, not a re-platforming.
 
-## What sizing guidance this draft does not give
+## Limits of the sizing guidance
 
 Beyond the published minimums and overheads above, no capacities or
 performance figures are asserted here. Departmental sizing numbers must come from the
@@ -234,7 +234,7 @@ validation programme (§11) measured against the workload variables above, not
 from extrapolating vendor headline figures — including the credited
 VAST lab multipliers in §05, which are evidence about a Layer 4 path,
 not a sizing table. No validated WEKA-plus-AMD departmental reference
-configuration was found in the public material surveyed: Helion is the
+configuration was found in the public material reviewed: Helion is the
 closest AMD rack design and is a blueprint without a BOM, WEKA on
 Instinct is WEKA-tested rather than AMD-validated (§05), and the
 Venice-host and Pensando network-space questions above are open.

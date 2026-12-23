@@ -80,8 +80,8 @@ valuable. The profile, not any single product, is the stable artifact.
 
 ## Questions for the worked example's vendors
 
-Precise questions this draft cannot answer from public material, posed for
-critique:
+Precise questions that public material does not answer, posed for
+the vendors concerned:
 
 - Protocol-services sizing in the workgroup (converged) deployment tier: node/CPU
   overhead for SMB/NFS at departmental file-share load?

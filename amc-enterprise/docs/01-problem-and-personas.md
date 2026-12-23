@@ -59,8 +59,8 @@ readable text (the indexed memory tree) rather than only embeddings.
 **Agent operator.** Runs agent fleets against the commons: registers agent
 identities, scopes their access, monitors what they write. Needs attribution
 and quarantine when an agent writes something conflicting or wrong, and
-observability into agent behavior — the layer this draft candidly does not
-solve (see [10 — Observability](10-observability.md)).
+observability into agent behavior — the layer this architecture does not
+claim to solve (see [10 — Observability](10-observability.md)).
 
 **Integrator / reseller engineer.** Deploys and customizes the architecture
 for an enterprise: selects swappable components, migrates existing shares and

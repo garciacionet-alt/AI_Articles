@@ -2,8 +2,8 @@
 
 Public sources for vendor and competitor claims.
 Vendor-documented claims are the vendors' own; citation is not verification.
-Items marked `[VERIFY: …]` in the text have no source yet and must gain one
-or be removed before publication.
+Claims that public sources do not support are not asserted; open items
+are recorded in the changelog by disposition.
 
 ## Citation convention
 
@@ -12,7 +12,7 @@ page carries one; and our retrieval date. Vendor documentation pages
 frequently carry no date. An undated vendor page is a **weaker source
 class**: it is flagged as such below and must not be the sole support for a
 claim that can move (product status, validation status, edition
-definitions). Where the page date has not yet been recorded in this draft,
+definitions). Where the page carries no date,
 the entry says so and is treated as undated — weaker class — until the date
 is verified from the page itself. The retrieval date lets a later reader
 tell whether a claim was fresh when we made it.

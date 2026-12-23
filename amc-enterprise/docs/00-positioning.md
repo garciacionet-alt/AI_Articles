@@ -45,9 +45,9 @@ lets a later reader tell whether a claim was fresh when we made it.
   not known to exist as described. The conformance profile, the validation
   program, and the observability layer are proposed.
 
-Claims that still need a public source are marked `[VERIFY: …]` inline. They
-are defects in this draft, collected so they can be closed by research
-rather than smoothed over by prose.
+Claims that cannot be supported from public sources are not asserted.
+Where public material is contradictory or silent, the text says so and
+the item is recorded as an open question rather than resolved by prose.
 
 ## Selection method
 
@@ -150,7 +150,7 @@ cold corpus to object storage).
   needed to cite it as ancestor.
 - It does not survey alternatives exhaustively. One or two named alternatives
   per swappable layer, in a clause each.
-- It does not solve observability. That gap is stated candidly in
+- It does not solve observability. That gap is stated plainly in
   [10 — Observability](10-observability.md) and heads
   [12 — Open problems](12-open-problems.md).
 - Enabling detail stays at architecture level: entities, interfaces,

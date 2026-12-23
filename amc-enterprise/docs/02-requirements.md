@@ -123,7 +123,7 @@ against them in chapters 05–07.
 - **REQ-OBS-01 — Agent observability.** Traces span harness, memory
   retrieval/write, KV-cache layer, and inference under one correlation identity,
   with agent and memory-object identity attached, exportable in
-  OpenTelemetry-shaped form. **Status: not solved in this draft** — see
+  OpenTelemetry-shaped form. **Status: not solved in this architecture** — see
   [10 — Observability](10-observability.md) and
   [12 — Open problems](12-open-problems.md).
 - **REQ-OBS-02 — Telemetry confidentiality.** Observability data must not
