@@ -1,0 +1,14 @@
+AMC-Enterprise — licensing
+
+Copyright 2026 Gary Garcia.
+
+Documentation text (README, docs/, references.md, CHANGELOG.md) is licensed
+under the Creative Commons Attribution 4.0 International License (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Schemas and diagram sources (schemas/, diagrams/) are licensed under the
+Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0
+
+You may share and adapt the documentation with attribution to Gary Garcia.
+Schemas and diagram sources may be used under Apache-2.0 terms.

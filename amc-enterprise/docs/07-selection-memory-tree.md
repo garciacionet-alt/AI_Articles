@@ -1,0 +1,96 @@
+# 07 — Selection: indexed memory tree
+
+## Criteria
+
+Layer 2 of the complete AMC-Enterprise solution (§00, §03): the
+inspectable text layer beneath the governed semantic memory of §06 and
+above the Layer 4 KV-cache mechanism, which shares computed context but
+supplies no readable record. This layer is where a person can audit what
+the commons holds without trusting any index.
+
+The indexed memory tree is the commons' inspectable layer (§03). We value,
+in order:
+
+1. **Human-readable text as the truth** — files a person can open, read,
+   edit, and diff without the commons running (REQ-ACC-02).
+2. **Cross-linking** — explicit links between notes that compound into a
+   navigable graph for people and agents alike.
+3. **Derived, rebuildable index** — search is a convenience over the text,
+   never the durable record. Deleting the index must lose nothing.
+4. **Plain-format portability** — the tree survives tool substitution; this
+   layer is swappable by design (REQ-MOD-01).
+
+## Worked example: Obsidian
+
+Obsidian is the memory tree in the Agent Memory Commons *[runs today]*: a
+vault of Markdown files with wikilinks, searchable and cross-linked,
+readable by people in the Obsidian client and by agents as plain text. It
+satisfies the criteria directly — Markdown is the truth, links are explicit
+in the text, and any index over the vault is derived.
+
+Two qualifications, stated plainly. Obsidian is a client and a format more
+than a service; this architecture names the service generically (indexed
+memory tree) with Obsidian as the worked example, parallel to Engraphis in
+§06. And a departmental deployment must supply what a personal vault does
+not: access control, concurrent-write discipline, and audit — provided here
+by the commons layers around the tree (single namespace, policy enforced
+once, §03/§09), not by the tree tool itself.
+Licensing does not obstruct that deployment: Obsidian is proprietary
+software, free for all purposes including commercial use, with optional
+paid Catalyst and Commercial licences; data is stored locally and is not
+sent to the vendor's server in ordinary use *[vendor-documented]*
+(Obsidian, License Overview, last updated 2025-02-20,
+https://obsidian.md/license, retrieved 2026-12-23). The enterprise
+question is therefore not licence cost but the closed client: the
+architecture's commitment is to the Markdown format, which survives
+replacing the client, not to the client itself.
+
+## Alternatives, mentioned
+
+- **Basic Memory** stores notes as Markdown files that are the source of
+  truth, with typed relations written as `- relation_type [[Target]]`,
+  categorized observations, and a local SQLite index rebuildable from
+  the files, exposed over MCP *[vendor-documented]* [11] — a natural
+  substitute where MCP-native access is valued. It is AGPL-3.0 and
+  described by its project as air-gapped friendly *[vendor-documented]*
+  [11]; the copyleft licence, not the format, is what an enterprise
+  integrator must clear. It should not be confused with the MCP
+  reference memory server (`@modelcontextprotocol/server-memory`),
+  whose source of truth is a single JSONL graph file rather than a text
+  tree and which therefore fails criterion 1 outright
+  *[vendor-documented]* [11].
+- **EverOS** keeps Markdown files as source of truth, partitioned by
+  `<app_id>/<project_id>` into `users/` and `agents/` scopes, with
+  derived SQLite/LanceDB indexes rebuildable from the Markdown and no
+  external database required; it is Apache License 2.0
+  *[vendor-documented]* [10]. Mentioned in §06 as well, because it spans
+  both layers, which an integrator may count as simplicity or as
+  coupling.
+- **OpenViking** organizes memory, resources, and skills as a tiered
+  Markdown filesystem under `viking://` URIs, with `.abstract.md` (L0)
+  and `.overview.md` (L1) summaries above full detail (L2)
+  *[vendor-documented]* [11], relevant where tiered context loading is
+  the priority. Its licensing is split: the server core is AGPL-3.0,
+  while the SDKs, CLI, and RAGFS components are Apache License 2.0
+  *[vendor-documented]* [11] — a distinction an integrator embedding
+  only the client components may find material.
+
+Primary sources for the licensing and format claims above, retrieved
+2026-12-23: Basic Memory README and note format
+(https://raw.githubusercontent.com/basicmachines-co/basic-memory/main/docs/NOTE-FORMAT.md);
+EverOS README and storage layout
+(https://raw.githubusercontent.com/evermind-ai/everos/main/docs/storage_layout.md);
+OpenViking README
+(https://raw.githubusercontent.com/volcengine/OpenViking/main/README.md);
+MCP reference memory server README
+(https://raw.githubusercontent.com/modelcontextprotocol/servers/main/src/memory/README.md).
+Repository `main` branches are undated and moving; the claims are
+stated as of retrieval.
+
+## Conclusion, conditional
+
+Against these criteria Obsidian fits as the worked example because the AMC
+already operates it and the format properties are exactly the criteria. The
+architecture's commitment is to the format properties — readable text,
+explicit links, derived index — not to the client. Any substitute meeting
+the conformance profile (§11) preserves the design.

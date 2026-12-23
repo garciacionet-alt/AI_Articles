@@ -1,0 +1,266 @@
+{
+    "$defs": {
+        "AuditEvent": {
+            "description": "Append-only, across all protocol doors (REQ-GOV-06).",
+            "properties": {
+                "action": {
+                    "enum": [
+                        "read",
+                        "write",
+                        "assert",
+                        "supersede",
+                        "quarantine",
+                        "resolve",
+                        "promote",
+                        "policy-change",
+                        "dispose"
+                    ]
+                },
+                "actor": {
+                    "$ref": "#/$defs/Identity"
+                },
+                "at": {
+                    "format": "date-time",
+                    "type": "string"
+                },
+                "door": {
+                    "enum": [
+                        "posix",
+                        "smb",
+                        "nfs",
+                        "s3",
+                        "api"
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "objectRef": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id",
+                "actor",
+                "action",
+                "at"
+            ],
+            "type": "object"
+        },
+        "Claim": {
+            "description": "Governed semantic-memory unit (REQ-GOV-02/03). Reference implementation: Engraphis.",
+            "properties": {
+                "asserter": {
+                    "$ref": "#/$defs/Identity"
+                },
+                "assertion": {
+                    "type": "string"
+                },
+                "classification": {
+                    "type": "string"
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/ProvenanceLink"
+                    },
+                    "type": "array"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "status": {
+                    "enum": [
+                        "active",
+                        "superseded",
+                        "quarantined",
+                        "disposed"
+                    ]
+                },
+                "subjectKey": {
+                    "type": "string"
+                },
+                "subspaceId": {
+                    "type": "string"
+                },
+                "supersedes": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                },
+                "validFrom": {
+                    "format": "date-time",
+                    "type": "string"
+                },
+                "validTo": {
+                    "format": "date-time",
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id",
+                "subjectKey",
+                "assertion",
+                "asserter",
+                "status"
+            ],
+            "type": "object"
+        },
+        "DataObject": {
+            "properties": {
+                "classification": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "subspaceId": {
+                    "type": "string"
+                },
+                "layerResidency": {
+                    "items": {
+                        "enum": [
+                            "workspace",
+                            "tree",
+                            "semantic",
+                            "kv"
+                        ]
+                    },
+                    "type": "array"
+                }
+            },
+            "required": [
+                "id",
+                "classification"
+            ],
+            "type": "object"
+        },
+        "Identity": {
+            "description": "Authenticated principal. Attribution resolves to an Identity, never a free-text string (REQ-GOV-01).",
+            "properties": {
+                "authorityLevel": {
+                    "type": "string"
+                },
+                "displayName": {
+                    "type": "string"
+                },
+                "harness": {
+                    "description": "Agents only.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "enum": [
+                        "person",
+                        "agent"
+                    ]
+                },
+                "scope": {
+                    "description": "Agents only: least-privilege scope.",
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id",
+                "kind"
+            ],
+            "type": "object"
+        },
+        "KVCacheEntry": {
+            "description": "Shared computed context. Classification inherited from sources (REQ-GOV-07).",
+            "properties": {
+                "classification": {
+                    "type": "string"
+                },
+                "contextFingerprint": {
+                    "type": "string"
+                },
+                "evictionPolicy": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "modelIdentity": {
+                    "type": "string"
+                },
+                "sources": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                }
+            },
+            "required": [
+                "id",
+                "modelIdentity",
+                "contextFingerprint",
+                "classification",
+                "sources"
+            ],
+            "type": "object"
+        },
+        "ProvenanceLink": {
+            "properties": {
+                "derivation": {
+                    "enum": [
+                        "asserted-from",
+                        "extracted-from",
+                        "summarized-from",
+                        "corrected-by"
+                    ]
+                },
+                "evidenceRef": {
+                    "description": "DataObject, TreeNode, conversation record, or external reference.",
+                    "type": "string"
+                }
+            },
+            "required": [
+                "evidenceRef",
+                "derivation"
+            ],
+            "type": "object"
+        },
+        "TreeNode": {
+            "description": "Indexed memory tree node. Text is authoritative; index is derived (REQ-ACC-02).",
+            "properties": {
+                "claimRefs": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "links": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array"
+                },
+                "subspaceId": {
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id",
+                "text"
+            ],
+            "type": "object"
+        }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Entity sketches for the reference architecture in docs/04-data-model.md. Architecture level only: not a wire format, not an implementation schema. Draft for review.",
+    "title": "AMC-Enterprise entities (architecture level)"
+}

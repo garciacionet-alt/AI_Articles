@@ -1,0 +1,38 @@
+%% AMC-Enterprise reference architecture — five service layers, fixed core, swappable periphery.
+%% Draft for review. Epistemic labels in docs/00-positioning.md.
+flowchart TB
+    subgraph clients["Clients"]
+        HARNESS["Agent harnesses<br/>(swappable)"]
+        PEOPLE["Knowledge workers<br/>Windows / Mac"]
+        APPS["Applications & pipelines"]
+    end
+
+    subgraph commons["Commons service layers"]
+        SEM["Layer 1 · Semantic memory<br/>governed claims<br/>worked example: Engraphis<br/>(swappable)"]
+        TREE["Layer 2 · Indexed memory tree<br/>cross-linked readable text<br/>worked example: Obsidian<br/>(swappable)"]
+        WS["Layer 3 · Shared workspace<br/>project repository"]
+        GW["Gateway: authenticated identity,<br/>policy, audit"]
+    end
+
+    subgraph core["Fixed core (worked example; subject to §11 validation)"]
+        KV["Layer 4 · KV-cache sharing<br/>WEKA Augmented Memory Grid"]
+        NS["WEKA NeuralMesh — one namespace<br/>POSIX/RDMA · SMB/NFS · S3"]
+        AMD["Layer 5 · Inference infrastructure<br/>AMD EPYC + Instinct + Pensando"]
+    end
+
+    OBS["Observability layer<br/>OPEN PROBLEM — see docs/10<br/>OTel-shaped traces to ISV candidates"]
+
+    HARNESS -->|"memory interface"| GW
+    GW --> SEM
+    HARNESS -->|"POSIX / RDMA (hot door)"| NS
+    PEOPLE -->|"SMB / NFS (human door)"| NS
+    APPS -->|"S3 (API door)"| NS
+    NS --- TREE
+    NS --- WS
+    NS --- KV
+    SEM -.->|"may run on namespace"| NS
+    KV <-->|"shared context"| AMD
+    HARNESS -->|"inference"| AMD
+    GW -.->|"traces (proposed)"| OBS
+    AMD -.-> OBS
+    NS -.-> OBS

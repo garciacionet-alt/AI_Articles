@@ -1,0 +1,50 @@
+%% AMC-Enterprise entity-relationship model — architecture level.
+%% See docs/04-data-model.md. Draft for review.
+erDiagram
+    PERSON ||--o{ CLAIM : asserts
+    AGENT ||--o{ CLAIM : asserts
+    PERSON }o--o{ ROLE : holds
+    AGENT }o--o{ ROLE : holds
+    SUBSPACE ||--o{ WORKSPACE : contains
+    SUBSPACE ||--o{ DATA_OBJECT : contains
+    SUBSPACE ||--o{ TREE_NODE : contains
+    SUBSPACE ||--o{ CLAIM : contains
+    POLICY ||--o{ SUBSPACE : governs
+    POLICY ||--o{ DATA_OBJECT : governs
+    POLICY ||--o{ CLAIM : governs
+    POLICY ||--o{ KV_CACHE_ENTRY : governs
+    WORKSPACE ||--o{ DATA_OBJECT : holds
+    CLAIM }o--o{ EVIDENCE : "rests on (ProvenanceLink)"
+    CLAIM ||--o{ SUPERSESSION : "superseded by"
+    CLAIM ||--o{ QUARANTINE_ITEM : "conflicts in"
+    DATA_OBJECT ||--o{ PROMOTION : "promoted via"
+    DATA_OBJECT ||--o{ DERIVATION : "derived into"
+    CLAIM ||--o{ DERIVATION : "derived into"
+    DERIVATION ||--o| KV_CACHE_ENTRY : materializes
+    TREE_NODE }o--o{ TREE_NODE : "cross-links"
+    TREE_NODE }o--o{ CLAIM : references
+    AUDIT_EVENT }o--|| PERSON : "actor (or Agent)"
+
+    CLAIM {
+        string subject_key
+        string assertion
+        float confidence
+        string status "active|superseded|quarantined|disposed"
+        datetime valid_from
+        datetime valid_to
+    }
+    AGENT {
+        string identity_ref
+        string harness
+        string scope
+        string authority_level
+    }
+    DATA_OBJECT {
+        string classification
+        string layer_residency "workspace|tree|semantic|kv"
+    }
+    KV_CACHE_ENTRY {
+        string model_identity
+        string context_fingerprint
+        string classification "inherited from sources"
+    }
