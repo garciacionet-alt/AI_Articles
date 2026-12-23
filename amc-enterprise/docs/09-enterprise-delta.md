@@ -11,7 +11,7 @@ who asserted them, and who may reuse them. Neither substitutes for the
 other: fabric isolation does not govern a claim, and claim provenance does
 not isolate a network.
 
-## Epistemic labels used here
+## 1. Epistemic labels used here
 
 - *[commons-core]* — a design principle of the Agent Memory Commons that
   this architecture carries forward as a conformance requirement. It is
@@ -27,7 +27,9 @@ not isolate a network.
 - *[open-problem]* — a known gap or trade-off requiring explicit
   enterprise policy, stated rather than smoothed over.
 
-## Identity, authentication, and scoping
+---
+
+## 2. Identity, authentication, and scoping
 
 | Capability class | Layer | Status | Requirement |
 |---|---|---|---|
@@ -45,7 +47,9 @@ retrieved 2026-12-23); enterprise
 SSO integration and scoped agent credentials as specified here are
 *[enterprise-delta: required]*.
 
-## Multi-tenancy and isolation
+---
+
+## 3. Multi-tenancy and isolation
 
 | Capability class | Layer | Status | Requirement |
 |---|---|---|---|
@@ -57,7 +61,9 @@ SSO integration and scoped agent credentials as specified here are
 The data plane's native multi-tenancy, where present, is an enforcement
 mechanism under commons policy, not a substitute for it.
 
-## Auditability, provenance, and observability
+---
+
+## 4. Auditability, provenance, and observability
 
 Audit answers "who asserted, who accessed, what changed"; observability
 (§10) answers "how is it behaving." The two are distinct, and neither
@@ -72,7 +78,9 @@ discharges the other.
 | Audit-log content policy | Dual-layer | *[open-problem]* | Operational metadata (model, tokens, latency, cost, tool calls) is logged comprehensively; raw prompt and retrieved content is excluded by default, because the log is itself an exfiltration surface (REQ-OBS-02). Enterprise compliance may demand content inspection. The default posture proposed here is metadata-only, with opt-in encrypted payload capture under separate access control; the trade-off must be decided as policy, not discovered in review. |
 | Delegated-agent attribution | Gateway and mesh router | *[open-problem]* | Delegated execution must not bypass the attribution ledger. Where delegated agents reach inference by a path the gateway does not mediate, routing or router-side reporting must close the gap; a governed-claims layer whose audit misses the delegation path is not a governed-claims layer. |
 
-## Retention, lifecycle, and legal hold
+---
+
+## 5. Retention, lifecycle, and legal hold
 
 | Capability class | Layer | Status | Requirement |
 |---|---|---|---|
@@ -80,7 +88,9 @@ discharges the other.
 | Configurable retention windows | Storage and commons | *[enterprise-delta: required]* | Retention is configurable by compliance tier, up to multi-year audit horizons, and applies uniformly to claims, tree, workspace, and derived artifacts including KV caches (REQ-ENT-03, REQ-GOV-07). Two stores with different retention clocks are an audit hazard; one policy must be authoritative. |
 | Legal hold and freezes | Commons governance | *[enterprise-delta: required]* | A hold immediately suspends purge cycles for designated tenants, agents, or subject keys, and must reach derived artifacts or it is theatre. Disposition under policy is the governed exception to supersession, executed and audited. |
 
-## Encryption and key management
+---
+
+## 6. Encryption and key management
 
 | Capability class | Layer | Status | Requirement |
 |---|---|---|---|
@@ -92,7 +102,9 @@ discharges the other.
 Telemetry and audit stores are encrypted and access-controlled to the
 standard of the material they describe (REQ-OBS-02).
 
-## Summary: what is native where, and what is the delta
+---
+
+## 7. Summary: what is native where, and what is the delta
 
 - **Native to the data plane** *[data-plane-native, cited above]*:
   multi-protocol unification over one namespace, network-space fabric

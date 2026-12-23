@@ -1,8 +1,8 @@
 # 01 — Problem and personas
 
-## Problem
+## 1. Problem
 
-An enterprise that adopts AI agents quickly accumulates a memory problem.
+**An enterprise that adopts AI agents quickly accumulates a memory problem.**
 Each agent, each harness, and each vendor tool keeps its own context: chat
 histories, vector stores, project folders, cached prompts. Knowledge that one
 agent establishes — a decision, a correction, a customer's constraint — is
@@ -44,7 +44,9 @@ not its scope. The document states the criteria by which each layer's
 worked example was selected, so the vision can be re-derived under
 different constraints rather than merely admired.
 
-## Personas
+---
+
+## 2. Personas
 
 **Commons administrator.** Owns the solution as a service, at whatever deployment tier: identity and
 tenancy configuration, retention policy, capacity and cost. Needs audit
@@ -76,9 +78,11 @@ governed-claims record in semantic memory, audit across protocol doors, and
 assurance that derived artifacts — including KV caches materialized from
 restricted material — inherit the restrictions of their sources.
 
-## Scope note
+---
 
-Personas are stated to discipline requirements, not as market research. A
+## 3. Scope note
+
+**Personas are stated to discipline requirements, not as market research.** A
 deployment that serves only some of these personas — a single workgroup, say,
 with no compliance reviewer — would reasonably weight the selection criteria
 in later chapters differently, and the text says where.

@@ -14,6 +14,8 @@ is unsolved here. Full treatment in
 [10 — Observability](10-observability.md). REQ-OBS-01/02 stand unmet by
 this architecture.
 
+---
+
 ## 2. Confidence and validity semantics
 
 Claims carry confidence and validity (§04), but their semantics — how
@@ -22,12 +24,16 @@ supersession, who may set them — are underspecified. Engraphis operates a
 working model in the AMC *[runs today]*; generalizing it into the
 conformance profile without overfitting to one implementation is open.
 
+---
+
 ## 3. Federation semantics
 
 The enterprise deployment tier (§08) federates departmental commons. Which claims
 replicate, under whose authority, with what conflict behavior when two
 departments' commons disagree — and how quarantine works across a
 federation boundary — is not specified.
+
+---
 
 ## 4. KV-cache governance mechanics, including invalidation semantics
 
@@ -51,6 +57,8 @@ today *[proposed requirements; mechanics open]*. It is, plainly, the
 governance problem that decides whether shared context can be both fast
 and trustworthy.
 
+---
+
 ## 5. Evaluation of memory quality
 
 Retrieval quality, claim accuracy, and agent answer quality against the
@@ -58,12 +66,16 @@ commons have no agreed evaluation harness here. Without one, "the commons
 is working" is an anecdote. Candidate observability ISVs (§10) supply
 pieces; the commons-level evaluation design is open.
 
+---
+
 ## 6. Migration from existing estates
 
-Departments arrive with file shares, wikis, and vector stores. Ingestion
+**Departments arrive with file shares, wikis, and vector stores.** Ingestion
 that preserves provenance and ACLs — rather than flattening everything into
 unattributed text — is specified as a requirement (REQ-GOV-02/06) but not
 as a procedure.
+
+---
 
 ## 7. Sizing numbers
 

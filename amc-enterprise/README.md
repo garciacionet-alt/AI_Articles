@@ -2,7 +2,7 @@
 
 **A reference architecture for governed, shared agent memory in the enterprise.**
 
-AMC-Enterprise is a complete solution vision for the enterprise Agent Memory
+**AMC-Enterprise is a complete solution vision** for the enterprise Agent Memory
 Commons: five service layers — semantic memory, an indexed memory tree, a
 shared workspace, KV-cache sharing, and inference infrastructure — composed
 under one governance model of authenticated attribution, provenance,
@@ -12,10 +12,20 @@ extending a working shared-memory environment for agents and people to
 enterprise scale: many users, many agents, formal identity and audit, shared
 computed context, and inference inside the enterprise's own boundary.
 
-## The problem
+> **A note on how to read the claims.** Every claim in this document set
+> carries an epistemic label — *[runs today]*, *[vendor-documented]*, or
+> *[proposed]* — so that what operates, what vendors document, and what this
+> architecture proposes are never blurred together. The distinction is
+> load-bearing: completeness claims are conditional on the validation
+> programme (§11), and open problems are listed plainly (§12), not smoothed
+> over. See §6 below and [00 — Positioning and method](docs/00-positioning.md).
 
-Enterprises adopting AI agents accumulate a memory problem before they
-accumulate a model problem. Each agent, harness, and vendor tool keeps its own
+---
+
+## 1. The problem
+
+**Enterprises adopting AI agents accumulate a memory problem before they
+accumulate a model problem.** Each agent, harness, and vendor tool keeps its own
 context, in its own format, under its own access rules. Knowledge asserted by
 one agent cannot be found, trusted, or reused by another; computed context is
 discarded and recomputed at full GPU cost; and no one can answer the questions
@@ -28,9 +38,11 @@ Point solutions address fragments — a vector store here, a cache tier there �
 but the enterprise needs the whole: memory that is shared, governed, and
 reusable across agents, sessions, and departments.
 
-## The solution
+---
 
-AMC-Enterprise defines that whole as five service layers under a single
+## 2. The solution
+
+**AMC-Enterprise defines that whole as five service layers** under a single
 governance model. Three layers operate today in the Agent Memory Commons; the
 architecture completes the vision with shared computed context and enterprise
 inference.
@@ -43,13 +55,15 @@ inference.
 | **4 — KV-cache sharing** | Computed inference context as a shared, reusable asset across hosts and sessions | AMD Infinity Context over WEKA |
 | **5 — Inference infrastructure** | Enterprise inference inside the customer's boundary | AMD EPYC + Instinct + Pensando |
 
-Governance is not a sixth layer bolted on afterwards. Authenticated
+**Governance is not a sixth layer bolted on afterwards.** Authenticated
 attribution, provenance, supersession instead of erasure, access control, and
 audit are invariants every layer must preserve — including cached KV, which
 inherits the classification of the material it was computed from and is
 invalidated when its source claims are superseded or revoked.
 
-## Architecture at a glance
+---
+
+## 3. Architecture at a glance
 
 **Fixed core, swappable periphery.** In the worked example, the AMD rack and
 the WEKA data plane are the fixed core — selected against stated criteria
@@ -88,9 +102,11 @@ control, and audit belong to the solution around it. The current backend
 status — including which storage systems are named AIC backends today and
 which are announced — is stated plainly in §05.
 
-## Worked example
+---
 
-The architecture is argued through a worked selection example: an AMD
+## 4. Worked example
+
+**The architecture is argued through a worked selection example:** an AMD
 inference rack (EPYC processors, Instinct accelerators, Pensando networking)
 with WEKA NeuralMesh and Augmented Memory Grid as the data and memory plane,
 Engraphis as the semantic memory, and Obsidian as the memory tree. Each
@@ -99,17 +115,19 @@ them, credits competitors where they are stronger, and reaches conditional
 conclusions: a reader who weights the criteria differently should reach a
 different selection, and the text is written to make that possible.
 
-The combination is proposed, not claimed as validated. Completeness claims
+**The combination is proposed, not claimed as validated.** Completeness claims
 are conditional on the validation programme in §11, whose first milestone —
 WEKA as an AIC backend with governance hooks demonstrated — is concrete and
 bounded.
 
-Deployment is sized by workload, not headcount, across workgroup,
+**Deployment is sized by workload, not headcount,** across workgroup,
 departmental, and enterprise tiers (§08). Departmental is a footprint of the
 solution, not its identity; the same architecture and governance model apply
 at every tier.
 
-## Document roadmap
+---
+
+## 5. Document roadmap
 
 | Document | Purpose |
 |---|---|
@@ -131,9 +149,11 @@ at every tier.
 | [References](references.md) | Public sources for vendor and competitor claims, with retrieval dates |
 | [Changelog](CHANGELOG.md) | Version history and open items by disposition |
 
-## Method
+---
 
-Every claim carries an epistemic label. *[runs today]* — operating in the
+## 6. Method
+
+**Every claim carries an epistemic label.** *[runs today]* — operating in the
 Agent Memory Commons. *[vendor-documented]* — claimed in a vendor's public
 material and cited in the references. *[proposed]* — part of this reference
 architecture, not known to exist as described. Vendor and competitor claims
@@ -141,19 +161,17 @@ are traceable to public sources with page and retrieval dates; where public
 material is contradictory or silent, the text says so rather than resolving
 the gap by assertion. Open problems are listed in §12, not smoothed over.
 
-## Status
+---
+
+## 7. Status, author, and license
 
 Version 0.1, published 2026-12-23. This is a reference architecture with a
 worked selection example — not a deployment report and not a product
 announcement.
 
-## Author
+**Author.** Gary Garcia.
 
-Gary Garcia.
-
-## License
-
-Documentation text is licensed under
+**License.** Documentation text is licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); schemas and diagram
 sources under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0).
 See [LICENSE](LICENSE).

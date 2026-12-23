@@ -1,6 +1,6 @@
 # 00 — Positioning and method
 
-## What kind of document this is
+## 1. What kind of document this is
 
 This is a **reference architecture with a worked selection example**, stating
 a complete solution vision: five service layers, governance invariants,
@@ -24,9 +24,11 @@ deployment tier of the solution (§08), not the solution itself; the vision
 is the whole system, deployable at workgroup, departmental, and enterprise
 footprints without changing what it is.
 
-## Epistemic rules
+---
 
-Three labels govern claims throughout:
+## 2. Epistemic rules
+
+**Three labels govern claims throughout:**
 
 - *[runs today]* — the thing operates in the Agent Memory Commons. This is
   the evidence base.
@@ -41,6 +43,10 @@ class, is flagged as such in the references, and should not be the sole
 support for a claim that can move — product status, validation status, and
 edition definitions are exactly the claims that move. The retrieval date
 lets a later reader tell whether a claim was fresh when we made it.
+
+> **Worth calling out:** vendor-documented is not the same as verified.
+> Where public material contradicts itself, this document says so and
+> plans against the conservative reading.
 - *[proposed]* — the element is part of this reference architecture and is
   not known to exist as described. The conformance profile, the validation
   program, and the observability layer are proposed.
@@ -49,9 +55,11 @@ Claims that cannot be supported from public sources are not asserted.
 Where public material is contradictory or silent, the text says so and
 the item is recorded as an open question rather than resolved by prose.
 
-## Selection method
+---
 
-Each layer is chosen by the same procedure:
+## 3. Selection method
+
+**Each layer is chosen by the same procedure:**
 
 1. State the criteria, in priority order, before naming candidates.
 2. Weigh candidates against the criteria, crediting competitors accurately —
@@ -80,9 +88,11 @@ the point, because this architecture is meant to be customized by the
 integrators and resellers who deploy it. Customization is where their margin
 lives; the swap points defined here are the customization surface.
 
-## Fixed core, swappable periphery
+---
 
-In the worked example, two elements are fixed: the AMD inference rack and
+## 4. Fixed core, swappable periphery
+
+**In the worked example, two elements are fixed:** the AMD inference rack and
 the WEKA data/memory plane. The architecture's completeness claims are made
 against the criteria in §05, and subject to the validation programme in
 §11 — they do not rest on the fixed core as though the combination were
@@ -101,7 +111,9 @@ downgrades the architecture. Defining that profile is, we believe, a
 contribution in itself: swap points are commonly asserted and rarely
 specified.
 
-## Relationship to AMD Infinity Context
+---
+
+## 5. Relationship to AMD Infinity Context
 
 AMD has announced **ROCm AMD Infinity Context (AIC)**, an open KV-cache
 storage tier for distributed inference on Instinct accelerators
@@ -134,7 +146,9 @@ via NFS-over-RDMA; WekaFS is named as "to follow" *[vendor-documented]*
 [12]. WEKA as an AIC backend is therefore a milestone of the validation
 programme in §11, not an existing fact this document may presume.
 
-## Terminology: layers and tiers
+---
+
+## 6. Terminology: layers and tiers
 
 Two axes, two words. **Service layers** are the five functions of §03 —
 Layer 1 semantic memory, Layer 2 indexed memory tree, Layer 3 shared
@@ -144,7 +158,9 @@ enterprise. "Tier" alone never means a service layer in this document;
 "tiering" is reserved for storage and cache tiering (for example, tiering
 cold corpus to object storage).
 
-## What this document does not do
+---
+
+## 7. What this document does not do
 
 - It does not describe the published AMC's current state beyond what is
   needed to cite it as ancestor.

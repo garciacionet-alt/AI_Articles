@@ -9,7 +9,7 @@ programme: against the criteria in §05, and subject to the validation
 programme in this chapter. Until it runs, the core is unvalidated as a
 combination and the document says so wherever completeness is asserted.
 
-## Conformance profile for swappable components
+## 1. Conformance profile for swappable components
 
 A substitute semantic database, memory tree, harness, embedding model, or
 identity provider conforms if it demonstrably preserves the governance
@@ -38,7 +38,9 @@ invariants (REQ-MOD-02). Minimum testable properties:
 - Re-embedding migration path that preserves claim identity and provenance;
   embeddings are derived artifacts under REQ-GOV-07.
 
-## Worked-example validation
+---
+
+## 2. Worked-example validation
 
 For the AMD + WEKA core, the program would establish, with published
 methodology:
@@ -70,7 +72,9 @@ methodology:
    completeness across doors, derived-artifact restriction inheritance
    including KV caches.
 
-## ISV validation
+---
+
+## 3. ISV validation
 
 Semantic-memory, memory-tree, and observability suppliers validate against
 the conformance profile and telemetry seam (§10), so an integrator can
@@ -78,7 +82,9 @@ substitute with evidence. Each validated component makes the reference
 architecture more deployable; each deployment makes validation more
 valuable. The profile, not any single product, is the stable artifact.
 
-## Questions for the worked example's vendors
+---
+
+## 4. Questions for the worked example's vendors
 
 Precise questions that public material does not answer, posed for
 the vendors concerned:

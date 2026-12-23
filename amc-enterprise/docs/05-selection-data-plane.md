@@ -1,8 +1,8 @@
 # 05 — Selection: data/memory plane
 
-## Criteria
+## 1. Criteria
 
-A departmental commons asks its data plane to play four roles at once:
+**A departmental commons asks its data plane to play four roles at once:**
 inference KV-cache layer, departmental data lake, RAG corpus store, and host
 for governed agent memory (Layers 2–4 of §03). We value, in order:
 
@@ -27,7 +27,9 @@ strong its cache numbers; conversely, a candidate that hosts all four
 roles but has no validated path to the Layer 4 mechanism carries that
 gap openly, as the worked example does below.
 
-## Worked example: WEKA NeuralMesh
+---
+
+## 2. Worked example: WEKA NeuralMesh
 
 Against these criteria, and subject to the validation programme in §11,
 WEKA NeuralMesh is an instructive fit
@@ -134,7 +136,13 @@ unvalidated until WEKA answers, and the bill of materials must either
 include Mellanox backend NICs or forgo network-space isolation and lean
 on commons-level governance.
 
-## Caveats, stated plainly
+---
+
+## 3. Caveats, stated plainly
+
+> **A note on this section.** The caveats below are part of the selection
+> argument, not footnotes to it — each one is a cost, a limit, or a
+> contradiction in the public record that a deployment must plan around.
 
 - **Protocol services have a published price.** Multi-protocol deployment
   requires a dedicated persistent configuration filesystem, conventionally
@@ -198,7 +206,9 @@ on commons-level governance.
   design on an undocumented transport. WekaFS-as-AIC-backend (§11) is
   the path, not an interim NFS mount.
 
-## Alternatives, credited
+---
+
+## 4. Alternatives, credited
 
 **VAST Data** is one of the vendors AMD names as supporting AIC's initial
 NFS-over-RDMA backend *[vendor-documented]* [12] — a named supporter of
@@ -260,7 +270,9 @@ depends on. For AI-factory training scale — a non-goal here
 and Infinia's published minimums (§08) are competitive at departmental
 scale.
 
-## Conclusion, conditional
+---
+
+## 5. Conclusion, conditional
 
 To our knowledge, WEKA is the only one of the three that is simultaneously
 single-namespace multi-protocol, software-defined on open hardware, and not

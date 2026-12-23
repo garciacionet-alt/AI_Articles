@@ -1,6 +1,6 @@
 # 07 — Selection: indexed memory tree
 
-## Criteria
+## 1. Criteria
 
 Layer 2 of the complete AMC-Enterprise solution (§00, §03): the
 inspectable text layer beneath the governed semantic memory of §06 and
@@ -20,9 +20,11 @@ in order:
 4. **Plain-format portability** — the tree survives tool substitution; this
    layer is swappable by design (REQ-MOD-01).
 
-## Worked example: Obsidian
+---
 
-Obsidian is the memory tree in the Agent Memory Commons *[runs today]*: a
+## 2. Worked example: Obsidian
+
+**Obsidian is the memory tree in the Agent Memory Commons *[runs today]*:** a
 vault of Markdown files with wikilinks, searchable and cross-linked,
 readable by people in the Obsidian client and by agents as plain text. It
 satisfies the criteria directly — Markdown is the truth, links are explicit
@@ -45,7 +47,9 @@ question is therefore not licence cost but the closed client: the
 architecture's commitment is to the Markdown format, which survives
 replacing the client, not to the client itself.
 
-## Alternatives, mentioned
+---
+
+## 3. Alternatives, mentioned
 
 - **Basic Memory** stores notes as Markdown files that are the source of
   truth, with typed relations written as `- relation_type [[Target]]`,
@@ -87,7 +91,9 @@ MCP reference memory server README
 Repository `main` branches are undated and moving; the claims are
 stated as of retrieval.
 
-## Conclusion, conditional
+---
+
+## 4. Conclusion, conditional
 
 Against these criteria Obsidian fits as the worked example because the AMC
 already operates it and the format properties are exactly the criteria. The

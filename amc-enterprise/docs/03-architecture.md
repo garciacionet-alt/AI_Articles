@@ -1,8 +1,8 @@
 # 03 — Architecture
 
-## Five service layers
+## 1. Five service layers
 
-The AMC shares three service layers between agents *[runs today]*. AMC-Enterprise
+**The AMC shares three service layers between agents *[runs today]*.** AMC-Enterprise
 adds Layers 4 and 5. Each layer has a distinct job; overlaps are
 addressed explicitly below.
 
@@ -85,7 +85,9 @@ described, and ROCm 10.2's compatibility matrix validates vLLM 0.32 and
 SGLang 0.5.21 (see §08 and references). Specific generations and software
 versions are cited per deployment. Answers REQ-INF-01.
 
-## One namespace, three doors
+---
+
+## 2. One namespace, three doors
 
 In the worked example, Layers 2, 3, and 4 live in one WEKA NeuralMesh
 namespace, addressed through three doors (see §05 for the selection
@@ -103,7 +105,9 @@ ACLs are enforcement mechanisms, not the authority (REQ-GOV-06, REQ-ACC-01).
 Layer 1 may run on the same namespace but is a swappable layer, not a
 property of the storage.
 
-## Fixed core, swappable periphery
+---
+
+## 3. Fixed core, swappable periphery
 
 Fixed in this worked example, against the criteria in §05 and subject to
 the validation programme in §11: the AMD rack and WEKA. The combination is
@@ -120,7 +124,9 @@ memory tree, is exercising designed flexibility — provided the substitute
 meets the profile. That proviso is the difference between modularity and
 drift.
 
-## Data-object promotion path *[proposed]*
+---
+
+## 4. Data-object promotion path *[proposed]*
 
 Data objects mature across layers, with provenance preserved at each step
 (REQ-ACC-04):
@@ -136,7 +142,9 @@ cache inherits its restrictions (REQ-GOV-07). Demotion and disposition
 follow retention policy (REQ-ENT-03). The entity model for this lifecycle
 is in [04 — Data model](04-data-model.md).
 
-## Interfaces
+---
+
+## 5. Interfaces
 
 Architecture-level interfaces (schemas in [`../schemas/`](../schemas/)):
 
@@ -154,6 +162,8 @@ Architecture-level interfaces (schemas in [`../schemas/`](../schemas/)):
 - **Telemetry interface** — OpenTelemetry-shaped traces with agent and
   memory-object identity (REQ-OBS-01; unsolved, see §10).
 
-## Diagram
+---
+
+## 6. Diagram
 
 See [`../diagrams/architecture.mmd`](../diagrams/architecture.mmd).

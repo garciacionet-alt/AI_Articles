@@ -1,8 +1,8 @@
 # 08 — Sizing and deployment tiers
 
-## Size by workload, not headcount
+## 1. Size by workload, not headcount
 
-"Departmental" invites sizing by seats, and seats are the wrong unit.
+**"Departmental" invites sizing by seats, and seats are the wrong unit.**
 Twenty people with a fleet of agents each, long contexts, and a shared
 corpus can generate more inference and memory traffic than two hundred
 people using a chatbot occasionally. The sizing variables are
@@ -30,12 +30,19 @@ page dated 2026-12-22, retrieved 2026-12-22). The workload variables
 above decide how far above the floor a deployment sits; §11 decides what
 performance it may claim there.
 
-## Published minimums, in their own units
+---
 
-The candidates' floors are stated in incommensurable units — servers,
+## 2. Published minimums, in their own units
+
+**The candidates' floors are stated in incommensurable units** — servers,
 storage boxes, cloud instances, compute nodes — and a table that ranks
 them by count alone would mislead. What can be compared is the shape of
 each floor: what must exist before the first departmental workload runs.
+
+> **Worth knowing before comparing counts:** a minimum is a floor, not a
+> recommendation — and the units differ (servers, storage boxes, cloud
+> instances, compute nodes). Compare the shape of each floor, not the
+> number.
 
 | Candidate / form | Published minimum | Conditions |
 |---|---|---|
@@ -92,7 +99,9 @@ Three readings of the table matter for tier design:
    the sources support, in DDN's favour or against it depending on the
    reader's agenda — either way, inaccurately.
 
-## Deployment tiers
+---
+
+## 3. Deployment tiers
 
 The same commons software and data model deploy at three footprints
 (REQ-SIZ-02). Deployment tiers differ in where the data plane runs and how tenancy is
@@ -213,7 +222,9 @@ entitlements, not replication semantics]* Federation semantics — which claims 
 under whose authority — are an open problem (§12), not a solved feature of
 this architecture.
 
-## Growth path
+---
+
+## 4. Growth path
 
 Land at the deployment tier the workload justifies; expand by adding nodes, hosts, or
 departments without changing the data model or governance invariants
@@ -226,7 +237,9 @@ a §11 validation question, not an assumed property. Because the periphery is sw
 a semantic database or memory tree that fits the larger scale, under the
 conformance profile (§11) — a designed migration, not a re-platforming.
 
-## Limits of the sizing guidance
+---
+
+## 5. Limits of the sizing guidance
 
 Beyond the published minimums and overheads above, no capacities or
 performance figures are asserted here. Departmental sizing numbers must come from the

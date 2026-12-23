@@ -6,7 +6,7 @@ entities involved (see [04 — Data model](04-data-model.md)). Requirements
 describe the commons, not any vendor's product; worked examples are selected
 against them in chapters 05–07.
 
-## Governance and memory
+## 1. Governance and memory
 
 - **REQ-GOV-01 — Authenticated attribution.** Every write to semantic memory
   is attributed to an authenticated agent or human identity, stamped by the
@@ -59,7 +59,9 @@ against them in chapters 05–07.
   *Architecture:* KV interface, §03; data model, §04. *Entities:*
   KVCacheEntry, Claim, DataObject, ProvenanceLink.
 
-## Access and sharing
+---
+
+## 2. Access and sharing
 
 - **REQ-ACC-01 — One namespace, multiple doors.** Agents/GPUs (POSIX over
   RDMA), people (SMB/NFS), and applications (S3) address the same data
@@ -76,7 +78,9 @@ against them in chapters 05–07.
   promotions. *[proposed as a specified lifecycle]* *Entities:*
   DataObject, Promotion.
 
-## Inference and context
+---
+
+## 3. Inference and context
 
 - **REQ-INF-01 — Departmental inference.** Inference runs inside the
   department's boundary on infrastructure the department controls.
@@ -90,7 +94,9 @@ against them in chapters 05–07.
   commons concurrently through specified interfaces; no harness owns the
   memory. *Architecture:* interfaces, §03; schemas/.
 
-## Modularity and sizing
+---
+
+## 4. Modularity and sizing
 
 - **REQ-MOD-01 — Swappable periphery.** Semantic database, indexed memory
   tree, harness, embedding model, and identity provider are substitutable
@@ -105,7 +111,9 @@ against them in chapters 05–07.
   model deploy at workgroup (converged), departmental (dedicated), and
   enterprise (federated) footprints. *Architecture:* §08.
 
-## Enterprise concerns
+---
+
+## 5. Enterprise concerns
 
 - **REQ-ENT-01 — SSO and scoped identity.** Human identity via the
   enterprise identity provider; agent identity scoped per agent with least
@@ -118,7 +126,9 @@ against them in chapters 05–07.
 - **REQ-ENT-04 — Encryption and keys.** Encryption in transit and at rest,
   with key management the enterprise controls. *Architecture:* §09.
 
-## Observability
+---
+
+## 6. Observability
 
 - **REQ-OBS-01 — Agent observability.** Traces span harness, memory
   retrieval/write, KV-cache layer, and inference under one correlation identity,
@@ -129,7 +139,9 @@ against them in chapters 05–07.
 - **REQ-OBS-02 — Telemetry confidentiality.** Observability data must not
   leak restricted content; telemetry is itself governed. *[proposed]*
 
-## Non-goals
+---
+
+## 7. Non-goals
 
 - **NG-01.** Not a hyperscale training platform. Training/checkpointing at
   AI-factory scale is out of scope; departmental inference and memory are

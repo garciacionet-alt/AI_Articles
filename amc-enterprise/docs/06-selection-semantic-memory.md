@@ -1,6 +1,6 @@
 # 06 — Selection: semantic memory
 
-## Criterion
+## 1. Criterion
 
 Layer 1 of the complete AMC-Enterprise solution (§00, §03): the governed
 semantic memory whose claims the upper layers reuse and whose
@@ -28,7 +28,9 @@ authenticates agent identity and stamps it before ingestion (§03, §09). A
 semantic database that records whatever identity string the writer supplies
 does not meet REQ-GOV-01, whatever its other strengths.
 
-## Worked example: Engraphis
+---
+
+## 2. Worked example: Engraphis
 
 Engraphis is the semantic memory in the Agent Memory Commons *[runs today]*,
 and it differentiates on the criterion weighted first here: it is designed
@@ -82,7 +84,9 @@ governed claims is held for resolution instead of winning by recency. In a
 multi-agent commons, last-write-wins is an authority model nobody chose;
 Engraphis refuses it by design.
 
-## Alternatives, mentioned
+---
+
+## 3. Alternatives, mentioned
 
 Each alternative is credited on the same criteria — attribution,
 provenance, and update semantics — rather than surveyed. All three are
@@ -137,7 +141,9 @@ EverOS README, LICENSE, and storage layout
 Repository `main` branches are undated and moving; the claims are
 stated as of retrieval.
 
-## Conclusion, conditional
+---
+
+## 4. Conclusion, conditional
 
 Against these criteria, with attribution weighted first, Engraphis fits
 because workgroup governance is its design center, not an added feature.

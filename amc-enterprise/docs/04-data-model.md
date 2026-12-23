@@ -6,7 +6,7 @@ implementation choices below the conformance profile. Machine-readable
 sketches are in [`../schemas/`](../schemas/); the diagram source is
 [`../diagrams/erd.mmd`](../diagrams/erd.mmd).
 
-## Entities
+## 1. Entities
 
 **Person** — a human user, authenticated via the enterprise identity
 provider (REQ-ENT-01). Attributes: identity reference, display name, roles.
@@ -76,7 +76,9 @@ protocol door (REQ-GOV-06).
 **Role** — a named bundle of permissions assignable to Persons and Agents
 within a subspace.
 
-## Relationships (summary)
+---
+
+## 2. Relationships (summary)
 
 - Person/Agent —asserts→ Claim; Claim —rests on→ Evidence (ProvenanceLink).
 - Claim —supersedes→ Claim (Supersession); Claim —conflicts with→
@@ -88,7 +90,9 @@ within a subspace.
 - KVCacheEntry —materialized from→ Claim/DataObject; inherits classification.
 - AuditEvent —records→ any of the above transitions, with actor identity.
 
-## Traceability
+---
+
+## 3. Traceability
 
 | Requirement | Entities |
 |---|---|
@@ -107,7 +111,9 @@ within a subspace.
 | REQ-ENT-01 identity | Person, Agent, Role |
 | REQ-ENT-03 retention | Policy, RetentionRule |
 
-## Notes
+---
+
+## 4. Notes
 
 - Engraphis, the worked example for Layer 1, implements the Claim/Evidence/
   Supersession/Quarantine core in the AMC today *[runs today]*; the entity

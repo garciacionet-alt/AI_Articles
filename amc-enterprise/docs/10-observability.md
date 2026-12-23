@@ -10,7 +10,7 @@ poses the design question precisely. It heads
 this layer; specifying the requirement and the gap honestly is not the same
 as having built it, and the distinction is load-bearing throughout.
 
-## Three things not to conflate
+## 1. Three things not to conflate
 
 - **Audit** — the governed record: who asserted, who accessed, what
   superseded what. Semantic memory's claim-level provenance is the
@@ -45,7 +45,9 @@ a request from harness through memory retrieval to inference and back, no
 evaluation of retrieval or answer quality, and no alerting when an agent
 begins writing garbage into the commons.
 
-## Requirement and seam
+---
+
+## 2. Requirement and seam
 
 REQ-OBS-01: traces span harness, semantic memory, memory tree, KV-cache
 layer, and inference under one correlation identity, with agent and
@@ -56,7 +58,9 @@ selected as a layer: none of them, on its own public documentation,
 supplies the memory-operation semantics a governed commons needs (see
 "The memory-span gap").
 
-## Candidate suppliers, as documented
+---
+
+## 3. Candidate suppliers, as documented
 
 All statements in this section are *[vendor-documented]* from the cited
 public pages, retrieved 2026-12-23. Vendor documentation is a weaker source
@@ -109,7 +113,9 @@ weights evaluation depth over footprint, or incumbent telemetry over
 boundary control, will order these differently; the architecture's
 requirement (REQ-OBS-01/02) is what any of them must be made to satisfy.
 
-## The memory-span gap
+---
+
+## 4. The memory-span gap
 
 A finding, stated with its scope. **None of the evaluated platforms, and
 not the upstream OpenTelemetry GenAI semantic conventions as sampled,
@@ -163,7 +169,9 @@ semantic conventions is an open question for the validation programme;
 custom `gen_ai.operation.name` values are permitted, but a value no
 backend renders distinctly buys little.
 
-## The design question
+---
+
+## 5. The design question
 
 How does a single correlation identity follow work across harness, semantic
 memory, memory tree, KV-cache layer, and inference — and how are memory
