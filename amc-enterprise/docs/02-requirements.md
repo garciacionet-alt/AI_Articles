@@ -105,6 +105,46 @@ against them in chapters 05–07.
   protocol doors are out of contract unless the data plane documents
   cross-protocol locking for that combination. *[proposed]*
   *Architecture:* §03, §05.
+- **REQ-ACC-09 — Project as the organizing unit.** The enterprise commons
+  serves employees, each of whom may operate one or more agents, and
+  employees participate in one or more projects. The project — not the
+  department alone, and not the individual agent — is the unit that
+  bounds shared memory: project membership (people and their agents)
+  determines who shares what. An employee's agents inherit the
+  employee's project memberships only as policy grants, never by
+  ambient possession of the employee's credentials. *[proposed]*
+  *Architecture:* §03 section 4. *Entities:* Person, Agent, Project,
+  Membership.
+- **REQ-ACC-10 — Project-scoped memory visibility.** Semantic memory
+  (Layer 1) and the indexed memory tree (Layer 2) are organized by
+  project — by configuration (a workspace, namespace, or vault per
+  project) or by policy (project attribution on every claim and tree
+  node, enforced at retrieval) — so that a project's memories are
+  visible to its members and not, by default, to anyone else.
+  Retrieval must enforce the scope before ranking, not filter after
+  it: a similarity search that can surface another project's claim
+  and then hide it has already leaked. *[proposed]* *Architecture:*
+  §03 section 4, §06, §07. *Entities:* Project, Claim, TreeNode,
+  Policy.
+- **REQ-ACC-11 — Cross-project sharing is explicit.** Memory moves
+  between projects only by a governed act — promotion, publication to
+  a shared subspace, or a policy grant naming source project, target
+  audience, and scope — recorded with attribution and auditable like
+  any other promotion (REQ-ACC-04). There is no ambient
+  enterprise-wide readability of project memory to opt out of; the
+  default is bounded, and sharing is the exception that must be
+  stated. *[proposed]* *Architecture:* §03 section 4. *Entities:*
+  Project, Promotion, Policy, AuditEvent.
+- **REQ-ACC-12 — Project-bounded share provisioning.** File-share
+  provisioning is bounded by project: each project receives its share
+  set (project share, commons inbox path, and the SMB/CIFS export
+  humans see) as one provisioned unit with its own quota, snapshot
+  schedule, and membership-derived access list, created when the
+  project is chartered and archived under retention policy when it
+  closes (REQ-ENT-03). Agent home shares remain per-agent
+  (REQ-ACC-05); what a project bounds is everything shared.
+  *[proposed]* *Architecture:* §03 sections 3–4, §08. *Entities:*
+  Project, Workspace, Policy, RetentionRule.
 
 ---
 
@@ -143,6 +183,16 @@ against them in chapters 05–07.
   artifacts/logs, project-share volume, snapshot retention cost driven by
   churn, and scratch sized by concurrent sessions — with the arithmetic
   shown, not a single capacity figure asserted. *Architecture:* §08.
+- **REQ-SIZ-04 — Storage bounds and layer allocation.** Sizing guidance
+  states the configurable bounds of the data plane — minimum and
+  maximum usable capacity for file shares at the published server
+  floors and at scale-out, with protection overhead shown — and
+  allocates that capacity across the layers that consume it:
+  workspace shares (§08 section 4), the semantic database (sized by
+  claim count, vector dimension, and governance overhead), and the
+  KV-cache pool (sized by bytes per token, unique cached tokens, and
+  retention). Vendor-documented bounds and illustrative arithmetic are
+  labelled as such and never blended. *Architecture:* §08.
 
 ---
 

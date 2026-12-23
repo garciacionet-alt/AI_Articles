@@ -93,7 +93,35 @@ stated as of retrieval.
 
 ---
 
-## 4. Conclusion, conditional
+## 4. Project scoping
+
+**The memory tree is organized by project the way the workspace layer
+is provisioned by project** (REQ-ACC-10/12): the pleasant default is
+that an employee opening the tree sees their projects, and each
+project's tree is the inspectable record of that project's work. By
+configuration, each project receives its own vault or top-level tree
+on the shared namespace, exported to members through the same
+membership-derived access list as its SMB/CIFS share (§03 section 4)
+— in the worked example, an Obsidian vault per project over Markdown
+files *[runs today as format; per-project vault provisioning is
+proposed]*. By policy, one tree carries project attribution in path
+and front-matter, and the commons layers around the tree (§03/§09)
+enforce membership on read, write, and search — necessary because the
+tree tool itself supplies no access control, as section 2 states.
+EverOS's `<app_id>/<project_id>` Markdown partition, separating
+`users/` from `agents/` scopes *[vendor-documented]* [10], is the
+alternative whose layout most directly anticipates this requirement.
+Cross-links between projects are governed references (REQ-ACC-11): a
+link may name another project's node, but following it requires
+membership or an explicit share — the link graph must not become a
+side channel around project visibility. When a project closes, its
+vault archives with its share set and semantic namespace
+(REQ-ENT-03), readable as plain Markdown long after the commons that
+governed it has moved on — criterion 1 paying its way.
+
+---
+
+## 5. Conclusion, conditional
 
 Against these criteria Obsidian fits as the worked example because the AMC
 already operates it and the format properties are exactly the criteria. The

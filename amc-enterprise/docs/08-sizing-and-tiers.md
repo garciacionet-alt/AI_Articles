@@ -310,7 +310,203 @@ and the table above is total usable workspace across tiers.
 
 ---
 
-## 5. Growth path
+
+## 5. Storage bounds and layer allocation
+
+**The floor cluster is already large, and the layers consume it very
+unevenly.** Given the published minimums (section 2), three questions
+decide whether a commons fits: how much storage is configurable for
+file shares, between what bounds; how much of it the semantic database
+needs; and how much must be allocated to the KV-cache pool. The
+answers differ by orders of magnitude, which is itself the sizing
+insight (REQ-SIZ-04).
+
+### Bounds for file shares in the worked example
+
+WEKA documents net (usable) SSD capacity as a fixed formula
+*[vendor-documented]*: raw capacity, reduced by hot-spare failure
+domains, by the protection scheme (stripe width 3–16 data blocks plus
+2 or 4 protection blocks, N+2 or N+4), and by a fixed 10% filesystem
+overhead that cannot be configured:
+
+```
+net capacity = raw × (failure domains − hot spares) / failure domains
+                   × stripe / (stripe + protection) × 0.9
+```
+
+At the 8-server dedicated floor the small-cluster penalty is real:
+with one hot spare and 5+2 protection the factor is
+7/8 × 5/7 × 0.9 = 0.5625 of raw — parity, hot spare, and the fixed
+reserve consume about 44% before the first file is written, against
+32.5% for Axon's fixed 16+4 with two hot spares at its 32-server
+floor (67.5% net) *[arithmetic from the vendor formula]*. There is
+no documented minimum drive count or capacity per server for
+dedicated clusters, so usable capacity at the floor is entirely a
+drive-population choice:
+
+| 8-server configuration | Raw | Net usable (56.25%) |
+|---|---|---|
+| 6 × 7.68 TB NVMe per server | 369 TB | ≈207 TB |
+| 14 × 7.68 TB NVMe per server | 860 TB | ≈484 TB |
+| 14 × 15.36 TB NVMe per server | 1,720 TB | ≈968 TB |
+| 14 × 30.72 TB NVMe per server | 3,441 TB | ≈1,935 TB |
+
+The middle two rows are not merely arithmetic: an HPE reference
+configuration on 14-drive servers publishes exactly 484 TB and
+968 TB usable for an 8-node cluster *[vendor-documented]*, and an
+older Lenovo reference design on the same building block published
+204 TB to 982 TB usable across drive populations
+*[vendor-documented]* (retrieved 2026-12-23). The practical reading:
+**a reference-populated minimum cluster offers roughly half a
+petabyte usable before the first share is created**, against a
+workgroup workspace requirement of about 1.5 TB (section 4). File
+shares are not capacity-constrained at the floor; they are
+constrained by quota policy, snapshot retention, and metadata, in
+that order. Any floor-capacity figure must name its drive population
+and protection scheme, or it is marketing, not sizing.
+
+Within that net capacity, shares are configurable across almost the
+whole range. WEKA documents up to 1,024 filesystems per cluster,
+thin provisioning with a minimum guaranteed capacity and a maximum
+that may virtually exceed available SSD capacity, and — directly
+relevant to §03 section 4 — separate filesystems per project as an
+efficient pattern under thin provisioning *[vendor-documented]*
+(WEKA filesystem documentation, retrieved 2026-12-23). Directory
+quotas nest to four levels and may be over-provisioned within a quota
+tree, with no documented cap on quota count or quota size
+*[vendor-documented]*. No minimum filesystem or share size is
+documented in the current public material reviewed; the smallest
+share is a policy choice (a quota), not a platform bound. SMB
+exports are bounded separately: at most 1,024 SMB shares per SMB
+cluster, itself spanning 3–8 servers *[vendor-documented]* — a
+project-bounded SMB/CIFS provisioning model (§03 section 4) must
+count projects against that ceiling. At the top end, current WEKA
+documentation states total SSD capacity up to 1 EiB, total capacity
+with object store up to 14 EiB, up to 6.4 trillion files or
+directories, and single files up to 4 PiB *[vendor-documented]*
+(older documentation versions state 512 PB / 14 EB / 4 PB; the
+current figures are cited here and the versions are not mixed).
+Scale-out is described as hundreds of backend servers in a single
+namespace; no exact maximum server count per cluster is documented,
+and this architecture does not invent one. For a departmental commons
+the binding maximums are therefore counts, not capacity: 1,024
+filesystems (a filesystem per project exhausts it at a thousand
+projects — beyond that, projects share filesystems under directory
+quotas), 1,024 SMB shares, and the 256-tenant maximum (section 3).
+
+> **Worth knowing:** because the floor is so far above the workspace
+> requirement, the interesting allocation question inverts. The
+> question is not "will the shares fit" but "what else claims the
+> rest of the floor cluster" — and the answer is the KV pool,
+> below. A department that sizes the cluster to its shares has bought
+> a token warehouse whether it planned one or not; §11 should measure
+> it as one.
+
+### Semantic database footprint: small, and not the constraint
+
+**The semantic database is the smallest layer in the building.**
+Its size is claims × per-claim bytes, where per-claim bytes are
+dominated by the embedding vector:
+
+```
+database ≈ claims × (dimensions × bytes/dimension
+                     + text + metadata/provenance + audit + graph edges)
+```
+
+At 1,024 dimensions in float32 the vector alone is 4,096 bytes; a
+governed claim — text, bi-temporal validity, provenance, audit rows,
+edges, lexical index — plans at roughly 6 KB *[illustrative
+arithmetic; no per-memory byte size is published for the worked
+example]*:
+
+| Governed claims | At ≈6 KB/claim | Provisioned (×2–3 for WAL, backup, replica) |
+|---|---|---|
+| 100,000 | ≈0.6 GB | ≈1–2 GB |
+| 1,000,000 | ≈6 GB | ≈12–18 GB |
+| 10,000,000 | ≈61 GB | ≈120–180 GB |
+
+Even ten million governed claims — a large departmental corpus,
+counting superseded history — provision inside a few hundred
+gigabytes: one NVMe drive, or well under 0.1% of the floor cluster's
+net capacity. The worked example stores memory in a single SQLite
+file *[vendor-documented]* [20]; SQLite supports databases to 281 TB
+and its project guidance treats sub-terabyte, low-writer-concurrency
+storage as its home ground *[project-documented]*. Capacity is
+therefore not the semantic layer's scaling limit at any tier in this
+document. Its limits are write concurrency (one writer per database
+file — shard by project namespace, §06, or serialize through the
+gateway) and vector-search method (exact scan does not scale to tens
+of millions of vectors; scoped candidate sets — project membership
+first, §03 section 4 — and ANN indexing do). Project scoping is thus
+also the semantic layer's scaling mechanism, not only its privacy
+boundary.
+
+### KV-cache allocation: the layer that sizes the cluster
+
+**KV cache is allocated in terabytes, and retention — not session
+count — is the sizing driver.** Per-token KV size is determined by
+model architecture, not by the storage vendor:
+
+```
+bytes/token = 2 (K and V) × layers × KV heads × head dimension × bytes/element
+pool        = bytes/token × unique cached tokens retained
+```
+
+Worked values at bf16/fp16 *[arithmetic from published model
+configurations; dense-GQA rows reconcile with WEKA's published
+per-token figures]*:
+
+| Model class | Bytes/token | One 32k context | One 128k context |
+|---|---|---|---|
+| 8B GQA | 128 KiB | 4 GiB | 16 GiB |
+| 70B GQA | 320 KiB | 10 GiB | 40 GiB |
+| 405B GQA | 504 KiB | ≈16 GiB | 63 GiB |
+| Large MoE, MLA attention | ≈69 KiB | ≈2 GiB | ≈9 GiB |
+
+FP8 KV halves these figures. Two cautions: mixture-of-experts expert
+count does not enter the formula — attention architecture does — and
+at least one vendor table's MLA-model figure does not reconcile with
+that model's published configuration (roughly 25× the config-derived
+value); this architecture sizes MLA models from configuration
+arithmetic and treats the vendor row as unverified pending vendor
+clarification.
+
+The pool is sized on *unique* tokens retained, because shared system
+prompts, shared project corpora, and shared conversation prefixes
+deduplicate: a thousand concurrent 128k sessions on a 70B-class model
+is 39 TiB only if every context is unique and fully retained, and
+far less under prefix sharing with a stated retention window. That
+window is the policy lever: WEKA reports pooled-DRAM deployments
+often holding under fifteen minutes of cache before recomputation
+*[vendor-documented]*, which is the scarcity a persistent pool exists
+to remove. Illustrative allocation bands *[proposed]*, against the
+floor cluster's ≈0.5–1 PB net:
+
+| Tier | KV pool allocation | What it holds (70B GQA, bf16) |
+|---|---|---|
+| Workgroup | 1–4 TiB | ≈3–13M unique tokens; hours of departmental context |
+| Departmental | 10–40 TiB | ≈34–137M unique tokens; days of retained working context |
+| Enterprise | 100 TiB and up, tiered | Token-warehouse scale; object tier behind flash |
+
+Neither WEKA nor AMD publishes a KV sizing formula; both publish
+capacity ceilings and reference deployments (WEKA: petabyte-scale
+token warehouse claims, and a cited 287 TiB usable pool serving
+100k-token contexts *[vendor-documented]*; AMD: qualitative guidance
+only). The defensible model is the formula above with retention as
+an explicit policy, measured in §11 — not a vendor headline.
+
+**The allocation, in one line:** at the minimum cluster, workspace
+shares take single-digit terabytes, the semantic database takes
+gigabytes, and the KV pool takes everything the department chooses
+to give it. Capacity planning for AMC-Enterprise is therefore KV
+retention policy wearing a storage costume, and should be governed
+as policy — per project, like everything else in §03 section 4,
+since cached context inherits its project's restrictions
+(REQ-GOV-09).
+
+---
+
+## 6. Growth path
 
 Land at the deployment tier the workload justifies; expand by adding nodes, hosts, or
 departments without changing the data model or governance invariants
@@ -325,7 +521,7 @@ conformance profile (§11) — a designed migration, not a re-platforming.
 
 ---
 
-## 6. Limits of the sizing guidance
+## 7. Limits of the sizing guidance
 
 Beyond the published minimums and overheads above, no capacities or
 performance figures are asserted here. Departmental sizing numbers must come from the

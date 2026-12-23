@@ -15,7 +15,7 @@ and supersession history, corrected by superseding rather than erasing,
 quarantined when they conflict, and rejected when they contain secrets.
 Worked example: **Engraphis** (see
 [06 — Selection: semantic memory](06-selection-semantic-memory.md)).
-Answers REQ-GOV-01…05.
+Organized by project — namespace per project, or project attribution enforced at retrieval (section 4; REQ-ACC-10). Answers REQ-GOV-01…05.
 
 ### Layer 2 — Indexed memory tree
 
@@ -24,7 +24,7 @@ Searchable, cross-linked, human- and machine-readable text. This is the
 it. Its index is derived and rebuildable; the text is the truth. Worked
 example: **Obsidian** (see
 [07 — Selection: indexed memory tree](07-selection-memory-tree.md)).
-Answers REQ-ACC-02.
+Organized by project — vault or top-level tree per project, or policy-scoped within one tree (section 4; REQ-ACC-10). Answers REQ-ACC-02.
 
 The division of labor with Layer 1 is deliberate: memory-tree search finds
 *documents a human can read*; semantic retrieval finds *claims an agent can
@@ -36,7 +36,7 @@ inspectability or governance, and usually both.
 Project-organized repository for artifacts and drafts in flight, accessed by
 many users under ACLs. The **working layer** — and, for agents, a home:
 per-agent shares, project shares, and scratch are specified in section 3
-below. Answers REQ-ACC-03 and REQ-ACC-05…08.
+below. Share provisioning is bounded by project (section 4; REQ-ACC-12). Answers REQ-ACC-03 and REQ-ACC-05…12.
 
 ### Layer 4 — KV-cache sharing
 
@@ -168,7 +168,7 @@ door (below).
 an artifact in a project share, is Layer 3 material: attributed,
 quota-bounded, recoverable, but not yet governed knowledge. Promotion to
 the memory tree (Layer 2) and assertion as a claim (Layer 1) are the
-governed acts of section 5; the share is where work is *done*, the tree
+governed acts of section 6; the share is where work is *done*, the tree
 is where it becomes *inspectable*, and semantic memory is where it
 becomes *believed*. Keeping those apart is what lets agents work messily
 in their own shares without polluting the commons — and lets the commons
@@ -205,7 +205,94 @@ semantically identical.
 
 ---
 
-## 4. Fixed core, swappable periphery
+## 4. The project as organizing unit *[proposed]*
+
+**An enterprise commons does not serve "users"; it serves employees,
+their agents, and the projects both belong to.** An employee may operate
+several agents — an interactive assistant, a research agent, a batch
+pipeline — and participate in several projects at once. Each project is
+a sharing boundary: the people working on it, and the agents they bring
+to it, share memories with each other because they are working on the
+same thing, and with nobody else by default (REQ-ACC-09). Department
+and tenancy (§09) bound the infrastructure; the project bounds the
+knowledge. Conflating the two — one department-wide memory everyone can
+read — is how a commons becomes a leak with good search.
+
+The relationships are many-to-many, and the architecture states them
+plainly:
+
+| Relationship | Shape | Consequence |
+|---|---|---|
+| Employee → agents | One employee, one or more agents | Each agent keeps its own identity and home share (§03 section 3); attribution resolves to the agent, authority derives from the employee |
+| Employee → projects | One employee, one or more projects | Membership is per project, with a role; leaving a project revokes that project's memory, not the employee's other work |
+| Agent → projects | An agent acts in the projects policy grants it | An agent does not inherit every membership its owner holds; a research agent chartered for one project must not read another project's claims because its owner happens to belong to both |
+| Project → memories | Claims, tree nodes, shares, and cached KV carry project scope | Visibility is decided by membership and policy at retrieval time, before ranking (REQ-ACC-10) |
+
+**Memory visibility is scoped by project membership, enforced before
+retrieval.** Every governed claim (Layer 1) and tree node (Layer 2)
+carries its project attribution, and a retrieval — semantic search,
+tree search, or KV lookup — is evaluated against the requester's
+memberships before results are ranked or cache hits are served
+(REQ-ACC-10, REQ-GOV-09). Filtering after ranking is not enforcement:
+the ranking itself leaks (a result count, a snippet, a cache hit that
+should not exist). Personal memory — an employee's or agent's own
+subspace, outside any project — remains a first-class scope beside
+project memory, so not everything an agent learns must be filed under
+a project to be kept.
+
+**Organization by configuration or by policy — either discharges the
+requirement, and deployments may mix them.** By configuration, each
+project gets its own workspace or namespace in semantic memory, its
+own vault or top-level tree in the indexed memory tree, and its own
+share set in the workspace layer: the boundary is structural, and a
+misconfigured query cannot cross it because there is nothing to query
+across. By policy, one store carries project attribution on every
+object and the gateway enforces membership on every read and write:
+the boundary is logical, cheaper to provision for many small projects,
+and exactly as strong as the enforcement point. The architecture's
+preference, stated as guidance rather than requirement: configuration
+for projects whose material is restricted (the boundary should survive
+a policy bug), policy for the long tail of ordinary projects (the
+boundary should not cost a provisioning project of its own). §06 and
+§07 state what each layer's worked example supports.
+
+**Share provisioning is bounded by project.** When a project is
+chartered, it is provisioned as one unit (REQ-ACC-12): a project share
+with its quota and snapshot schedule, a commons-inbox path where
+members drop material for promotion, and the SMB/CIFS export through
+which the project's people see both from Windows and Mac desktops —
+the human door of section 2, scoped to the project. The export's
+access list is derived from project membership, not maintained by
+hand: joining the project grants the share, leaving revokes it, and
+the derivation is auditable (REQ-GOV-06). Agent home shares stay
+per-agent (REQ-ACC-05) — what the project bounds is everything
+*shared*: project artifacts, project memory, and the human-visible
+exports of both. When a project closes, its share set, tree, and
+semantic namespace are archived together under retention policy
+(REQ-ENT-03), so the project's record survives as a record, not as
+orphaned folders in three systems.
+
+**Cross-project sharing is a governed act, not a default.**
+(REQ-ACC-11) A claim, document, or artifact moves from one project to
+another — or to a department-wide shared subspace — by promotion or
+policy grant naming the source project, the target audience, and the
+scope, with attribution preserved and the act audited, exactly as
+promotion between layers is governed (section 6). This is the
+pleasant path, not merely the safe one: a project that publishes its
+findings to the department is making a contribution the commons can
+credit, and a reader in another project can trust what they find
+because someone chose to share it, under policy, rather than because
+the walls were never built.
+
+> **Worth knowing:** project scoping is also what makes the sizing in
+> §08 honest. Quotas, snapshot schedules, and retention attach to
+> projects as provisioned units, so capacity planning counts projects
+> and their memberships — a variable an enterprise actually knows —
+> instead of guessing at undifferentiated "corpus growth."
+
+---
+
+## 5. Fixed core, swappable periphery
 
 Fixed in this worked example, against the criteria in §05 and subject to
 the validation programme in §11: the AMD rack and WEKA. The combination is
@@ -224,7 +311,7 @@ drift.
 
 ---
 
-## 5. Data-object promotion path *[proposed]*
+## 6. Data-object promotion path *[proposed]*
 
 Data objects mature across layers, with provenance preserved at each step
 (REQ-ACC-04):
@@ -242,7 +329,7 @@ is in [04 — Data model](04-data-model.md).
 
 ---
 
-## 6. Interfaces
+## 7. Interfaces
 
 Architecture-level interfaces (schemas in [`../schemas/`](../schemas/)):
 
@@ -262,6 +349,6 @@ Architecture-level interfaces (schemas in [`../schemas/`](../schemas/)):
 
 ---
 
-## 7. Diagram
+## 8. Diagram
 
 See [`../diagrams/architecture.mmd`](../diagrams/architecture.mmd).

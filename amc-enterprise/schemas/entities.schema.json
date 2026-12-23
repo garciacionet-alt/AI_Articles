@@ -73,6 +73,9 @@
                 "id": {
                     "type": "string"
                 },
+                "projectRef": {
+                    "type": "string"
+                },
                 "status": {
                     "enum": [
                         "active",
@@ -119,9 +122,6 @@
                 "id": {
                     "type": "string"
                 },
-                "subspaceId": {
-                    "type": "string"
-                },
                 "layerResidency": {
                     "items": {
                         "enum": [
@@ -132,6 +132,12 @@
                         ]
                     },
                     "type": "array"
+                },
+                "projectRef": {
+                    "type": "string"
+                },
+                "subspaceId": {
+                    "type": "string"
                 }
             },
             "required": [
@@ -207,6 +213,80 @@
             ],
             "type": "object"
         },
+        "Membership": {
+            "description": "Many-to-many Person/Agent to Project relation with role and validity; input to visibility decisions (REQ-ACC-10) and derived share access lists (REQ-ACC-12).",
+            "properties": {
+                "grantedBy": {
+                    "type": "string"
+                },
+                "memberRef": {
+                    "type": "string"
+                },
+                "memberType": {
+                    "enum": [
+                        "person",
+                        "agent"
+                    ],
+                    "type": "string"
+                },
+                "projectRef": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "validFrom": {
+                    "format": "date-time",
+                    "type": "string"
+                },
+                "validTo": {
+                    "format": "date-time",
+                    "type": "string"
+                }
+            },
+            "required": [
+                "memberRef",
+                "memberType",
+                "projectRef",
+                "role"
+            ],
+            "type": "object"
+        },
+        "Project": {
+            "description": "Organizing unit of shared memory (REQ-ACC-09); realized as one subspace per layer; provisioning by configuration or by policy (REQ-ACC-10/12).",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "lifecycleState": {
+                    "enum": [
+                        "active",
+                        "closing",
+                        "archived"
+                    ],
+                    "type": "string"
+                },
+                "ownerRef": {
+                    "type": "string"
+                },
+                "provisioningMode": {
+                    "enum": [
+                        "configuration",
+                        "policy"
+                    ],
+                    "type": "string"
+                },
+                "retentionRuleRef": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id",
+                "lifecycleState",
+                "provisioningMode"
+            ],
+            "type": "object"
+        },
         "ProvenanceLink": {
             "properties": {
                 "derivation": {
@@ -245,6 +325,9 @@
                         "type": "string"
                     },
                     "type": "array"
+                },
+                "projectRef": {
+                    "type": "string"
                 },
                 "subspaceId": {
                     "type": "string"

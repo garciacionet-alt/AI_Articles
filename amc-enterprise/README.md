@@ -87,6 +87,15 @@ shares and ephemeral scratch — snapshotted, tiered when cold, and reached
 through the same namespace's POSIX, SMB/NFS, and S3 doors, whose differing
 locking and ACL semantics are stated plainly (§03, §05, §08).
 
+**The project is the organizing unit.** Employees operate one or more
+agents and participate in one or more projects; each project shares
+memory with its members — people and their granted agents — and with
+nobody else by default. Semantic memory and the memory tree are
+organized by project, by configuration or by policy; share provisioning,
+including the SMB/CIFS exports people see, is bounded by project; and
+cross-project sharing is a governed, credited act rather than ambient
+readability (§03, §06, §07, §09).
+
 **Promotion path.** Data objects mature across layers with provenance
 preserved at each step:
 

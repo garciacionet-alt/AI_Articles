@@ -143,7 +143,39 @@ stated as of retrieval.
 
 ---
 
-## 4. Conclusion, conditional
+## 4. Project scoping
+
+**Semantic memory is where project boundaries are easiest to leak and
+most important to hold** (REQ-ACC-10): a similarity search over one
+undifferentiated store will happily return another project's claim to
+a well-phrased question. The architecture therefore requires Layer 1
+to be organized by project, by configuration or by policy (§03
+section 4), with scope enforced before ranking — the candidate set is
+the requester's projects (plus personal subspace), and similarity
+ranks only within it.
+
+By configuration, each project receives its own workspace/namespace
+in the semantic store — in the worked example, a scoped Engraphis
+workspace per project *[runs today as scoped local memory; per-project
+provisioning at enterprise scale is proposed]* [20] — so cross-project
+retrieval is structurally impossible rather than policy-discouraged.
+By policy, one store carries project attribution on every claim and
+the gateway stamps and checks it on write and retrieval alike, the
+same authenticated-stamping discipline REQ-GOV-01 already requires
+for identity. The alternatives show the scoping keys exist but are
+caller-supplied, which is precisely what the gateway must not trust:
+Graphiti's `group_id`, Mem0's `user_id`/`agent_id`/`app_id`, and
+EverOS's `<app_id>/<project_id>` partition are all namespace scoping
+the operator must authenticate around *[vendor-documented]* [8][9][10]
+— EverOS's explicit project partition is the closest in shape to this
+requirement, and it is credited for it in §07. Cross-project sharing
+(REQ-ACC-11) is then a governed promotion of a claim into another
+project's namespace or a shared subspace, supersession and provenance
+intact — never a widening of the search scope.
+
+---
+
+## 5. Conclusion, conditional
 
 Against these criteria, with attribution weighted first, Engraphis fits
 because workgroup governance is its design center, not an added feature.

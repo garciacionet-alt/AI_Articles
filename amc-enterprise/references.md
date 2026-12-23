@@ -214,6 +214,37 @@ https://docs.datadoghq.com/llm_observability/
 Page date: Arize docs updated 2026-12-22; others undated (weaker
 class). Retrieved: 2026-12-23.
 
+[23] WEKA capacity and filesystem documentation — net-capacity formula
+(hot spare, stripe 3–16 plus protection 2 or 4, fixed 10% filesystem
+overhead); filesystem limits (1,024 filesystems; 1 EiB SSD; 14 EiB
+with object store; 6.4 trillion files; older versions state
+512 PB / 14 EB); thin provisioning and filesystem-per-project
+pattern; directory quotas (four nesting levels, over-provisioning,
+no documented count/size cap); SMB maximum 1,024 shares per SMB
+cluster (3–8 servers).
+https://docs.weka.io/weka-system-overview/filesystems-object-stores-and-filesystem-groups.md
+https://docs.weka.io/weka-system-overview/cluster-capacity-and-redundancy-management.md
+https://docs.weka.io/weka-filesystems-and-object-stores/quota-management/quota-management
+https://docs.weka.io/additional-protocols/smb-support/smb-management-using-the-gui.md
+Page date: none recorded (undated vendor docs — weaker class).
+Retrieved: 2026-12-23. HPE, Solutions with WEKA
+(14 × 7.68/15.36 TB per server; 8-node usable 484/968 TB) [2].
+Lenovo, EveryScale design architecture for
+WEKA storage (8-server building block, 204–982 TB usable).
+https://lenovopress.lenovo.com/lp1698-lenovo-everyscale-design-architecture-for-weka-storage
+Page date: 2023-03-10 update (older OEM reference; drive populations
+have moved since). Retrieved: 2026-12-23.
+
+[24] Semantic-store and KV sizing inputs — SQLite appropriate-use
+guidance (281 TB database limit; sub-terabyte comfort; one writer);
+WEKA Augmented Memory Grid per-token figures and token-warehouse
+claims (dense-GQA rows reconcile with configuration arithmetic; the
+MLA-model row does not and is treated as unverified in §08).
+https://a1.sqlite.org/whentouse.html
+https://www.weka.io/article/why-prefill-has-become-the-bottleneck-in-inference-and-how-augmented-memory-grid-helps
+Page date: none recorded (undated — weaker class). Retrieved:
+2026-12-23.
+
 ---
 
 ## 3. Sources still needed
@@ -230,5 +261,8 @@ over — each one bounds a claim the architecture does not yet make.
 - Axon POSIX-only verbatim public quote (§05, §08).
 - DDN Infinia public-facing documentation URL replacing internal-docs
   host [18].
+- Exact maximum WEKA backend-server count per cluster (§08 states
+  hundreds, as documented, and no exact maximum); vendor clarification
+  of the MLA-model per-token KV figure (§08).
 - AIC dated release / current status superseding [13] maturity note;
   Infera relationship; hipFile GA (ROCm 7.14) primary page.

@@ -61,6 +61,26 @@ SSO integration and scoped agent credentials as specified here are
 The data plane's native multi-tenancy, where present, is an enforcement
 mechanism under commons policy, not a substitute for it.
 
+**Tenancy and project are different boundaries, and the enterprise
+needs both.** Tenancy (§03 section 4, REQ-ENT-02) isolates departments
+and workgroups at the fabric and capacity level — network spaces,
+QoS, quotas. The project (REQ-ACC-09…12) bounds shared knowledge
+inside a tenant: employees participate in several projects, operate
+several agents, and share memory by project membership, with
+semantic and tree organization by configuration or policy and
+SMB/CIFS share provisioning bounded by project. A tenant boundary
+cannot express "these twelve people and their agents, across two
+departments, share this project's memory and nothing else"; a project
+boundary cannot isolate network traffic. Mapping projects onto
+tenants one-to-one would exhaust the documented tenant maximum (256
+per cluster including root, §08) on ordinary project churn, so
+projects live *inside* tenants as commons-level scopes, and only
+projects whose material demands fabric isolation are promoted to
+tenants of their own. Membership changes — joining, leaving, an
+agent's grant expiring — are commons policy events, audited
+(REQ-GOV-06), with derived share access lists following membership
+rather than being maintained beside it.
+
 ---
 
 ## 4. Auditability, provenance, and observability
